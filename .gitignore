@@ -1,0 +1,16 @@
+# Ignore html files
+.env
+public/robots.txt
+public/tmp/
+public/test*
+public/uploads/org/*
+!public/uploads/org/.gitkeep
+
+#html/composer.phar
+
+# Dependencies
+vendor/
+
+# Logs and OS files
+*.log
+.DS_Store

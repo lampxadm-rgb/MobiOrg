@@ -1,0 +1,115 @@
+<?php
+
+namespace App\Service;
+
+use App\Core\Database;
+use App\Enum\SystemRole;
+use PDO;
+
+class EventCategoryService
+{
+    private PDO $db;
+
+    public function __construct()
+    {
+        $this->db = Database::getInstance()->getConnection();
+    }
+
+    public function getAll(): array
+    {
+        $stmt = $this->db->query("SELECT * FROM discord_events_category ORDER BY category ASC");
+        return $stmt->fetchAll(PDO::FETCH_CLASS, \App\Model\EventCategory::class);
+    }
+
+    public function getById(int $id): ?\App\Model\EventCategory
+    {
+        $stmt = $this->db->prepare("SELECT * FROM discord_events_category WHERE id = ?");
+        $stmt->execute([$id]);
+        $stmt->setFetchMode(PDO::FETCH_CLASS, \App\Model\EventCategory::class);
+        $result = $stmt->fetch();
+        return $result ?: null;
+    }
+
+    public function isSellGroup(int $ev_id): bool
+    {
+        $stmt = $this->db->prepare("SELECT sell_group FROM discord_events_category WHERE id = ?");
+        $stmt->execute([$ev_id]);
+        return (bool) $stmt->fetchColumn();
+    }
+
+    public function create(array $data): bool
+    {
+        $stmt = $this->db->prepare("
+            INSERT INTO discord_events_category 
+            (category, roles, channel_id, credits, sell_group, percentage, allow_join, allow_maybe, allow_decline, allow_remove) 
+            VALUES (:category, :roles, :channel_id, :credits, :sell_group, :percentage, :allow_join, :allow_maybe, :allow_decline, :allow_remove)
+        ");
+        
+        return $stmt->execute([
+            ':category' => $data['category'],
+            ':roles' => $data['roles'],
+            ':channel_id' => $data['channel_id'],
+            ':credits' => $data['credits'],
+            ':sell_group' => $data['sell_group'],
+            ':percentage' => $data['percentage'],
+            ':allow_join' => $data['allow_join'] ?? true,
+            ':allow_maybe' => $data['allow_maybe'] ?? false,
+            ':allow_decline' => $data['allow_decline'] ?? true,
+            ':allow_remove' => $data['allow_remove'] ?? true
+        ]);
+    }
+
+    public function update(int $id, array $data): bool
+    {
+        $stmt = $this->db->prepare("
+            UPDATE discord_events_category 
+            SET category = :category, 
+                roles = :roles, 
+                channel_id = :channel_id, 
+                credits = :credits, 
+                sell_group = :sell_group, 
+                percentage = :percentage,
+                allow_join = :allow_join,
+                allow_maybe = :allow_maybe,
+                allow_decline = :allow_decline,
+                allow_remove = :allow_remove
+            WHERE id = :id
+        ");
+        
+        $data['id'] = $id;
+        // Default values for toggles if they weren't passed (e.g. from checkboxes)
+        $data['allow_join'] = $data['allow_join'] ?? false;
+        $data['allow_maybe'] = $data['allow_maybe'] ?? false;
+        $data['allow_decline'] = $data['allow_decline'] ?? false;
+        $data['allow_remove'] = $data['allow_remove'] ?? false;
+
+        return $stmt->execute($data);
+    }
+
+    public function delete(int $id): bool
+    {
+        $stmt = $this->db->prepare("DELETE FROM discord_events_category WHERE id = ?");
+        return $stmt->execute([$id]);
+    }
+
+    public function getAvailableRolesForConfig(): array
+    {
+        $roleService = new \App\Service\RoleService();
+        $available_roles = $roleService->getRolesForEventConfiguration();
+        
+        // Add special Unit Role option
+        $available_roles[] = (object) [
+            'discord_role_id' => SystemRole::UNIT_ROLE->value,
+            'discord_role_name' => 'Unit Role',
+            'system_role' => SystemRole::UNIT_ROLE->value
+        ];
+
+        return $available_roles;
+    }
+
+    public function getDistinctChannelIds(): array
+    {
+        $stmt = $this->db->query("SELECT DISTINCT channel_id FROM discord_events_category WHERE channel_id IS NOT NULL");
+        return $stmt->fetchAll(PDO::FETCH_COLUMN);
+    }
+}

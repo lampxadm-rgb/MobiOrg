@@ -1,0 +1,368 @@
+<?php
+
+namespace App\Controller;
+
+use App\Core\Controller;
+use App\Enum\SystemRole;
+use App\Service\AuthService;
+use App\Service\LoggerService;
+use App\Service\OperationService;
+
+class OperationController extends Controller
+{
+    private AuthService $authService;
+    private OperationService $operationService;
+    private LoggerService $logger;
+
+    public function __construct()
+    {
+        $this->authService = new AuthService();
+        $this->operationService = new OperationService();
+        $this->logger = new LoggerService();
+    }
+
+    private function getOperationContext(int $operationId, $viewer)
+    {
+        $canViewAll = user_can(SystemRole::ADMIN) || user_can(SystemRole::BANKER);
+
+        $viewerRoles = [];
+        foreach (\App\Enum\SystemRole::cases() as $role) {
+            if (user_can($role)) {
+                $viewerRoles[] = $role->value;
+            }
+        }
+        $detail = $this->operationService->getOperationDetailForViewer($operationId, $viewer->id, $canViewAll, $viewerRoles);
+        if ($detail === null) {
+            return null;
+        }
+
+        $eventService = new \App\Service\EventService();
+        $relatedEvents = [];
+        $sellGroupEvents = [];
+        $unassignedEvents = [];
+        
+        // --- Permissions and Context Setup ---
+        $operation = $detail['operation'];
+        $permissions = [
+            'is_admin' => user_can(SystemRole::ADMIN),
+            'is_banker' => user_can(SystemRole::BANKER),
+            'can_manage' => false,
+            'can_delete' => false,
+            'manager_role' => $operation->manager_role ?? SystemRole::BANKER->value,
+            'manager_username' => $operation->manager_username,
+            'manager_user_id' => $operation->manager_user_id,
+            'is_pending_op' => ($operation->status === 'PENDING'),
+            'is_event_op' => ($operation->type === \App\Enum\OperationType::EVENT->value)
+        ];
+
+        // 1) Fetch Related events for UI (if any)
+        if ($permissions['is_event_op']) {
+            $relatedEvents = $eventService->getEventsByOperationId($operationId);
+            $sellGroupEvents = $eventService->getEventsBySellGroup();
+            
+            if ($permissions['is_admin'] || $permissions['is_banker']) {
+                $unassignedEvents = $eventService->getAllUnassignedEvents();
+            } else {
+                $unassignedEvents = $eventService->getUnassignedEventsByCreatorOrParticipants($viewer->id);
+            }
+        }
+
+        // 2) Apply Manage / Delete Rules
+        if ($permissions['is_admin']) {
+            $permissions['can_delete'] = true;
+        }
+
+        if ($permissions['manager_role'] !== SystemRole::BANKER->value) {
+            // DEPT EVENT RULE: Managed by the Event Creator using the role dictated by EventCategory
+            $reqRole = \App\Enum\SystemRole::tryFrom($permissions['manager_role']);
+            if ($viewer->id === $permissions['manager_user_id'] && $reqRole && user_can($reqRole)) {
+                $permissions['can_manage'] = true;
+                if ($permissions['is_pending_op']) {
+                    $permissions['can_delete'] = true; // Manager can delete pending operations
+                }
+            }        } else {
+            // ORG OR NON-EVENT RULE: Managed by Bankers
+            if ($permissions['is_banker']) {
+                if ($permissions['manager_user_id']) {
+                    if ($viewer->id === $permissions['manager_user_id']) {
+                        $permissions['can_manage'] = true;
+                    }
+                } else {
+                    $permissions['can_manage'] = true;
+                }
+
+                if ($permissions['can_manage'] && $permissions['is_pending_op']) {
+                    $permissions['can_delete'] = true;
+                }
+            }
+        }
+                return [
+            'detail' => $detail,
+            'relatedEvents' => $relatedEvents,
+            'sellGroupEvents' => $sellGroupEvents,
+            'unassignedEvents' => $unassignedEvents,
+            'permissions' => $permissions
+        ];
+    }
+
+    public function show()
+    {
+        if (!$this->authService->isAuthenticated()) {
+            return $this->redirect('/');
+        }
+
+        $operationId = (int)($_GET['id'] ?? 0);
+        if ($operationId <= 0) {
+            $this->addFlash('error', 'Invalid operation id.');
+            return $this->redirect('/bank');
+        }
+
+        $viewer = $this->authService->getCurrentUser();
+        $context = $this->getOperationContext($operationId, $viewer);
+
+        if ($context === null) {
+            $this->addFlash('error', 'Operation not found or not accessible.');
+            return $this->redirect('/bank');
+        }
+
+        $this->render('bank/operation_detail', [
+            'operation' => $context['detail']['operation'],
+            'transactions' => $context['detail']['transactions'],
+            'relatedEvents' => $context['relatedEvents'],
+            'sellGroupEvents' => $context['sellGroupEvents'],
+            'unassignedEvents' => $context['unassignedEvents'],
+            'permissions' => $context['permissions']
+        ]);
+    }
+
+    public function manage()
+    {
+        if (!$this->authService->isAuthenticated()) {
+            return $this->redirect('/');
+        }
+
+        if (!$this->isPost()) {
+            return $this->redirect('/bank');
+        }
+
+        $admin = $this->authService->getCurrentUser();
+        $adminId = (int)($admin->id ?? 0);
+
+        $action = trim((string)($_POST['action'] ?? ''));
+        $operationId = (int)($_POST['operation_id'] ?? 0);
+        $transactionId = (int)($_POST['transaction_id'] ?? 0);
+        $returnUrlRaw = trim((string)($_POST['return_url'] ?? '/bank'));
+        $returnUrlPath = (string)parse_url($returnUrlRaw, PHP_URL_PATH);
+        $returnUrl = $returnUrlPath !== '' ? $returnUrlPath : '/bank';
+
+        if ($returnUrl === '/operation/manage' || strncmp($returnUrl, '/', 1) !== 0) {
+            $returnUrl = '/bank';
+        }
+        
+        $currentUrlRaw = trim((string)($_POST['current_url'] ?? '/operation?id=' . $operationId));
+        $currentUrl = (strncmp($currentUrlRaw, '/', 1) === 0) ? $currentUrlRaw : '/operation?id=' . $operationId;
+
+        if ($operationId <= 0) {
+            $this->addFlash('error', 'Invalid operation id.');
+            return $this->redirect('/bank');
+        }
+
+        $context = $this->getOperationContext($operationId, $admin);
+        if ($context === null) {
+            $this->addFlash('error', 'Operation not found or not accessible.');
+            return $this->redirect('/bank');
+        }
+        $permissions = $context['permissions'];
+
+        try {
+            if ($action === 'delete_operation') {
+                if (!$permissions['can_delete']) {
+                    throw new \RuntimeException('Unauthorized.');
+                }
+                
+                $this->operationService->deleteOperationWithTransactions($operationId);
+                $this->logger->info('ADMIN', 'Operation deleted by manager', [
+                    'operation_id' => $operationId,
+                ], $adminId ?: null);
+                $this->addFlash('success', 'Operation deleted successfully.');
+                return $this->redirect($returnUrl);
+            }
+
+            if ($action === 'delete_transaction') {
+                if (!$permissions['can_delete']) {
+                    throw new \RuntimeException('Unauthorized.');
+                }
+                
+                if ($transactionId <= 0) {
+                    $this->addFlash('error', 'Invalid transaction id.');
+                    return $this->redirect('/operation?id=' . $operationId);
+                }
+
+                $operationDeleted = $this->operationService->deleteTransactionFromOperation($operationId, $transactionId);
+                $this->logger->info('ADMIN', 'Transaction deleted from operation by manager', [
+                    'operation_id' => $operationId,
+                    'transaction_id' => $transactionId,
+                    'operation_deleted' => $operationDeleted,
+                ], $adminId ?: null);
+                $this->addFlash('success', 'Transaction deleted successfully.');
+
+                if ($operationDeleted) {
+                    $this->addFlash('success', 'Operation removed because it had no remaining transactions.');
+                    return $this->redirect($returnUrl);
+                }
+
+                return $this->redirect($currentUrl);
+            }
+
+            if ($action === 'approve_transaction') {
+                if (!$permissions['can_manage']) {
+                    throw new \RuntimeException('Unauthorized to approve transactions for this operation.');
+                }
+                
+                if ($transactionId <= 0) {
+                    $this->addFlash('error', 'Invalid transaction id.');
+                    return $this->redirect($currentUrl);
+                }
+
+                if ($permissions['is_event_op']) {
+                    $targetRoleStr = $permissions['manager_role'];
+                    $targetRole = ($targetRoleStr === 'PERSONAL') ? null : SystemRole::tryFrom($targetRoleStr);
+                    $targetUserId = $permissions['manager_user_id'] ?: $adminId;
+                } else {
+                    // Default: target_role is BANKER (enum value is lowercase 'banker')
+                    $targetRoleStr = trim((string)($_POST['target_role'] ?? 'banker'));
+                    $targetRole = SystemRole::tryFrom($targetRoleStr);
+                    
+                    if (!$targetRole) {
+                        $this->addFlash('error', 'Invalid target role.');
+                        return $this->redirect($currentUrl);
+                    }
+
+                    // Default: target_user is the current banker (adminId)
+                    $targetUserStr = trim((string)($_POST['target_user'] ?? ''));
+                    $targetUserId = $adminId; // Default to current banker
+                    
+                    if (!empty($targetUserStr)) {
+                        $targetUserId = (int)$targetUserStr;
+                        if ($targetUserId <= 0) {
+                            $userService = new \App\Service\UserService();
+                            $targetUser = $userService->findByUsername($targetUserStr);
+                            if ($targetUser) {
+                                $targetUserId = $targetUser->id;
+                            } else {
+                                $this->addFlash('error', 'Target user not found.');
+                                return $this->redirect($currentUrl);
+                            }
+                        }
+                    }
+                }
+
+                $batchTransactionIdsRaw = trim((string)($_POST['batch_transaction_ids'] ?? ''));
+                if ($batchTransactionIdsRaw !== '') {
+                    $batchIds = array_values(array_unique(array_filter(
+                        array_map('intval', explode(',', $batchTransactionIdsRaw)),
+                        static fn(int $v): bool => $v > 0
+                    )));
+
+                    if (count($batchIds) > 1) {
+                        $approvedCount = $this->operationService->approveEventTransactionsBatch(
+                            $operationId,
+                            $batchIds,
+                            $targetUserId,
+                            $targetRole
+                        );
+
+                        $this->logger->info('BANKER', 'Event transactions approved in batch', [
+                            'operation_id' => $operationId,
+                            'transaction_ids' => $batchIds,
+                            'approved_count' => $approvedCount,
+                            'target_user_id' => $targetUserId,
+                            'target_role' => $targetRole ? $targetRole->value : 'PERSONAL',
+                        ], $adminId ?: null);
+
+                        $this->addFlash('success', 'Transactions approved successfully (' . $approvedCount . ').');
+                        return $this->redirect($currentUrl);
+                    }
+                }
+
+                // Handle calculated_amount for single EVENT transaction
+                $calculatedAmount = (int)($_POST['calculated_amount'] ?? 0);
+
+                $this->operationService->approveOperationAndTransactions($transactionId, $targetUserId, $targetRole, $calculatedAmount);
+                
+                $this->logger->info('BANKER', 'Transaction approved', [
+                    'operation_id' => $operationId,
+                    'transaction_id' => $transactionId,
+                    'target_user_id' => $targetUserId,
+                    'target_role' => $targetRole ? $targetRole->value : 'PERSONAL',
+                ], $adminId ?: null);
+                
+                $this->addFlash('success', 'Transaction approved successfully.');
+                return $this->redirect($currentUrl);
+            }
+
+            if ($action === 'link_event') {
+                if (!$permissions['can_manage']) {
+                    throw new \RuntimeException('Unauthorized to link events.');
+                }
+                
+                $eventId = (int)($_POST['event_id'] ?? 0);
+                if ($eventId <= 0) {
+                    $this->addFlash('error', 'Invalid event selected.');
+                    return $this->redirect($currentUrl);
+                }
+
+                $eventService = new \App\Service\EventService();
+                $eventService->assignOperationToEvent($eventId, $operationId);
+                
+                $this->logger->info('ADMIN', 'Linked event to operation', [
+                    'operation_id' => $operationId,
+                    'event_id' => $eventId,
+                ], $adminId ?: null);
+                
+                $this->addFlash('success', 'Event linked successfully.');
+                return $this->redirect($currentUrl);
+            }
+
+            if ($action === 'unlink_event') {
+                if (!$permissions['can_manage']) {
+                    throw new \RuntimeException('Unauthorized to unlink events.');
+                }
+                
+                $eventId = (int)($_POST['event_id'] ?? 0);
+                if ($eventId <= 0) {
+                    $this->addFlash('error', 'Invalid event selected.');
+                    return $this->redirect($currentUrl);
+                }
+
+                $eventService = new \App\Service\EventService();
+                $eventService->unassignOperationFromEvent($eventId);
+
+                $this->logger->info('ADMIN', 'Unlinked event from operation', [
+                    'operation_id' => $operationId,
+                    'event_id' => $eventId,
+                ], $adminId ?: null);
+                
+                $this->addFlash('success', 'Event unlinked successfully.');
+                return $this->redirect($currentUrl);
+            }
+
+            $this->logger->warning('ADMIN', 'Invalid operation manage action', [
+                'action' => $action,
+                'operation_id' => $operationId,
+                'transaction_id' => $transactionId,
+            ], $adminId ?: null);
+            $this->addFlash('error', 'Invalid action.');
+            return $this->redirect($currentUrl);
+        } catch (\Throwable $e) {
+            $this->logger->error('ADMIN', 'Operation manage action failed', [
+                'action' => $action,
+                'operation_id' => $operationId,
+                'transaction_id' => $transactionId,
+                'error' => $e->getMessage(),
+            ], $adminId ?: null);
+            $this->addFlash('error', 'Manage operation failed: ' . $e->getMessage());
+            return $this->redirect($currentUrl);
+        }
+    }
+}

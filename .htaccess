@@ -1,0 +1,12 @@
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    
+    # Redirect e.g. /api/bot/sync-roles to public/index.php
+    # Skip if already in public
+    RewriteRule ^public/ - [L]
+    
+    # If the request is not for a real file, send to public/index.php
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteRule ^(.*)$ public/index.php [QSA,L]
+</IfModule>

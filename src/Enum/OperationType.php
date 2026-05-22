@@ -1,0 +1,53 @@
+<?php
+
+namespace App\Enum;
+
+enum OperationType: string
+{
+    case FUNDS_TRANSFER = 'FUNDS_TRANSFER';
+    case EXPENSE = 'EXPENSE';
+    case DONATION = 'DONATION';
+    case INCOME = 'INCOME';
+    case ADMIN_ADJUSTMENT = 'ADMIN_ADJUSTMENT';
+
+    case ASSET_DONATION = 'ASSET_DONATION';
+    case ASSET_TRANSFER = 'ASSET_TRANSFER';
+    case ASSET_ADDITION = 'ASSET_ADDITION';
+    case ASSET_REMOVAL = 'ASSET_REMOVAL';
+
+    case EVENT = 'EVENT';
+
+    public function label(): string
+    {
+        return trans('operations.type.' . strtolower($this->value));
+    }
+
+    /**
+     * @return string[]
+     */
+    public static function getBankTypes(): array
+    {
+        return [
+            self::FUNDS_TRANSFER->value,
+            self::EXPENSE->value,
+            self::DONATION->value,
+            self::INCOME->value,
+            self::ADMIN_ADJUSTMENT->value,
+            self::EVENT->value,
+        ];
+    }
+
+    /**
+     * @return string[]
+     */
+    public static function getAssetTypes(): array
+    {
+        return [
+            self::ASSET_DONATION->value,
+            self::ASSET_TRANSFER->value,
+            self::ASSET_ADDITION->value,
+            self::ASSET_REMOVAL->value,
+            self::EVENT->value,
+        ];
+    }
+}

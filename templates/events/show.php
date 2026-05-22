@@ -1,0 +1,361 @@
+<div class="container mt-4">
+    <div class="row mb-4 align-items-center">
+        <div class="col-6">
+            <h1 class="mb-0"><?= htmlspecialchars($event['category_name']) ?></h1>
+        </div>
+        <div class="col-6 text-end">
+            <?php if (isset($canManageEvent) && $canManageEvent): ?>
+                <div class="btn-group me-2">
+                    <a href="/events/squads?id=<?= $event['id'] ?>" class="btn btn-outline-info" title="<?= trans('events.show.manage_squads_title') ?>">
+                        <i class="bi bi-shield"></i>
+                    </a>
+                    <a href="/events/assignments?id=<?= $event['id'] ?>" class="btn btn-outline-info" title="<?= trans('events.show.manage_assignments_title') ?>">
+                        <i class="bi bi-car-front"></i>
+                    </a>
+                    <?php if (empty($event['discord_event_id'])): ?>
+                        <button class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#publishEventModal" title="<?= trans('events.show.publish_discord_title') ?>">
+                            <i class="bi bi-discord"></i> Pubblica
+                        </button>
+                    <?php elseif (!empty($hasUnsyncedChanges)): ?>
+                        <button class="btn btn-warning" data-bs-toggle="modal" data-bs-target="#publishEventModal" title="<?= trans('events.show.sync_discord_title') ?>">
+                            <i class="bi bi-arrow-repeat"></i> Aggiorna
+                        </button>
+                    <?php else: ?>
+                        <span class="btn btn-outline-success disabled" title="<?= trans('events.show.already_synced_title') ?>" style="opacity: 1;">
+                            <i class="bi bi-check-circle"></i>
+                        </span>
+                    <?php endif; ?>
+                    <a href="/events/edit?id=<?= $event['id'] ?>" class="btn btn-outline-secondary" title="<?= trans('events.show.edit_title') ?>">
+                        <i class="bi bi-pencil"></i>
+                    </a>
+                    <button type="button" class="btn btn-outline-danger" data-bs-toggle="modal" data-bs-target="#deleteEventModal" title="<?= trans('events.show.remove_event_title') ?>">
+                        <i class="bi bi-trash"></i>
+                    </button>
+                </div>
+            <?php endif; ?>
+        </div>
+    </div>
+
+    <?php
+        $status_color = '#ccc';
+        if ($event['my_status'] === 'accepted') $status_color = '#4caf50';
+        elseif ($event['my_status'] === 'tentative') $status_color = '#ff9800';
+        elseif ($event['my_status'] === 'declined') $status_color = '#f44336';
+    
+        // Date formatting
+        $start_ts = strtotime($event['start_time']);
+        $end_ts = $event['end_time'] ? strtotime($event['end_time']) : ($start_ts + 3600);
+    
+        $locale = \App\Core\Translator::getLocale();
+        $timezone = date_default_timezone_get();
+        $fmt = new IntlDateFormatter($locale, IntlDateFormatter::FULL, IntlDateFormatter::SHORT, $timezone);
+        $fmt->setPattern("EEEE d MMMM yyyy HH:mm");
+        $date_str = ucfirst($fmt->format($start_ts));
+        if ($event['end_time']) {
+            $date_str .= ' - ' . date('H:i', $end_ts);
+        }
+    
+        // Google Link
+        $g_start = gmdate('Ymd\THis\Z', $start_ts);
+        $g_end = gmdate('Ymd\THis\Z', $end_ts);
+        $g_link = "https://www.google.com/calendar/render?action=TEMPLATE&text=" . urlencode($event['name']) . "&dates=$g_start/$g_end&details=" . urlencode($event['description']) . "&location=" . urlencode($event['location_name'] ?? '');
+    
+        // Countdown
+        $now = time();
+        $diff = $start_ts - $now;
+        $countdown = '';
+        if ($diff > 0) {
+            $days = floor($diff / 86400);
+            $hours = floor(($diff % 86400) / 3600);
+            if ($days > 0) $countdown = trans('events.show.countdown_days', ['days' => $days]);
+            elseif ($hours > 0) $countdown = trans('events.show.countdown_hours', ['hours' => $hours]);
+            else $countdown = trans('events.show.countdown_soon');
+        } else {
+            $countdown = trans('events.show.countdown_ended');
+        }
+    ?>
+
+    <div class="event-card admin-card p-4 mb-4" style="border-radius:8px; box-shadow:0 2px 5px rgba(0,0,0,0.1); border-left: 5px solid <?= $status_color ?>;">
+        
+        <div class="d-flex justify-content-between align-items-start">
+            <div class="flex-grow-1 pe-4">
+                <h3 class="mt-0 fw-bold"><?= htmlspecialchars($event['name']) ?></h3>
+                <p class="mb-1"><strong><?= $date_str ?></strong> <a href="<?= $g_link ?>" target="_blank" class="text-decoration-none">[Add to Google]</a></p>
+                <p class="mb-1">🕒 <?= $countdown ?></p>
+            </div>
+        </div>
+
+        <div class="mt-3">
+            <?php if (!empty($event['location_name'])): ?>
+                <p class="mb-1"><strong><i class="bi bi-geo-alt"></i> <?= trans('events.show.location') ?></strong> <?= htmlspecialchars($event['location_name']) ?></p>
+            <?php endif; ?>
+            <?php 
+                $types = [1 => 'Stage Instance', 2 => 'Voice', 3 => 'External'];
+                $eType = $types[$event['entity_type'] ?? 3] ?? 'External';
+            ?>
+            <p class="mb-2"><strong><i class="bi bi-discord"></i> <?= trans('events.show.discord_type') ?></strong> <?= $eType ?></p>
+            <div class="mt-3">
+                <?= nl2br(htmlspecialchars(strip_tags($event['description']))) ?>
+            </div>
+        </div>
+
+        <?php
+            $visible_lists = 0;
+            if ($event['allow_join'] ?? true) $visible_lists++;
+            if ($event['allow_maybe'] ?? false) $visible_lists++;
+            if ($event['allow_decline'] ?? true) $visible_lists++;
+            $list_style = ($visible_lists === 1) ? 'width:100%; column-count: 2; column-gap: 32px;' : 'display:flex; flex-direction:column; align-items:flex-start;';
+        ?>
+        <?php if (!empty($event['discord_message_id'])): ?>
+        <div class="event-participants mt-4 pt-3" style="font-size:0.9em; border-top:1px solid var(--bs-border-color); display:flex; gap:32px; flex-wrap: wrap;">
+            
+            <?php if ($event['allow_join'] ?? true): ?>
+            <div style="flex:1; min-width:120px;">
+                <strong>✅ <?= trans('events.show.participating') ?> (<?= count($participants['accepted']) ?>):</strong>
+                <div style="margin-top: 8px; <?= $list_style ?>">
+                <?php if (empty($participants['accepted'])): ?>
+                    <div>Nessuno</div>
+                <?php else: ?>
+                    <?php foreach ($participants['accepted'] as $a): ?>
+                        <div style="break-inside: avoid;"><?= htmlspecialchars($a) ?></div>
+                    <?php endforeach; ?>
+                <?php endif; ?>
+                </div>
+            </div>
+            <?php endif; ?>
+
+            <?php if ($event['allow_maybe'] ?? false): ?>
+            <div style="flex:1; min-width:120px;">
+                <strong>🤔 <?= trans('events.show.maybe') ?> (<?= count($participants['maybe'] ?? []) ?>):</strong>
+                <div style="margin-top: 8px; <?= $list_style ?>">
+                <?php if (empty($participants['maybe'])): ?>
+                    <div>Nessuno</div>
+                <?php else: ?>
+                    <?php foreach ($participants['maybe'] as $m): ?>
+                        <div style="break-inside: avoid;"><?= htmlspecialchars($m) ?></div>
+                    <?php endforeach; ?>
+                <?php endif; ?>
+                </div>
+            </div>
+            <?php endif; ?>
+
+            <?php if ($event['allow_decline'] ?? true): ?>
+            <div style="flex:1; min-width:120px;">
+                <strong>❌ <?= trans('events.show.declining') ?> (<?= count($participants['declined']) ?>):</strong>
+                <div style="margin-top: 8px; <?= $list_style ?>">
+                <?php if (empty($participants['declined'])): ?>
+                    <div>Nessuno</div>
+                <?php else: ?>
+                    <?php foreach ($participants['declined'] as $d): ?>
+                        <div style="break-inside: avoid;"><?= htmlspecialchars($d) ?></div>
+                    <?php endforeach; ?>
+                <?php endif; ?>
+                </div>
+            </div>
+            <?php endif; ?>
+        </div>
+        <?php endif; // end if discord_message_id ?>
+
+        <?php if (!empty($squads)): ?>
+        <div class="mt-4 pt-3" style="border-top:1px solid var(--bs-border-color);">
+            <div class="row">
+            <?php foreach ($squads as $sq): ?>
+                <div class="col-md-6 mb-3">
+                    <strong>🛡️ <?= htmlspecialchars($sq['name']) ?></strong>
+                    <div style="margin-top: 8px;">
+                    <?php 
+                    $members = $sq['members'] ?? [];
+                    usort($members, function($a, $b) {
+                        return ($b['is_leader'] ?? 0) <=> ($a['is_leader'] ?? 0);
+                    });
+                    if (empty($members)): ?>
+                        <div class="text-muted">Nessun membro</div>
+                    <?php else: ?>
+                        <?php foreach ($members as $m): 
+                            $name = $m['username'] ?? $m['name'] ?? $m['user_name'] ?? $m['discord_nick'] ?? $m['display_name'] ?? $m['discord_name'] ?? 'Unknown';
+                        ?>
+                            <div>
+                                <?= !empty($m['is_leader']) ? '👑' : '•' ?>
+                                <?= htmlspecialchars($name) ?>
+                                <?php if (!empty($m['set_name'])): ?>
+                                    <span class="text-muted">(<?= htmlspecialchars(trim($m['set_name'])) ?>)</span>
+                                <?php endif; ?>
+                            </div>
+                        <?php endforeach; ?>
+                    <?php endif; ?>
+                    </div>
+                </div>
+            <?php endforeach; ?>
+            </div>
+        </div>
+        <?php endif; ?>
+
+        <?php if (!empty($assignments)): ?>
+        <div class="mt-4 pt-3" style="border-top:1px solid var(--bs-border-color);">
+            <div class="mb-3"><strong>🚀 Assegnazioni</strong></div>
+            <div style="column-count: 1;" class="d-md-none">
+            <?php foreach ($assignments as $a): 
+                $u = $a['username'] ?? $a['user_name'] ?? $a['discord_nick'] ?? $a['display_name'] ?? $a['discord_name'] ?? 'Unknown';
+                $v = $a['vehicle_name'] ?? $a['vehicle'] ?? 'Unknown';
+                $l = $a['location_name'] ?? $a['location'] ?? 'Unknown';
+            ?>
+                <div style="break-inside: avoid; margin-bottom: 4px;">
+                    <strong><?= htmlspecialchars($u) ?></strong>: <?= htmlspecialchars($v) ?> @ <?= htmlspecialchars($l) ?>
+                </div>
+            <?php endforeach; ?>
+            </div>
+            <div style="column-count: 2; column-gap: 32px;" class="d-none d-md-block">
+            <?php foreach ($assignments as $a): 
+                $u = $a['username'] ?? $a['user_name'] ?? $a['discord_nick'] ?? $a['display_name'] ?? $a['discord_name'] ?? 'Unknown';
+                $v = $a['vehicle_name'] ?? $a['vehicle'] ?? 'Unknown';
+                $l = $a['location_name'] ?? $a['location'] ?? 'Unknown';
+            ?>
+                <div style="break-inside: avoid; margin-bottom: 4px;">
+                    <strong><?= htmlspecialchars($u) ?></strong>: <?= htmlspecialchars($v) ?> @ <?= htmlspecialchars($l) ?>
+                </div>
+            <?php endforeach; ?>
+            </div>
+        </div>
+        <?php endif; ?>
+
+        <?php if (!empty($event['image'])): ?>
+            <?php 
+                $imgSrc = '';
+                if (is_resource($event['image'])) {
+                    $data = stream_get_contents($event['image']);
+                    $imgSrc = 'data:image/png;base64,' . base64_encode($data);
+                } else {
+                    $imgSrc = htmlspecialchars($event['image']);
+                    if (strpos($imgSrc, 'http') !== 0 && strpos($imgSrc, 'data:') !== 0) {
+                        $imgSrc = 'data:image/png;base64,' . base64_encode($event['image']);
+                    }
+                }
+            ?>
+            <div class="w-100 mt-4">
+                <img src="<?= $imgSrc ?>" alt="Event Image" style="width:100%; border-radius:4px; object-fit: cover; aspect-ratio: 64/9;">
+            </div>
+        <?php endif; ?>
+
+        <?php if (!empty($event['discord_message_id'])): ?>
+        <div class="event-actions mt-4">
+            <?php if (time() > $end_ts): ?>
+                <span class="text-danger fst-italic"><?= trans('events.show.event_ended') ?></span>
+            <?php else: ?>
+                <?php if ($event['allow_join'] ?? true): ?>
+                    <button type="button" class="btn btn-success px-4" onclick="toggleSignup(<?= $event['id'] ?>, 'accepted')"><?= trans('events.show.join_btn') ?></button>
+                <?php endif; ?>
+                <?php if ($event['allow_maybe'] ?? false): ?>
+                    <button type="button" class="btn btn-warning px-4" onclick="toggleSignup(<?= $event['id'] ?>, 'maybe')"><?= trans('events.show.maybe_btn') ?></button>
+                <?php endif; ?>
+                <?php if ($event['allow_decline'] ?? true): ?>
+                    <button type="button" class="btn btn-danger px-4" onclick="toggleSignup(<?= $event['id'] ?>, 'declined')"><?= trans('events.show.decline_btn') ?></button>
+                <?php endif; ?>
+                <?php if ($event['allow_remove'] ?? true): ?>
+                    <button type="button" class="btn btn-secondary px-4" onclick="toggleSignup(<?= $event['id'] ?>, 'removed')"><?= trans('events.show.cancel_btn') ?></button>
+                <?php endif; ?>
+            <?php endif; ?>
+        </div>
+        <?php endif; // end if discord_message_id ?>
+    </div>
+</div>
+
+<?php if (isset($manageableIds) && in_array($event['category'], $manageableIds)): ?>
+<!-- Modal Conferma Pubblicazione -->
+<div class="modal fade" id="publishEventModal" tabindex="-1" aria-labelledby="publishEventModalLabel" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="publishEventModalLabel"><?= empty($event['discord_event_id']) ? trans('events.show.publish_discord_title') : trans('events.show.sync_discord_title') ?></h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <?= empty($event['discord_event_id']) 
+            ? trans('events.show.publish_msg_long')
+            : trans('events.show.sync_msg') 
+        ?>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('events.show.cancel_btn') ?></button>
+        <form action="/events/publish" method="POST" class="d-inline" id="publishForm">
+    <?= csrf_field() ?>
+            <input type="hidden" name="id" value="<?= htmlspecialchars($event['id']) ?>">
+            <button type="submit" class="btn <?= empty($event['discord_event_id']) ? 'btn-primary' : 'btn-warning' ?>" id="btnConfirmPublish">
+                <i class="bi bi-arrow-repeat"></i> <?= empty($event['discord_event_id']) ? trans('events.show.publish_btn') : trans('events.show.update_btn') ?>
+            </button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Conferma Eliminazione -->
+<div class="modal fade" id="deleteEventModal" tabindex="-1" aria-labelledby="deleteEventModalLabel" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="deleteEventModalLabel"><?= trans('events.show.confirm_delete_modal_title') ?></h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <?= trans('events.show.delete_msg_long') ?>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('events.show.cancel_btn') ?></button>
+        <form action="/events/delete" method="POST" class="d-inline" id="deleteForm">
+    <?= csrf_field() ?>
+            <input type="hidden" name="id" value="<?= htmlspecialchars($event['id']) ?>">
+            <button type="submit" class="btn btn-danger" id="btnConfirmDelete">
+                <i class="bi bi-trash"></i> <?= trans('events.show.delete_event_btn') ?>
+            </button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+<?php endif; ?>
+
+<script>
+function toggleSignup(eventId, status) {
+    const formData = new FormData();
+    formData.append('event_id', eventId);
+    formData.append('status', status);
+    
+    fetch('/events/signup', {
+        method: 'POST',
+        headers: { 'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]')?.content || '' },
+        body: formData
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data.success) {
+            window.location.reload();
+        } else {
+            alert(data.error || '<?= addslashes(trans("events.show.generic_error")) ?>');
+        }
+    })
+    .catch(error => {
+        console.error('Error:', error);
+        alert('<?= addslashes(trans("events.show.network_error")) ?>');
+    });
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+    const publishForm = document.getElementById('publishForm');
+    if (publishForm) {
+        publishForm.addEventListener('submit', function() {
+            const btn = document.getElementById('btnConfirmPublish');
+            btn.innerHTML = '<span class="spinner-grow spinner-grow-sm" role="status" aria-hidden="true"></span> <?= trans('events.show.publishing') ?>';
+            btn.disabled = true;
+        });
+    }
+
+    const deleteForm = document.getElementById('deleteForm');
+    if (deleteForm) {
+        deleteForm.addEventListener('submit', function() {
+            const btn = document.getElementById('btnConfirmDelete');
+            btn.innerHTML = '<span class="spinner-grow spinner-grow-sm" role="status" aria-hidden="true"></span> <?= trans('events.show.deleting') ?>';
+            btn.disabled = true;
+        });
+    }
+});
+</script>

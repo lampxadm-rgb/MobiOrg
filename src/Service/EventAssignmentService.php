@@ -22,10 +22,10 @@ class EventAssignmentService
             SELECT u.id as user_id, u.username, u.discord_nick, u.display_name, u.discord_name 
             FROM discord_event_signups s
             JOIN users u ON s.user_id = u.id
-            WHERE s.event_id = ? AND s.status IN ('accepted', 'maybe', 'tentative')
+            WHERE s.event_id = ? AND s.status IN (?, ?)
             ORDER BY u.discord_nick, u.discord_name
         ");
-        $stmtP->execute([$eventId]);
+        $stmtP->execute([$eventId, \App\Enum\EventSubscriptionStatus::ACCEPTED->value, \App\Enum\EventSubscriptionStatus::MAYBE->value]);
         return $stmtP->fetchAll(PDO::FETCH_ASSOC) ?: [];
     }
 
@@ -92,7 +92,7 @@ class EventAssignmentService
         $stmtStatus->execute([$eventId, $userId]);
         $signup = $stmtStatus->fetch(PDO::FETCH_ASSOC);
 
-        if ($signup && in_array($signup['status'], ['accepted', 'maybe', 'tentative'])) {
+        if ($signup && in_array($signup['status'], [\App\Enum\EventSubscriptionStatus::ACCEPTED->value, \App\Enum\EventSubscriptionStatus::MAYBE->value])) {
             if (LocationType::isValid($locType) && $locId > 0) {
                 $stmt = $this->db->prepare("
                     INSERT INTO discord_event_assignments (event_id, user_id, vehicle_id, location_id, location_type)

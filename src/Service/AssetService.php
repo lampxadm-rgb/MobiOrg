@@ -277,9 +277,7 @@ class AssetService
         }, $rows);
     }
 
-
-
-        public function resolveRequest(int $requestId, int $ownerId, ?string $roleContext, \App\Enum\RequestStatus $status, ?string $notes = null, ?int $operationId = null): void
+    public function resolveRequest(int $requestId, int $ownerId, ?string $roleContext, \App\Enum\RequestStatus $status, ?string $notes = null, ?int $operationId = null): void
     {
         $sql = "SELECT ar.*, a.owner_id, a.role_context as owner_role 
                 FROM asset_requests ar 

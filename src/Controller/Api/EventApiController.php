@@ -38,7 +38,7 @@ class EventApiController extends Controller
         
         $discord_message_id = $data['message_id'] ?? null;
         $discord_id = $data['discord_id'] ?? null;
-        $status = $data['status'] ?? null; // accepted, declined, tentative
+        $status = $data['status'] ?? null; // accepted, declined, maybe
         $force_expired = $data['force_expired'] ?? false;
 
         if (!$discord_message_id || !$discord_id || !$status) {
@@ -88,9 +88,9 @@ class EventApiController extends Controller
             'allow_join' => (bool)($event['allow_join'] ?? true),
             'allow_maybe' => (bool)($event['allow_maybe'] ?? false),
             'allow_decline' => (bool)($event['allow_decline'] ?? true),
-            'accepted' => $participants['accepted'] ?? [],
-            'maybe' => $participants['maybe'] ?? [],
-            'declined' => $participants['declined'] ?? [],
+            'accepted' => $participants[\App\Enum\EventSubscriptionStatus::ACCEPTED->value] ?? [],
+            'maybe' => $participants[\App\Enum\EventSubscriptionStatus::MAYBE->value] ?? [],
+            'declined' => $participants[\App\Enum\EventSubscriptionStatus::DECLINED->value] ?? [],
             'assignments' => $assignments,
             'squads' => $squads
         ]);

@@ -38,9 +38,9 @@
 
     <?php
         $status_color = '#ccc';
-        if ($event['my_status'] === 'accepted') $status_color = '#4caf50';
-        elseif ($event['my_status'] === 'tentative') $status_color = '#ff9800';
-        elseif ($event['my_status'] === 'declined') $status_color = '#f44336';
+        if ($event['my_status'] === \App\Enum\EventSubscriptionStatus::ACCEPTED->value) $status_color = '#4caf50';
+        elseif ($event['my_status'] === \App\Enum\EventSubscriptionStatus::MAYBE->value) $status_color = '#ff9800';
+        elseif ($event['my_status'] === \App\Enum\EventSubscriptionStatus::DECLINED->value) $status_color = '#f44336';
     
         // Date formatting
         $start_ts = strtotime($event['start_time']);
@@ -111,12 +111,12 @@
             
             <?php if ($event['allow_join'] ?? true): ?>
             <div style="flex:1; min-width:120px;">
-                <strong>✅ <?= trans('events.show.participating') ?> (<?= count($participants['accepted']) ?>):</strong>
+                <strong>✅ <?= trans('events.show.participating') ?> (<?= count($participants[\App\Enum\EventSubscriptionStatus::ACCEPTED->value] ?? []) ?>):</strong>
                 <div style="margin-top: 8px; <?= $list_style ?>">
-                <?php if (empty($participants['accepted'])): ?>
+                <?php if (empty($participants[\App\Enum\EventSubscriptionStatus::ACCEPTED->value])): ?>
                     <div>Nessuno</div>
                 <?php else: ?>
-                    <?php foreach ($participants['accepted'] as $a): ?>
+                    <?php foreach ($participants[\App\Enum\EventSubscriptionStatus::ACCEPTED->value] as $a): ?>
                         <div style="break-inside: avoid;"><?= htmlspecialchars($a) ?></div>
                     <?php endforeach; ?>
                 <?php endif; ?>
@@ -126,12 +126,12 @@
 
             <?php if ($event['allow_maybe'] ?? false): ?>
             <div style="flex:1; min-width:120px;">
-                <strong>🤔 <?= trans('events.show.maybe') ?> (<?= count($participants['maybe'] ?? []) ?>):</strong>
+                <strong>🤔 <?= trans('events.show.maybe') ?> (<?= count($participants[\App\Enum\EventSubscriptionStatus::MAYBE->value] ?? []) ?>):</strong>
                 <div style="margin-top: 8px; <?= $list_style ?>">
-                <?php if (empty($participants['maybe'])): ?>
+                <?php if (empty($participants[\App\Enum\EventSubscriptionStatus::MAYBE->value])): ?>
                     <div>Nessuno</div>
                 <?php else: ?>
-                    <?php foreach ($participants['maybe'] as $m): ?>
+                    <?php foreach ($participants[\App\Enum\EventSubscriptionStatus::MAYBE->value] as $m): ?>
                         <div style="break-inside: avoid;"><?= htmlspecialchars($m) ?></div>
                     <?php endforeach; ?>
                 <?php endif; ?>
@@ -141,12 +141,12 @@
 
             <?php if ($event['allow_decline'] ?? true): ?>
             <div style="flex:1; min-width:120px;">
-                <strong>❌ <?= trans('events.show.declining') ?> (<?= count($participants['declined']) ?>):</strong>
+                <strong>❌ <?= trans('events.show.declining') ?> (<?= count($participants[\App\Enum\EventSubscriptionStatus::DECLINED->value] ?? []) ?>):</strong>
                 <div style="margin-top: 8px; <?= $list_style ?>">
-                <?php if (empty($participants['declined'])): ?>
+                <?php if (empty($participants[\App\Enum\EventSubscriptionStatus::DECLINED->value])): ?>
                     <div>Nessuno</div>
                 <?php else: ?>
-                    <?php foreach ($participants['declined'] as $d): ?>
+                    <?php foreach ($participants[\App\Enum\EventSubscriptionStatus::DECLINED->value] as $d): ?>
                         <div style="break-inside: avoid;"><?= htmlspecialchars($d) ?></div>
                     <?php endforeach; ?>
                 <?php endif; ?>
@@ -242,16 +242,16 @@
                 <span class="text-danger fst-italic"><?= trans('events.show.event_ended') ?></span>
             <?php else: ?>
                 <?php if ($event['allow_join'] ?? true): ?>
-                    <button type="button" class="btn btn-success px-4" onclick="toggleSignup(<?= $event['id'] ?>, 'accepted')"><?= trans('events.show.join_btn') ?></button>
+                    <button type="button" class="btn btn-success px-4" onclick="toggleSignup(<?= $event['id'] ?>, '<?= \App\Enum\EventSubscriptionStatus::ACCEPTED->value ?>')"><?= trans('events.show.join_btn') ?></button>
                 <?php endif; ?>
                 <?php if ($event['allow_maybe'] ?? false): ?>
-                    <button type="button" class="btn btn-warning px-4" onclick="toggleSignup(<?= $event['id'] ?>, 'maybe')"><?= trans('events.show.maybe_btn') ?></button>
+                    <button type="button" class="btn btn-warning px-4" onclick="toggleSignup(<?= $event['id'] ?>, '<?= \App\Enum\EventSubscriptionStatus::MAYBE->value ?>')"><?= trans('events.show.maybe_btn') ?></button>
                 <?php endif; ?>
                 <?php if ($event['allow_decline'] ?? true): ?>
-                    <button type="button" class="btn btn-danger px-4" onclick="toggleSignup(<?= $event['id'] ?>, 'declined')"><?= trans('events.show.decline_btn') ?></button>
+                    <button type="button" class="btn btn-danger px-4" onclick="toggleSignup(<?= $event['id'] ?>, '<?= \App\Enum\EventSubscriptionStatus::DECLINED->value ?>')"><?= trans('events.show.decline_btn') ?></button>
                 <?php endif; ?>
                 <?php if ($event['allow_remove'] ?? true): ?>
-                    <button type="button" class="btn btn-secondary px-4" onclick="toggleSignup(<?= $event['id'] ?>, 'removed')"><?= trans('events.show.cancel_btn') ?></button>
+                    <button type="button" class="btn btn-secondary px-4" onclick="toggleSignup(<?= $event['id'] ?>, '<?= \App\Enum\EventSubscriptionStatus::REMOVED->value ?>')"><?= trans('events.show.cancel_btn') ?></button>
                 <?php endif; ?>
             <?php endif; ?>
         </div>

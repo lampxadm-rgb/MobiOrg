@@ -4,10 +4,10 @@ namespace App\Enum;
 
 enum EventSubscriptionStatus: string
 {
-    case ACCEPTED = 'ACCEPTED';
-    case MAYBE = 'MAYBE';
-    case DECLINED = 'DECLINED';
-    case CANCELLED = 'CANCELLED';
+    case ACCEPTED = 'accepted';
+    case MAYBE = 'maybe';
+    case DECLINED = 'declined';
+    case REMOVED = 'removed';
 
     public function label(): string
     {

@@ -49,11 +49,11 @@
                                 <span class="badge bg-secondary"><?= htmlspecialchars($event['category_name'] ?? 'General') ?></span>
                                 <?php
                                     $myStatus = $event['my_status'] ?? null;
-                                    if ($myStatus === 'accepted') {
+                                    if ($myStatus === \App\Enum\EventSubscriptionStatus::ACCEPTED->value) {
                                         echo '<span class="badge bg-success ms-1"><i class="bi bi-check-circle"></i> ' . trans('events.attending') . '</span>';
-                                    } elseif ($myStatus === 'maybe') {
+                                    } elseif ($myStatus === \App\Enum\EventSubscriptionStatus::MAYBE->value) {
                                         echo '<span class="badge bg-warning text-dark ms-1"><i class="bi bi-question-circle"></i> ' . trans('events.maybe') . '</span>';
-                                    } elseif ($myStatus === 'declined') {
+                                    } elseif ($myStatus === \App\Enum\EventSubscriptionStatus::DECLINED->value) {
                                         echo '<span class="badge bg-danger ms-1"><i class="bi bi-x-circle"></i> ' . trans('events.declined') . '</span>';
                                     }
                                 ?>

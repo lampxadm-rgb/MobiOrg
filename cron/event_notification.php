@@ -47,9 +47,9 @@ foreach ($events_upcoming as $ev) {
             SELECT s.user_id, u.username
             FROM discord_event_signups s
             JOIN users u ON s.user_id = u.id
-            WHERE s.event_id = :event_id AND s.status = 'accepted'
+            WHERE s.event_id = :event_id AND s.status = :status
         ");
-        $stmtUsers->execute([':event_id' => $ev['id']]);
+        $stmtUsers->execute([':event_id' => $ev['id'], ':status' => \App\Enum\EventSubscriptionStatus::ACCEPTED->value]);
         $signed_up_users = $stmtUsers->fetchAll(PDO::FETCH_ASSOC);
     } catch (Exception $e) {
         echo "Errore durante il recupero degli utenti iscritti all'evento {$ev['name']}: " . $e->getMessage() . "\n";

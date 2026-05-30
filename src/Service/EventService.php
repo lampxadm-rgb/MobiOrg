@@ -110,7 +110,7 @@ class EventService
             }
         }
 
-        if ($status === 'removed') {
+        if ($status === \App\Enum\EventSubscriptionStatus::REMOVED->value) {
             $stmt = $this->db->prepare("DELETE FROM discord_event_signups WHERE event_id = :event_id AND user_id = :user_id");
             $success = $stmt->execute([
                 'event_id' => $eventId,
@@ -131,7 +131,7 @@ class EventService
             ]);
         }
 
-        if ($success && !in_array($status, ['accepted', 'maybe', 'tentative'])) {
+        if ($success && !in_array($status, [\App\Enum\EventSubscriptionStatus::ACCEPTED->value, \App\Enum\EventSubscriptionStatus::MAYBE->value])) {
             // Rimuovi eventuali assegnazioni veicoli e squadre qui (logica squad)
             $stmt_del = $this->db->prepare("DELETE FROM discord_event_assignments WHERE event_id = :eid AND user_id = :uid");
             $stmt_del->execute(['eid' => $eventId, 'uid' => $userId]);
@@ -157,7 +157,7 @@ class EventService
         }
 
         $participants = $this->getEventParticipants($eventId);
-        $acceptedAndMaybe = array_merge($participants['accepted'] ?? [], $participants['maybe'] ?? []);
+        $acceptedAndMaybe = array_merge($participants[\App\Enum\EventSubscriptionStatus::ACCEPTED->value] ?? [], $participants[\App\Enum\EventSubscriptionStatus::MAYBE->value] ?? []);
 
         $squads = !empty($event['published_squads_data']) ? json_decode($event['published_squads_data'], true) : [];
         if (!empty($squads)) {
@@ -214,7 +214,7 @@ class EventService
 
         foreach ($stmtRoster->fetchAll(\PDO::FETCH_ASSOC) as $r) {
             $name = $r['username'] ?: ($r['discord_nick'] ?: ($r['display_name'] ?: $r['discord_name']));
-            $status = $r['status'] === 'tentative' ? 'maybe' : $r['status'];
+            $status = $r['status'];
             if (isset($roster[$status])) {
                 $roster[$status][] = $name;
             }
@@ -347,15 +347,14 @@ class EventService
         $stmt->execute(['eid' => $eventId]);
         
         $participants = [
-            'accepted' => [],
-            'maybe' => [],
-            'declined' => []
+            \App\Enum\EventSubscriptionStatus::ACCEPTED->value => [],
+            \App\Enum\EventSubscriptionStatus::MAYBE->value => [],
+            \App\Enum\EventSubscriptionStatus::DECLINED->value => []
         ];
         
         foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $p) {
             $name = $p['username'] ?: ($p['discord_nick'] ?: ($p['display_name'] ?: $p['discord_name']));
-            // support legacy "tentative" mapping if any
-            $status = $p['status'] === 'tentative' ? 'maybe' : $p['status'];
+            $status = $p['status'];
             if (isset($participants[$status])) {
                 $participants[$status][] = $name;
             }
@@ -715,7 +714,7 @@ class EventService
     {
         $stmt = $this->db->prepare("
             SELECT 1 FROM discord_event_signups 
-            WHERE event_id = ? AND user_id = ? AND status IN ('accepted', 'maybe', 'tentative')
+            WHERE event_id = ? AND user_id = ? AND status IN ('accepted', 'maybe')
         ");
         $stmt->execute([$eventId, $userId]);
         return (bool)$stmt->fetchColumn();
@@ -750,7 +749,7 @@ class EventService
     {
         $stmt = $this->db->prepare("
             SELECT event_id FROM discord_event_signups 
-            WHERE user_id = ? AND status IN ('accepted', 'maybe', 'tentative')
+            WHERE user_id = ? AND status IN ('accepted', 'maybe')
         ");
         $stmt->execute([$userId]);
         $ids = $stmt->fetchAll(\PDO::FETCH_COLUMN);
@@ -780,7 +779,7 @@ class EventService
                 SELECT u.discord_id 
                 FROM discord_event_signups s
                 JOIN users u ON s.user_id = u.id
-                WHERE s.event_id = :eid AND s.status IN ('accepted', 'maybe', 'tentative')
+                WHERE s.event_id = :eid AND s.status IN ('accepted', 'maybe')
                 ORDER BY s.updated_at
             ");
             $stmt_part->execute(['eid' => $eventId]);
@@ -871,7 +870,7 @@ class EventService
                 SELECT user_id 
                 FROM discord_event_signups 
                 WHERE event_id = :eid 
-                AND status IN ('accepted', 'maybe', 'tentative')
+                AND status IN ('accepted', 'maybe')
                 AND minutes_present < :min_mins
             ");
             $stmt_to_decline->execute([

@@ -171,7 +171,7 @@ class EventController extends Controller
         $eventId = (int)($_POST['event_id'] ?? 0);
         $status = $_POST['status'] ?? '';
 
-        if ($eventId && in_array($status, ['accepted', 'declined', 'maybe', 'removed'])) {
+        if ($eventId && in_array($status, [\App\Enum\EventSubscriptionStatus::ACCEPTED->value, \App\Enum\EventSubscriptionStatus::DECLINED->value, \App\Enum\EventSubscriptionStatus::MAYBE->value, \App\Enum\EventSubscriptionStatus::REMOVED->value])) {
             $this->eventService->signupUser($eventId, $user->id, $status);
             $this->jsonResponse(['success' => true]);
         } else {

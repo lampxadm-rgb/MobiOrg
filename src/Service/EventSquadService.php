@@ -54,9 +54,9 @@ class EventSquadService
             SELECT s.user_id, u.username, u.discord_nick, u.display_name, u.discord_name, u.discord_roles 
             FROM discord_event_signups s
             JOIN users u ON s.user_id = u.id
-            WHERE s.event_id = ? AND s.status IN ('accepted', 'maybe', 'tentative')
+            WHERE s.event_id = ? AND s.status IN (?, ?)
         ");
-        $stmtU->execute([$eventId]);
+        $stmtU->execute([$eventId, \App\Enum\EventSubscriptionStatus::ACCEPTED->value, \App\Enum\EventSubscriptionStatus::MAYBE->value]);
         
         $unassignedTmp = [];
         foreach ($stmtU->fetchAll(\PDO::FETCH_ASSOC) as $p) {
@@ -87,7 +87,7 @@ class EventSquadService
         $stmtStatus->execute([$eventId, $userId]);
         $signup = $stmtStatus->fetch(\PDO::FETCH_ASSOC);
 
-        if ($signup && in_array($signup['status'], ['accepted', 'maybe', 'tentative'])) {
+        if ($signup && in_array($signup['status'], [\App\Enum\EventSubscriptionStatus::ACCEPTED->value, \App\Enum\EventSubscriptionStatus::MAYBE->value])) {
             $stmt = $this->db->prepare("INSERT INTO discord_event_squad_members (squad_id, user_id) VALUES (?, ?) ON CONFLICT (squad_id, user_id) DO NOTHING");
             return $stmt->execute([$squadId, $userId]);
         }
@@ -106,7 +106,7 @@ class EventSquadService
         $stmtStatus->execute([$eventId, $userId]);
         $signup = $stmtStatus->fetch(\PDO::FETCH_ASSOC);
 
-        if ($signup && in_array($signup['status'], ['accepted', 'maybe', 'tentative'])) {
+        if ($signup && in_array($signup['status'], [\App\Enum\EventSubscriptionStatus::ACCEPTED->value, \App\Enum\EventSubscriptionStatus::MAYBE->value])) {
             $stmt = $this->db->prepare("UPDATE discord_event_squad_members SET set_id = ?, is_leader = ? WHERE squad_id = ? AND user_id = ?");
             return $stmt->execute([$setId, $isLeader, $squadId, $userId]);
         }

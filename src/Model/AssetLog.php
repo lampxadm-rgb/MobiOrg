@@ -20,9 +20,25 @@ class AssetLog
     public ?string $created_at;
     public ?int $operation_id = null;
 
-    // Join mappings
+    // Workflow state fields (added by migration_asset_logs_workflow.sql)
+    public string $status = 'COMPLETED'; // COMPLETED | PENDING | CLAIMED | AVAILABLE | APPROVED | DENIED | CANCELLED
+    public ?string $request_type = null; // TRANSFER_OFFER | DONATION | SHARED_REQUEST | null (regular log)
+    public bool $is_offer = false;
+    public ?string $updated_at = null;
+
+    // Join mappings – populated by queries
     public ?string $initiator_username = null;
     public ?string $target_username = null;
+
+    // For workflow requests list: original requester (from PENDING state, via LATERAL join)
+    public ?int    $requester_id           = null;
+    public ?string $requester_username      = null;
+    public ?string $requester_role_context  = null;
+    public ?string $original_notes         = null;
+
+    // Asset reference (optional, joined in list queries)
+    public ?string $asset_name  = null;
+    public ?string $asset_model = null;
 
     public function __construct(array $data = [])
     {
@@ -32,15 +48,29 @@ class AssetLog
         $this->initiator_role_context = $data['initiator_role_context'] ?? null;
         $this->target_id = isset($data['target_id']) ? (int)$data['target_id'] : null;
         $this->target_role_context = $data['target_role_context'] ?? null;
-        
+
         if (isset($data['action'])) $this->action = AssetAction::tryFrom($data['action']);
-        
+
         if (isset($data['quantity'])) $this->quantity = (float)$data['quantity'];
         $this->notes = $data['notes'] ?? null;
         $this->created_at = $data['created_at'] ?? null;
 
         $this->initiator_username = $data['initiator_username'] ?? null;
-        $this->target_username = $data['target_username'] ?? null;
+        $this->target_username    = $data['target_username']    ?? null;
         $this->operation_id = isset($data['operation_id']) ? (int)$data['operation_id'] : null;
+
+        // Workflow state
+        $this->status       = $data['status']       ?? 'COMPLETED';
+        $this->request_type = $data['request_type'] ?? null;
+        $this->is_offer     = isset($data['is_offer']) && (bool)$data['is_offer'];
+        $this->updated_at   = $data['updated_at']   ?? null;
+
+        // Requests-list extras
+        $this->requester_id          = isset($data['requester_id'])          ? (int)$data['requester_id'] : null;
+        $this->requester_username     = $data['requester_username']     ?? null;
+        $this->requester_role_context = $data['requester_role_context'] ?? null;
+        $this->original_notes        = $data['original_notes']         ?? null;
+        $this->asset_name            = $data['asset_name']             ?? null;
+        $this->asset_model           = $data['asset_model']            ?? null;
     }
 }

@@ -35,7 +35,7 @@
                         <select class="form-select" name="target_user_id" required>
                             <option value="">Select User...</option>
                             <?php foreach ($users as $u): ?>
-                                <option value="<?= htmlspecialchars((string)$u['id']) ?>"><?= htmlspecialchars($u['username']) ?></option>
+                                <option value="<?= htmlspecialchars((string)$u->id) ?>"><?= htmlspecialchars($u->username) ?></option>
                             <?php endforeach; ?>
                         </select>
                     </div>

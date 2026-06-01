@@ -298,9 +298,45 @@ try {
         $controller = new \App\Controller\AssetController();
         $controller->history();
 
+    } elseif ($requestUri === '/assets/edit') {
+        $controller = new \App\Controller\AssetController();
+        $controller->edit();
+
+    } elseif ($requestUri === '/assets/delete') {
+        $controller = new \App\Controller\AssetController();
+        $controller->delete();
+
     } elseif ($requestUri === '/assets/operation') {
         $controller = new \App\Controller\AssetController();
         $controller->operation();
+
+    } elseif ($requestUri === '/assets/operations') {
+        $controller = new \App\Controller\AssetController();
+        $controller->operations();
+
+    } elseif (preg_match('#^/assets/(storekeeper|banker|captain|merchant)/operations$#', $requestUri, $matches)) {
+        $controller = new \App\Controller\AssetController();
+        $controller->operationsByRole($matches[1]);
+
+    } elseif ($requestUri === '/assets/requests') {
+        $controller = new \App\Controller\AssetController();
+        $controller->requests();
+
+    } elseif ($requestUri === '/assets/resolve') {
+        $controller = new \App\Controller\AssetController();
+        $controller->resolve();
+
+    } elseif ($requestUri === '/assets/donate') {
+        $controller = new \App\Controller\AssetController();
+        $controller->donate();
+
+    } elseif ($requestUri === '/assets/admin') {
+        $controller = new \App\Controller\AssetController();
+        $controller->adminView();
+
+    } elseif ($requestUri === '/assets/shared') {
+        $controller = new \App\Controller\AssetController();
+        $controller->shared();
 
     } elseif (preg_match('#^/assets/(storekeeper|banker|captain|merchant)$#', $requestUri, $matches)) {
         $controller = new \App\Controller\AssetController();

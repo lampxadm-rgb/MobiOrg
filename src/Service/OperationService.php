@@ -173,7 +173,23 @@ class OperationService
             $stmtAccess->execute($params);
 
             if (!$stmtAccess->fetchColumn()) {
-                return null;
+                // Also grant access via asset_logs (asset-only operations):
+                // creator, or any initiator/target across all log rows for this operation.
+                $assetAccessSql = "SELECT 1 FROM operations o
+                                   WHERE o.id = :operation_id AND (
+                                       o.created_by = :viewer_user_id
+                                       OR EXISTS (
+                                           SELECT 1 FROM asset_logs al
+                                           WHERE al.operation_id = :operation_id
+                                             AND (al.initiator_id = :viewer_user_id OR al.target_id = :viewer_user_id)
+                                       )
+                                   ) LIMIT 1";
+                $stmtAssetAccess = $this->pdo->prepare($assetAccessSql);
+                $stmtAssetAccess->execute([':operation_id' => $operationId, ':viewer_user_id' => $viewerUserId]);
+
+                if (!$stmtAssetAccess->fetchColumn()) {
+                    return null;
+                }
             }
         }
 
@@ -187,6 +203,20 @@ class OperationService
         );
         $stmtTx->execute([':operation_id' => $operationId]);
         $transactions = $stmtTx->fetchAll(PDO::FETCH_CLASS, \App\Model\Transaction::class);
+
+        $stmtAl = $this->pdo->prepare(
+            "SELECT al.*, ui.username AS initiator_username, ut.username AS target_username
+             FROM asset_logs al
+             LEFT JOIN users ui ON ui.id = al.initiator_id
+             LEFT JOIN users ut ON ut.id = al.target_id
+             WHERE al.operation_id = :operation_id
+             ORDER BY al.id ASC"
+        );
+        $stmtAl->execute([':operation_id' => $operationId]);
+        $assetLogs = array_map(
+            static fn(array $row) => new \App\Model\AssetLog($row),
+            $stmtAl->fetchAll(PDO::FETCH_ASSOC)
+        );
 
         $this->populateManagerForOperation($operation, $transactions);
 
@@ -209,12 +239,133 @@ class OperationService
         }
 
         $operation->transactions = $transactions;
+        $operation->asset_logs   = $assetLogs;
 
         return [
-            'id' => $operationId,
-            'operation' => $operation,
+            'id'          => $operationId,
+            'operation'   => $operation,
             'transactions' => $transactions,
+            'asset_logs'  => $assetLogs,
         ];
+    }
+
+    // -------------------------------------------------------------------------
+    // Asset-Operations History (mirrors bank history methods using asset_logs)
+    // -------------------------------------------------------------------------
+
+    /**
+     * Personal asset-operations visible to the given user (they appear as initiator without a role context).
+     *
+     * @return array<int, \App\Model\Operation>
+     */
+    public function getPersonalAssetOperations(int $userId): array
+    {
+        return $this->getAssetHistoryOperationsByMatch(
+            'al0.initiator_id = :user_id AND al0.initiator_role_context IS NULL',
+            [':user_id' => $userId]
+        );
+    }
+
+    /**
+     * Asset-operations visible for a specific role context, optionally scoped to a single user.
+     *
+     * @return array<int, \App\Model\Operation>
+     */
+    public function getRoleAssetOperations(string $role, ?int $userId = null): array
+    {
+        if ($userId !== null) {
+            return $this->getAssetHistoryOperationsByMatch(
+                '(al0.initiator_role_context = :role AND al0.initiator_id = :user_id)
+                 OR (al0.target_role_context = :role AND al0.target_id = :user_id)',
+                [':role' => $role, ':user_id' => $userId],
+                "o.manager_user_id = :user_id AND o.manager_role = :role"
+            );
+        }
+
+        return $this->getAssetHistoryOperationsByMatch(
+            'al0.initiator_role_context = :role OR al0.target_role_context = :role',
+            [':role' => $role],
+            "o.manager_role = :role"
+        );
+    }
+
+    /**
+     * All asset-operations (admin / storekeeper-all view).
+     *
+     * @return array<int, \App\Model\Operation>
+     */
+    public function getAllAssetOperations(): array
+    {
+        return $this->getAssetHistoryOperationsByMatch('1=1', []);
+    }
+
+    /**
+     * Core query for asset-operations history.  Mirrors getHistoryOperationsByMatch() but
+     * uses asset_logs instead of bank_transactions.
+     *
+     * @param array<string, mixed> $params
+     * @return array<int, \App\Model\Operation>
+     */
+    private function getAssetHistoryOperationsByMatch(
+        string $matchCondition,
+        array $params = [],
+        string $managerCondition = 'FALSE'
+    ): array {
+        // EXISTS alias (al0.*) and DISPLAY alias (ald.*) derived from caller condition
+        $matchExists  = str_replace('al.', 'al0.', $matchCondition);
+        $assetTypes   = "'" . implode("','", \App\Enum\OperationType::getAssetTypes()) . "'";
+
+        $sql = "SELECT o.*, u.username AS created_by_username, mu.username AS manager_username,
+                       ald.id                      AS display_transaction_id,
+                       ald.action                  AS display_transaction_type,
+                       CAST(ald.quantity AS INT)   AS display_transaction_amount,
+                       '+'                         AS display_transaction_sign,
+                       COALESCE(al_latest.status, o.status) AS display_transaction_status,
+                       ald.initiator_id            AS display_initiator_user_id,
+                       ald.initiator_role_context  AS display_initiator_role_context,
+                       ui.username                 AS display_initiator_username,
+                       ald.target_id               AS display_target_user_id,
+                       ald.target_role_context     AS display_target_role_context,
+                       ut.username                 AS display_target_username,
+                       ald.notes                   AS display_transaction_notes
+                FROM operations o
+                LEFT JOIN users u  ON u.id  = o.created_by
+                LEFT JOIN users mu ON mu.id = o.manager_user_id
+                -- Display row: first asset_log for this operation
+                LEFT JOIN LATERAL (
+                    SELECT ald_inner.*
+                    FROM asset_logs ald_inner
+                    WHERE ald_inner.operation_id = o.id
+                    ORDER BY ald_inner.id ASC
+                    LIMIT 1
+                ) ald ON TRUE
+                LEFT JOIN users ui ON ui.id = ald.initiator_id
+                LEFT JOIN users ut ON ut.id = ald.target_id
+                -- Latest workflow status for list-view badge
+                LEFT JOIN LATERAL (
+                    SELECT al_last.status AS status
+                    FROM asset_logs al_last
+                    WHERE al_last.operation_id = o.id
+                      AND al_last.request_type IS NOT NULL
+                    ORDER BY al_last.id DESC
+                    LIMIT 1
+                ) al_latest ON TRUE
+                WHERE (
+                    EXISTS (
+                        SELECT 1
+                        FROM asset_logs al0
+                        WHERE al0.operation_id = o.id
+                          AND ($matchExists)
+                    )
+                    OR ($managerCondition)
+                )
+                AND o.type IN ($assetTypes)
+                ORDER BY o.created_at DESC, o.id DESC";
+
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($params);
+
+        return $stmt->fetchAll(\PDO::FETCH_CLASS, \App\Model\Operation::class);
     }
 
     /**

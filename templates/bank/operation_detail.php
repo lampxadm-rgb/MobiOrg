@@ -2,6 +2,7 @@
 /**
  * @var \App\Model\Operation $operation
  * @var array<int, \App\Model\Transaction> $transactions
+ * @var array<int, \App\Model\AssetLog> $assetLogs
  * @var array $relatedEvents
  * @var array $sellGroupEvents
  */
@@ -10,11 +11,13 @@ use App\Enum\TransactionStatus;
 USE App\Enum\OperationType;
 use App\Enum\OperationStatus;
 use App\Enum\SystemRole;
+use App\Enum\AssetAction;
 use App\Service\TransactionService;
 
-$relatedEvents = $relatedEvents ?? [];
+$relatedEvents   = $relatedEvents   ?? [];
 $sellGroupEvents = $sellGroupEvents ?? [];
-$permissions = $permissions ?? [];
+$permissions     = $permissions     ?? [];
+$assetLogs       = $assetLogs       ?? [];
 
 $canManage = $permissions['can_manage'] ?? false;
 $canDelete = $permissions['can_delete'] ?? false;
@@ -458,6 +461,182 @@ $currentUri = $_SERVER['REQUEST_URI'];
         </div>
     </div>
 </div>
+
+<?php if (!empty($assetLogs)): ?>
+<?php
+    // Determine asset-log workflow status badge class
+    $assetStatusBadge = static function(string $s): string {
+        return match ($s) {
+            'PENDING'   => 'bg-warning text-dark',
+            'CLAIMED'   => 'bg-info text-dark',
+            'AVAILABLE' => 'bg-primary',
+            'APPROVED'  => 'bg-success',
+            'DENIED'    => 'bg-danger',
+            'CANCELLED' => 'bg-secondary',
+            default     => 'bg-success',
+        };
+    };
+
+    $isAssetOp    = $permissions['is_asset_op']    ?? false;
+    $canManageAsset = $permissions['can_manage_asset'] ?? false;
+    // Latest non-audit workflow log (determines pending action buttons)
+    $workflowLogs = array_values(array_filter(
+        $assetLogs,
+        static fn(\App\Model\AssetLog $l) => $l->request_type !== null
+    ));
+    // Current state = last workflow log
+    $currentWorkflow = !empty($workflowLogs) ? end($workflowLogs) : null;
+?>
+<div class="card shadow-sm border-0 mb-4">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <h6 class="mb-0"><i class="bi bi-box-seam me-2"></i><?= trans('assets.asset_logs') ?></h6>
+        <?php if ($currentWorkflow !== null): ?>
+            <span class="badge <?= $assetStatusBadge($currentWorkflow->status) ?>">
+                <?= htmlspecialchars($currentWorkflow->status) ?>
+            </span>
+        <?php endif; ?>
+    </div>
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table table-sm table-hover table-striped align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th><?= trans('assets.date') ?></th>
+                        <th><?= trans('assets.action') ?></th>
+                        <th><?= trans('assets.initiator') ?></th>
+                        <th><?= trans('assets.target') ?></th>
+                        <th><?= trans('assets.quantity') ?></th>
+                        <th><?= trans('operations.status') ?></th>
+                        <th><?= trans('assets.notes') ?></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach ($assetLogs as $al): ?>
+                        <tr>
+                            <td class="small text-muted">
+                                <?= date('y-m-d H:i', strtotime((string)($al->created_at ?? ''))) ?>
+                            </td>
+                            <td>
+                                <?php $alAction = AssetAction::tryFrom((string)($al->action?->value ?? $al->action ?? '')); ?>
+                                <span class="badge bg-secondary">
+                                    <?= htmlspecialchars($alAction ? ucfirst(strtolower($alAction->value)) : (string)($al->action?->value ?? '-')) ?>
+                                </span>
+                            </td>
+                            <td>
+                                <?php if (!empty($al->initiator_username)): ?>
+                                    <small><?= htmlspecialchars($al->initiator_username) ?></small><br>
+                                <?php endif; ?>
+                                <?php if (!empty($al->initiator_role_context)): ?>
+                                    <span class="badge bg-secondary"><?= htmlspecialchars($al->initiator_role_context) ?></span>
+                                <?php endif; ?>
+                            </td>
+                            <td>
+                                <?php if (!empty($al->target_username)): ?>
+                                    <small><?= htmlspecialchars($al->target_username) ?></small><br>
+                                <?php endif; ?>
+                                <?php if (!empty($al->target_role_context)): ?>
+                                    <span class="badge bg-secondary"><?= htmlspecialchars($al->target_role_context) ?></span>
+                                <?php else: ?>
+                                    <span class="text-muted">—</span>
+                                <?php endif; ?>
+                            </td>
+                            <td class="fw-semibold">
+                                <?= number_format($al->quantity, $al->quantity == (int)$al->quantity ? 0 : 2, ',', '.') ?>
+                            </td>
+                            <td>
+                                <?php if ($al->request_type !== null): ?>
+                                    <span class="badge <?= $assetStatusBadge($al->status) ?>">
+                                        <?= htmlspecialchars($al->status) ?>
+                                    </span>
+                                <?php else: ?>
+                                    <span class="text-muted small">—</span>
+                                <?php endif; ?>
+                            </td>
+                            <td class="small"><?= htmlspecialchars($al->notes ?? '') ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+        <?php if ($canManageAsset && $currentWorkflow !== null && $isPendingOperation): ?>
+            <div class="p-3 border-top d-flex flex-wrap gap-2">
+                <?php $wfType = $currentWorkflow->request_type; $wfStatus = $currentWorkflow->status; ?>
+
+                <?php if ($wfType === 'TRANSFER_OFFER' && $wfStatus === 'PENDING'): ?>
+                    <form method="post" action="/operation/manage" class="d-inline">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="asset_accept_transfer">
+                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                        <button class="btn btn-sm btn-success"><?= trans('assets.accept_transfer') ?></button>
+                    </form>
+                    <form method="post" action="/operation/manage" class="d-inline">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="asset_deny">
+                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                        <button class="btn btn-sm btn-danger"><?= trans('assets.deny') ?></button>
+                    </form>
+                <?php elseif ($wfType === 'TRANSFER_OFFER' && $wfStatus === 'CLAIMED'): ?>
+                    <form method="post" action="/operation/manage" class="d-inline">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="asset_confirm_transfer">
+                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                        <button class="btn btn-sm btn-success"><?= trans('assets.confirm_transfer') ?></button>
+                    </form>
+                <?php elseif ($wfType === 'DONATION' && $wfStatus === 'PENDING'): ?>
+                    <form method="post" action="/operation/manage" class="d-inline">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="asset_claim_donation">
+                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                        <button class="btn btn-sm btn-primary"><?= trans('assets.claim_donation') ?></button>
+                    </form>
+                    <form method="post" action="/operation/manage" class="d-inline">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="asset_deny">
+                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                        <button class="btn btn-sm btn-danger"><?= trans('assets.cancel') ?></button>
+                    </form>
+                <?php elseif ($wfType === 'DONATION' && $wfStatus === 'CLAIMED'): ?>
+                    <form method="post" action="/operation/manage" class="d-inline">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="asset_confirm_transfer">
+                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                        <button class="btn btn-sm btn-success"><?= trans('assets.confirm_donation') ?></button>
+                    </form>
+                <?php elseif ($wfType === 'SHARED_REQUEST' && $wfStatus === 'PENDING'): ?>
+                    <form method="post" action="/operation/manage" class="d-inline">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="asset_confirm_availability">
+                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                        <button class="btn btn-sm btn-primary"><?= trans('assets.confirm_availability') ?></button>
+                    </form>
+                    <form method="post" action="/operation/manage" class="d-inline">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="asset_deny">
+                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                        <button class="btn btn-sm btn-danger"><?= trans('assets.deny') ?></button>
+                    </form>
+                <?php elseif ($wfType === 'SHARED_REQUEST' && $wfStatus === 'AVAILABLE'): ?>
+                    <form method="post" action="/operation/manage" class="d-inline">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="asset_confirm_receipt_shared">
+                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                        <button class="btn btn-sm btn-success"><?= trans('assets.confirm_receipt') ?></button>
+                    </form>
+                <?php endif; ?>
+            </div>
+        <?php endif; ?>
+    </div>
+</div>
+<?php endif; ?>
 
 <?php if ($canDelete): ?>
 <div class="modal fade" id="deleteOperationModal" tabindex="-1" aria-labelledby="deleteOperationModalLabel" aria-hidden="true">

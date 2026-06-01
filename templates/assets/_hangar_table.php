@@ -53,27 +53,9 @@
                                     <?= htmlspecialchars($asset->location_name ?? 'Unknown') ?>
                                 </td>
                                 <td class="text-end">
-                                    <?php if ($assetsData['role_context'] === null): ?>
-                                        <div class="d-inline-flex gap-2 align-items-center">
-                                            <div id="share-toggle-<?= $asset->id ?>">
-                                                <?php if ($asset->is_shared): ?>
-                                                    <span class="badge bg-success" style="cursor:pointer;" hx-post="/assets/share" hx-vals='{"asset_id": <?= $asset->id ?>, "is_shared": 0}' hx-target="#share-toggle-<?= $asset->id ?>"><i class="bi bi-people-fill me-1"></i> Shared</span>
-                                                <?php else: ?>
-                                                    <span class="badge bg-secondary" style="cursor:pointer;" hx-post="/assets/share" hx-vals='{"asset_id": <?= $asset->id ?>, "is_shared": 1}' hx-target="#share-toggle-<?= $asset->id ?>"><i class="bi bi-lock-fill me-1"></i> Private</span>
-                                                <?php endif; ?>
-                                            </div>
-                                    <?php endif; ?>
-                                    
-                                    <button class="btn btn-sm btn-outline-warning text-dark mx-1" hx-get="/assets/transfer?id=<?= $asset->id ?>" hx-target="#modal-container" title="Transfer">
-                                        <i class="bi bi-send"></i>
-                                    </button>
-                                    <a href="/assets/history?id=<?= $asset->id ?>" class="btn btn-sm btn-outline-info text-dark mx-1" title="History">
-                                        <i class="bi bi-clock-history"></i>
+                                    <a href="/assets/history?id=<?= $asset->id ?>" class="btn btn-sm btn-outline-info text-dark" title="Dettagli / Gestisci">
+                                        <i class="bi bi-gear-fill me-1"></i> Dettagli
                                     </a>
-                                    
-                                    <?php if ($assetsData['role_context'] === null): ?>
-                                        </div>
-                                    <?php endif; ?>
                                 </td>
                             </tr>
                         <?php endforeach; ?>

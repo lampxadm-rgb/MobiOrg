@@ -60,11 +60,13 @@ class AssetController extends Controller
             }
             $asset->name = $asset->reference_item ? $asset->reference_item->name : 'Unknown';
 
-            if ($asset->location_type && $asset->location_id) {
+            if ($asset->location_type !== null && $asset->location_id !== null) {
                 $locName = $this->uexService->getLocationName($asset->location_type, $asset->location_id);
-                $asset->location_name = $locName ? '[' . ucfirst($asset->location_type) . '] ' . $locName : ucfirst($asset->location_type) . " #" . $asset->location_id;
+                $asset->location_name = $locName
+                    ? '[' . ucfirst($asset->location_type) . '] ' . $locName
+                    : ucfirst($asset->location_type) . ' #' . $asset->location_id;
             } else {
-                $asset->location_name = 'Unknown';
+                $asset->location_name = null;
             }
         }
         return $assets;
@@ -259,26 +261,51 @@ class AssetController extends Controller
         $incomingRequests = $this->assetService->getIncomingRequests($user->id, $roleContext);
         $outgoingRequests = $this->assetService->getOutgoingRequests($user->id, $roleContext);
 
-        foreach ($incomingRequests as $req) {
-            if ($req->asset) {
-                if ($req->asset->asset_type === AssetType::ITEM) {
-                    $req->asset->reference_item = $this->uexService->getItemById($req->asset->reference_id);
-                } elseif ($req->asset->asset_type === AssetType::COMMODITY) {
-                    $req->asset->reference_commodity = $this->uexService->getCommodityById($req->asset->reference_id);
-                }
-            }
-        }
-        foreach ($outgoingRequests as $req) {
-            if ($req->asset) {
-                if ($req->asset->asset_type === AssetType::ITEM) {
-                    $req->asset->reference_item = $this->uexService->getItemById($req->asset->reference_id);
-                } elseif ($req->asset->asset_type === AssetType::COMMODITY) {
-                    $req->asset->reference_commodity = $this->uexService->getCommodityById($req->asset->reference_id);
-                }
-            }
+        // Pending donations visible to systemrole users
+        $pendingDonations = [];
+        $systemRolesList = [\App\Enum\SystemRole::STOREKEEPER, \App\Enum\SystemRole::BANKER, \App\Enum\SystemRole::CAPTAIN, \App\Enum\SystemRole::MERCHANT];
+        $userSystemRoles = array_values(array_filter($systemRolesList, fn($r) => $this->roleService->hasSystemRole($user->getRolesArray(), $r)));
+        $hasSystemRole = !empty($userSystemRoles);
+        if ($hasSystemRole || user_can(\App\Enum\SystemRole::ADMIN)) {
+            $pendingDonations = $this->assetService->getPendingDonations();
         }
 
-        require __DIR__ . '/../../templates/assets/requests.php';
+            foreach ($incomingRequests as $req) {
+                if ($req->asset) {
+                    if ($req->asset->asset_type === AssetType::ITEM) {
+                        $req->asset->reference_item = $this->uexService->getItemById($req->asset->reference_id);
+                    } elseif ($req->asset->asset_type === AssetType::COMMODITY) {
+                        $req->asset->reference_commodity = $this->uexService->getCommodityById($req->asset->reference_id);
+                    }
+                }
+            }
+            foreach ($outgoingRequests as $req) {
+                if ($req->asset) {
+                    if ($req->asset->asset_type === AssetType::ITEM) {
+                        $req->asset->reference_item = $this->uexService->getItemById($req->asset->reference_id);
+                    } elseif ($req->asset->asset_type === AssetType::COMMODITY) {
+                        $req->asset->reference_commodity = $this->uexService->getCommodityById($req->asset->reference_id);
+                    }
+                }
+            }
+            foreach ($pendingDonations as $req) {
+                if ($req->asset) {
+                    if ($req->asset->asset_type === AssetType::ITEM) {
+                        $req->asset->reference_item = $this->uexService->getItemById($req->asset->reference_id);
+                    } elseif ($req->asset->asset_type === AssetType::COMMODITY) {
+                        $req->asset->reference_commodity = $this->uexService->getCommodityById($req->asset->reference_id);
+                    }
+                }
+            }
+
+        $this->render('assets/requests', [
+            'incomingRequests' => $incomingRequests,
+            'outgoingRequests' => $outgoingRequests,
+            'pendingDonations' => $pendingDonations,
+            'hasSystemRole'    => $hasSystemRole,
+            'userSystemRoles'  => $userSystemRoles,
+            'user'             => $user,
+        ]);
     }
 
     public function resolve()
@@ -292,31 +319,86 @@ class AssetController extends Controller
         $roleContext = $_SESSION['active_role_context'] ?? null;
         if ($roleContext === '') $roleContext = null;
 
-        if (!in_array($action, ['approve', 'reject'])) {
+        if (!in_array($action, ['approve', 'deny', 'claim', 'confirm_transfer', 'confirm_availability', 'confirm_receipt'])) {
             $this->addFlash('danger', 'Invalid action.');
             $this->redirect('/assets/requests');
         }
 
         try {
-            $status = $action === 'approve' ? \App\Enum\RequestStatus::APPROVED : \App\Enum\RequestStatus::REJECTED;
-            
-            $operationId = null;
-            if ($status === \App\Enum\RequestStatus::APPROVED) {
+$locationCombo = $_POST['location'] ?? null;
+        $locationType = null;
+        $locationId = null;
+        if ($locationCombo) {
+            [$locationType, $locationIdStr] = explode('-', $locationCombo, 2);
+            $locationType = $locationType ?: null;
+            $locationId = isset($locationIdStr) ? ((int)$locationIdStr ?: null) : null;
+        }
+
+        if ($action === 'approve') {
+            // Receiver accepts a TRANSFER_OFFER (PENDING → CLAIMED). No asset movement yet.
+            $this->assetService->acceptTransferOffer($requestId, $user->id);
+
+            } elseif ($action === 'deny') {
+                // Dispatch by request type
+                $db = \App\Core\Database::getInstance()->getConnection();
+                $stmt = $db->prepare("SELECT request_type FROM asset_requests WHERE id = :id");
+                $stmt->execute([':id' => $requestId]);
+                $reqRow = $stmt->fetch(\PDO::FETCH_ASSOC);
+                if ($reqRow && $reqRow['request_type'] === 'DONATION') {
+                    $this->assetService->cancelDonation($requestId, $user->id);
+                } elseif ($reqRow && $reqRow['request_type'] === 'TRANSFER_OFFER') {
+                    $this->assetService->denyTransferOffer($requestId, $user->id);
+                } else {
+                    $this->assetService->resolveRequest($requestId, $user->id, $roleContext, \App\Enum\RequestStatus::DENIED, null, null, null);
+                }
+
+            } elseif ($action === 'claim') {
+                // Systemrole claims a DONATION — validate and use the role posted from the form
+                $claimerRole = $_POST['claimer_role'] ?? null;
+                if ($claimerRole === '') $claimerRole = null;
+                if (!$claimerRole) {
+                    throw new \Exception('Please select a role to claim with.');
+                }
+                $validRole = \App\Enum\SystemRole::tryFrom($claimerRole);
+                if (!$validRole || !$this->roleService->hasSystemRole($user->getRolesArray(), $validRole)) {
+                    throw new \Exception('Invalid role or you do not hold that role.');
+                }
+                $this->assetService->claimDonation($requestId, $user->id, $claimerRole);
+
+            } elseif ($action === 'confirm_transfer') {
+                // Dispatch by request type: TRANSFER_OFFER or DONATION (both CLAIMED → APPROVED)
+                $db = \App\Core\Database::getInstance()->getConnection();
+                $stmt = $db->prepare("SELECT request_type FROM asset_requests WHERE id = :id");
+                $stmt->execute([':id' => $requestId]);
+                $reqRow = $stmt->fetch(\PDO::FETCH_ASSOC);
+                if ($reqRow && $reqRow['request_type'] === 'TRANSFER_OFFER') {
+                    $this->assetService->confirmTransferReceipt($requestId, $user->id, $locationType, $locationId);
+                } else {
+                    // DONATION: operation is looked up from the stored request record
+                    $this->assetService->confirmDonationTransfer($requestId, $user->id, $locationType, $locationId);
+                }
+
+            } elseif ($action === 'confirm_availability') {
+                // Owner confirms availability of a SHARED_REQUEST (PENDING → AVAILABLE)
+                $this->assetService->confirmSharedAvailability($requestId, $user->id, $roleContext);
+
+            } elseif ($action === 'confirm_receipt') {
+                // Requester confirms physical receipt of a SHARED_REQUEST (AVAILABLE → APPROVED)
                 $operationService = new \App\Service\OperationService();
                 $operationId = $operationService->createAssetOperation(
                     $user->id,
                     \App\Enum\OperationType::ASSET_TRANSFER,
                     \App\Enum\OperationStatus::COMPLETED,
-                    "Request #$requestId Resolution",
+                    "Shared asset #$requestId receipt confirmed",
                     $roleContext,
                     $user->id
                 );
+                $this->assetService->confirmSharedReceipt($requestId, $user->id, $roleContext, $locationType, $locationId, $operationId);
             }
 
-            $this->assetService->resolveRequest($requestId, $user->id, $roleContext, $status, null, $operationId);
             $this->addFlash('success', 'Request resolved successfully.');
         } catch (\Exception $e) {
-            $this->addFlash('danger', 'Error resolving request: ' . $e->getMessage());
+            $this->addFlash('danger', 'Error: ' . $e->getMessage());
         }
 
         $this->redirect('/assets/requests');
@@ -381,7 +463,7 @@ class AssetController extends Controller
             $operationId = $operationService->createAssetOperation(
                 $user->id,
                 $operationType,
-                \App\Enum\OperationStatus::COMPLETED,
+                \App\Enum\OperationStatus::PENDING,
                 $notes,
                 $asset->role_context,
                 $user->id
@@ -429,6 +511,117 @@ class AssetController extends Controller
         }
     }
 
+    public function edit()
+    {
+        $this->requireAuth();
+        $user = clone $this->authService->getCurrentUser();
+        $assetId = (int)($_REQUEST['id'] ?? 0);
+        
+        $asset = $this->assetService->getAssetById($assetId);
+        if (!$asset) {
+            $this->addFlash('error', 'Asset not found.');
+            return $this->redirect('/assets');
+        }
+
+        $isAdmin = user_can(\App\Enum\SystemRole::ADMIN);
+        $isAssetOwner = false;
+        if ($asset->owner_id === $user->id) {
+            if ($asset->role_context === null) {
+                $isAssetOwner = true;
+            } else {
+                $assetRole = \App\Enum\SystemRole::tryFrom($asset->role_context);
+                $isAssetOwner = $assetRole && $this->roleService->hasSystemRole($user->getRolesArray(), $assetRole);
+            }
+        }
+
+        if (!$isAdmin && !$isAssetOwner) {
+            $this->addFlash('error', 'Unauthorized to edit this asset.');
+            return $this->redirect('/assets');
+        }
+
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $this->requireCsrfValid();
+            $quantity = (float)($_POST['quantity'] ?? 0);
+            $locationCombo = $_POST['location'] ?? null;
+            $locationType = null;
+            $locationId = null;
+            if ($locationCombo) {
+                [$locationType, $locationIdStr] = explode('-', $locationCombo, 2);
+                $locationType = $locationType ?: null;
+                $locationId = isset($locationIdStr) ? ((int)$locationIdStr ?: null) : null;
+            }
+
+            if ($quantity < 0) $quantity = 0;
+            if ($asset->asset_type === \App\Enum\AssetType::ITEM) {
+                $quantity = (int)$quantity;
+            }
+
+            try {
+                $actorRole = $isAssetOwner ? $asset->role_context : null;
+                $this->assetService->updateAsset($assetId, $quantity, $locationType, $locationId, $user->id, $actorRole);
+                $this->addFlash('success', 'Asset updated successfully.');
+            } catch (\Exception $e) {
+                $this->addFlash('error', $e->getMessage());
+            }
+            return $this->redirect('/assets/history?id=' . $assetId);
+        }
+
+        $asset = $this->populateAssetReferences([$asset])[0];
+        $locations = $this->uexService->getLocations();
+
+        $this->renderPartial('assets/_edit_modal', [
+            'asset' => $asset,
+            'locations' => $locations
+        ]);
+    }
+
+    public function delete()
+    {
+        $this->requireAuth();
+        $user = clone $this->authService->getCurrentUser();
+        $assetId = (int)($_REQUEST['id'] ?? 0);
+
+        $asset = $this->assetService->getAssetById($assetId);
+        if (!$asset) {
+            $this->addFlash('error', 'Asset not found.');
+            return $this->redirect('/assets');
+        }
+
+        $isAdmin = user_can(\App\Enum\SystemRole::ADMIN);
+        $isAssetOwner = false;
+        if ($asset->owner_id === $user->id) {
+            if ($asset->role_context === null) {
+                $isAssetOwner = true;
+            } else {
+                $assetRole = \App\Enum\SystemRole::tryFrom($asset->role_context);
+                $isAssetOwner = $assetRole && $this->roleService->hasSystemRole($user->getRolesArray(), $assetRole);
+            }
+        }
+
+        if (!$isAdmin && !$isAssetOwner) {
+            $this->addFlash('error', 'Unauthorized to delete this asset.');
+            return $this->redirect('/assets');
+        }
+
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $this->requireCsrfValid();
+            try {
+                $actorRole = $isAssetOwner ? $asset->role_context : null;
+                $this->assetService->deleteAsset($assetId, $user->id, $actorRole);
+                $this->addFlash('success', 'Asset deleted successfully.');
+                return $this->redirect('/assets');
+            } catch (\Exception $e) {
+                $this->addFlash('error', $e->getMessage());
+                return $this->redirect('/assets/history?id=' . $assetId);
+            }
+        }
+
+        $asset = $this->populateAssetReferences([$asset])[0];
+        $this->renderPartial('assets/_delete_modal', [
+            'asset' => $asset
+        ]);
+    }
+
     public function history()
     {
         $this->requireAuth();
@@ -447,18 +640,37 @@ class AssetController extends Controller
             return;
         }
 
-        // Only owner or org can view history
-        $user = $this->authService->getCurrentUser();
-        $roleContext = $_SESSION['active_role_context'] ?? null;
-        if ($roleContext === '') $roleContext = null;
+        // Determine view and edit permissions
+        $user = clone $this->authService->getCurrentUser();
+        $isAdmin = user_can(\App\Enum\SystemRole::ADMIN);
 
-        if ($asset->owner_id !== $user->id && $asset->role_context !== $roleContext) {
-            // Further logic if necessary to allow org members to view org assets
-            if (!($asset->role_context && stripos($asset->role_context, 'ORG:') === 0)) {
-                $this->addFlash('danger', 'Access denied.');
-                $this->redirect('/assets');
-                return;
+        // Check if the current user is the actual owner of this asset (with matching role)
+        $isAssetOwner = false;
+        if ($asset->owner_id === $user->id) {
+            if ($asset->role_context === null) {
+                $isAssetOwner = true; // Personal asset
+            } else {
+                $assetRole = \App\Enum\SystemRole::tryFrom($asset->role_context);
+                $isAssetOwner = (bool)($assetRole && $this->roleService->hasSystemRole($user->getRolesArray(), $assetRole));
             }
+        }
+        $canEdit = $isAdmin || $isAssetOwner;
+
+        // canView: canEdit already covers it; additionally allow:
+        // - Any systemrole member viewing assets of the same role_context (e.g. banker viewing banker hangar)
+        // - Any user viewing a shared personal asset
+        $canView = $canEdit || ($asset->is_shared && $asset->role_context === null);
+        if (!$canView && $asset->role_context !== null) {
+            $assetRole = \App\Enum\SystemRole::tryFrom($asset->role_context);
+            if ($assetRole && $this->roleService->hasSystemRole($user->getRolesArray(), $assetRole)) {
+                $canView = true;
+            }
+        }
+        
+        if (!$canView) {
+            $this->addFlash('danger', 'Access denied.');
+            $this->redirect('/assets');
+            return;
         }
 
         $asset = $this->populateAssetReferences([$asset])[0];
@@ -466,41 +678,153 @@ class AssetController extends Controller
         $logs = $this->assetService->getAssetLogs($assetId);
 
         $this->render('assets/history', [
-            'pageTitle' => trans('asset.history'),
-            'asset' => $asset,
-            'logs' => $logs
+            'pageTitle'   => trans('asset.history'),
+            'asset'       => $asset,
+            'logs'        => $logs,
+            'canModify'   => $canEdit,
+            'canTransfer' => $isAssetOwner && $asset->role_context !== null,
+            'canShare'    => $isAssetOwner && $asset->role_context === null,
+            'canDonate'   => $isAssetOwner && $asset->role_context === null,
         ]);
+    }
+
+    public function adminView(): void
+    {
+        $this->requireAuth();
+        if (!user_can(\App\Enum\SystemRole::ADMIN)) {
+            $this->addFlash('danger', 'Unauthorized.');
+            $this->redirect('/assets');
+            return;
+        }
+
+        $includeEmpty = isset($_GET['include_empty']) && $_GET['include_empty'] === '1';
+
+        $grouped = [
+            'personal'    => $this->assetService->getAllPersonalAssets($includeEmpty),
+            'storekeeper' => $this->assetService->getAssetsForRoleContext('storekeeper', $includeEmpty),
+            'banker'      => $this->assetService->getAssetsForRoleContext('banker', $includeEmpty),
+            'captain'     => $this->assetService->getAssetsForRoleContext('captain', $includeEmpty),
+            'merchant'    => $this->assetService->getAssetsForRoleContext('merchant', $includeEmpty),
+        ];
+
+        foreach ($grouped as $key => $assets) {
+            $grouped[$key] = $this->populateAssetReferences($assets);
+        }
+
+        $this->render('assets/admin_view', [
+            'grouped'      => $grouped,
+            'includeEmpty' => $includeEmpty,
+        ]);
+    }
+
+    public function shared(): void
+    {
+        $this->requireAuth();
+        $includeEmpty = isset($_GET['include_empty']) && $_GET['include_empty'] === '1';
+        $sharedAssets = $this->assetService->getSharedAssets($includeEmpty);
+        $sharedAssets = $this->populateAssetReferences($sharedAssets);
+        $this->render('assets/shared', [
+            'sharedAssets' => $sharedAssets,
+        ]);
+    }
+
+    public function donate()
+    {
+        $this->requireAuth();
+        $user = clone $this->authService->getCurrentUser();
+        $assetId = (int)($_REQUEST['id'] ?? 0);
+
+        $asset = $this->assetService->getAssetById($assetId);
+        if (!$asset) {
+            echo "<div class='alert alert-danger'>Asset not found.</div>";
+            return;
+        }
+        if ($asset->owner_id !== $user->id || $asset->role_context !== null) {
+            echo "<div class='alert alert-danger'>Only your Personal assets can be donated.</div>";
+            return;
+        }
+
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $this->requireCsrfValid();
+            $quantity = (float)($_POST['quantity'] ?? 0);
+            if ($asset->asset_type === AssetType::ITEM) {
+                $quantity = (float)floor($quantity);
+            }
+            $notes = trim($_POST['notes'] ?? '');
+
+            try {
+                $operationService = new \App\Service\OperationService();
+                $operationId = $operationService->createAssetOperation(
+                    $user->id,
+                    \App\Enum\OperationType::ASSET_DONATION,
+                    \App\Enum\OperationStatus::PENDING,
+                    $notes,
+                    null,
+                    $user->id
+                );
+                $this->assetService->donateAsset($assetId, $user->id, $quantity, $notes ?: null, $operationId);
+                $this->addFlash('success', 'Donation submitted. A systemrole member will claim it soon.');
+            } catch (\Exception $e) {
+                $this->addFlash('danger', 'Donation failed: ' . $e->getMessage());
+            }
+            return $this->redirect('/assets/history?id=' . $assetId);
+        }
+
+        $asset = $this->populateAssetReferences([$asset])[0];
+        $this->renderPartial('assets/_donate_modal', ['asset' => $asset]);
     }
 
     public function operation()
     {
         $this->requireAuth();
-        
         $operationId = (int)($_GET['id'] ?? 0);
         if ($operationId <= 0) {
-            $this->addFlash('danger', 'Invalid operation ID.');
-            $this->redirect('/assets');
-            return;
+            $this->addFlash('danger', trans('assets.invalid_operation'));
+            return $this->redirect('/assets');
         }
+        return $this->redirect('/operation?id=' . $operationId . '&return_to=/assets/operations');
+    }
+
+    public function operations()
+    {
+        $this->requireAuth();
+        $user = $this->authService->getCurrentUser();
 
         $operationService = new \App\Service\OperationService();
-        // Fallback for simple operations without explicit viewer constraints initially
-        // Ideally we should have a `getAssetOperationDetailForViewer` method in `OperationService`
-        // But for now, we can manually fetch the operation and logs
-        $operation = $operationService->getOperationById($operationId);
+        $operations = $operationService->getPersonalAssetOperations($user->id);
 
-        if (!$operation) {
-            $this->addFlash('danger', 'Operation not found.');
-            $this->redirect('/assets');
-            return;
+        $this->render('assets/operations', [
+            'pageTitle'  => trans('assets.operations_title'),
+            'operations' => $operations,
+            'roleCtx'    => null,
+        ]);
+    }
+
+    public function operationsByRole(string $role)
+    {
+        $this->requireAuth();
+        $user = $this->authService->getCurrentUser();
+
+        $sysRole = \App\Enum\SystemRole::tryFrom($role);
+        if (!$sysRole || !user_can($sysRole)) {
+            http_response_code(403);
+            $this->addFlash('danger', trans('general.forbidden'));
+            return $this->redirect('/assets/' . $role);
         }
 
-        $logs = $this->assetService->getOperationLogs($operationId);
+        $canViewAll = user_can(\App\Enum\SystemRole::ADMIN) || user_can(\App\Enum\SystemRole::STOREKEEPER);
 
-        $this->render('assets/operation_detail', [
-            'pageTitle' => trans('asset.operation_detail'),
-            'operation' => $operation,
-            'logs' => $logs
+        $operationService = new \App\Service\OperationService();
+        if ($canViewAll) {
+            $operations = $operationService->getRoleAssetOperations($role);
+        } else {
+            $operations = $operationService->getRoleAssetOperations($role, $user->id);
+        }
+
+        $this->render('assets/operations', [
+            'pageTitle'  => trans('assets.operations_title'),
+            'operations' => $operations,
+            'roleCtx'    => $role,
         ]);
     }
 }

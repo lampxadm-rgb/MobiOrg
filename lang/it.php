@@ -321,6 +321,10 @@ return [
       'admin_adjustment' => 'Correzione',
       'expense' => 'Spesa',
       'other' => 'Altra Operazione',
+      'asset_donation' => 'Donazione Asset',
+      'asset_transfer' => 'Trasferimento Asset',
+      'asset_addition' => 'Aggiunta Asset',
+      'asset_removal' => 'Rimozione Asset',
     ],
     'status' => 
     [
@@ -330,9 +334,32 @@ return [
       'failed' => 'Fallito',
     ],
   ],
-  'theme' => 
+  'assets' =>
   [
-    'title' => 'Configurazione Tema Sito',
+    'title' => 'Asset',
+    'operations_title' => 'Operazioni Asset',
+    'invalid_operation' => 'ID operazione non valido.',
+    'action_success' => 'Azione completata con successo.',
+    'date' => 'Data',
+    'action' => 'Azione',
+    'initiator' => 'Iniziatore',
+    'target' => 'Destinatario',
+    'quantity' => 'Quantità',
+    'notes' => 'Note',
+    'status' => 'Stato',
+    'asset_logs' => 'Log Asset',
+    'accept_transfer' => 'Accetta Trasferimento',
+    'deny' => 'Rifiuta',
+    'cancel' => 'Annulla',
+    'confirm_transfer' => 'Conferma Trasferimento',
+    'claim_donation' => 'Reclama Donazione',
+    'confirm_donation' => 'Conferma Donazione',
+    'confirm_availability' => 'Conferma Disponibilità',
+    'confirm_receipt' => 'Conferma Ricezione',
+    'no_operations' => 'Nessuna operazione asset registrata.',
+  ],
+  'theme' =>
+  [
     'base_color' => 'Colore Base',
     'base_color_desc' => 'Usato per sfondo Navbar, bordi Card, intestazioni Card e Pulsanti.',
     'text_color' => 'Colore Testo',

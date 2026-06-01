@@ -16,4 +16,9 @@ enum AssetAction: string
     case REQUEST = 'REQUEST';
     case APPROVE = 'APPROVE';
     case DENY = 'DENY';
+    case TRANSFER_OFFER = 'TRANSFER_OFFER';
+    case EDIT = 'EDIT';
+    case DESTROY = 'DESTROY';
+    case DONATE = 'DONATE';   // Personal donates to Org
+    case CLAIM = 'CLAIM';     // Systemrole claims a pending donation
 }

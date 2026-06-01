@@ -53,7 +53,7 @@
 
         /* 2. Generic Links (Body context) */
         a { 
-            color: var(--site-base-color); 
+            /* color: var(--site-base-color); */
             text-decoration: none;
         }
         a:hover {

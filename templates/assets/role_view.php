@@ -22,8 +22,11 @@ $asset_add_url = '/assets/add?role_context=' . htmlspecialchars($assetsData['rol
             <h2 class="text-<?= $color ?> m-0 d-inline-block align-middle"><i class="bi bi-box-seam me-2"></i><?= htmlspecialchars($assetsData['title']) ?></h2>
         </div>
         <div>
-            <a href="/assets/requests" class="btn btn-outline-info me-2">
+            <!-- <a href="/assets/requests" class="btn btn-outline-info me-2">
                 <i class="bi bi-bell me-1"></i> Requests
+            </a> -->
+            <a href="/assets/<?= htmlspecialchars($assetsData['role_context']) ?>/operations" class="btn btn-outline-secondary me-2">
+                <i class="bi bi-clock-history me-1"></i> <?= trans('assets.operations_title') ?>
             </a>
             <?php /* ?>
             <button class="btn btn-primary" hx-get="/assets/add?role_context=<?= htmlspecialchars($assetsData['role_context']) ?>" hx-target="#modal-container">

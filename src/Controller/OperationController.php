@@ -52,7 +52,9 @@ class OperationController extends Controller
             'manager_username' => $operation->manager_username,
             'manager_user_id' => $operation->manager_user_id,
             'is_pending_op' => ($operation->status === 'PENDING'),
-            'is_event_op' => ($operation->type === \App\Enum\OperationType::EVENT->value)
+            'is_event_op' => ($operation->type === \App\Enum\OperationType::EVENT->value),
+            'is_asset_op'  => in_array($operation->type, \App\Enum\OperationType::getAssetTypes(), true),
+            'can_manage_asset' => false,
         ];
 
         // 1) Fetch Related events for UI (if any)
@@ -96,7 +98,26 @@ class OperationController extends Controller
                 }
             }
         }
-                return [
+        // Asset-operation permissions (only for PENDING asset ops)
+        if ($permissions['is_asset_op'] && $permissions['is_pending_op']) {
+            if (user_can(SystemRole::STOREKEEPER) || user_can(SystemRole::ADMIN)) {
+                $permissions['can_manage_asset'] = true;
+            } else {
+                foreach (($detail['asset_logs'] ?? []) as $al) {
+                    if ((int)($al->initiator_id ?? 0) === (int)$viewer->id
+                        || (int)($al->target_id   ?? 0) === (int)$viewer->id) {
+                        $permissions['can_manage_asset'] = true;
+                        break;
+                    }
+                }
+                if (!$permissions['can_manage_asset']
+                    && (int)($operation->created_by ?? 0) === (int)$viewer->id) {
+                    $permissions['can_manage_asset'] = true;
+                }
+            }
+        }
+
+        return [
             'detail' => $detail,
             'relatedEvents' => $relatedEvents,
             'sellGroupEvents' => $sellGroupEvents,
@@ -126,12 +147,13 @@ class OperationController extends Controller
         }
 
         $this->render('bank/operation_detail', [
-            'operation' => $context['detail']['operation'],
+            'operation'    => $context['detail']['operation'],
             'transactions' => $context['detail']['transactions'],
-            'relatedEvents' => $context['relatedEvents'],
-            'sellGroupEvents' => $context['sellGroupEvents'],
+            'assetLogs'    => $context['detail']['asset_logs'] ?? [],
+            'relatedEvents'    => $context['relatedEvents'],
+            'sellGroupEvents'  => $context['sellGroupEvents'],
             'unassignedEvents' => $context['unassignedEvents'],
-            'permissions' => $context['permissions']
+            'permissions'  => $context['permissions']
         ]);
     }
 
@@ -344,6 +366,76 @@ class OperationController extends Controller
                 ], $adminId ?: null);
                 
                 $this->addFlash('success', 'Event unlinked successfully.');
+                return $this->redirect($currentUrl);
+            }
+
+            // ----------------------------------------------------------------
+            // Asset workflow actions
+            // ----------------------------------------------------------------
+            if (str_starts_with($action, 'asset_')) {
+                if (!($permissions['can_manage_asset'] ?? false)) {
+                    throw new \RuntimeException('Unauthorized to manage asset operations.');
+                }
+
+                // Optional location from POST (used by confirm_transfer / confirm_receipt_shared)
+                $locationCombo = trim((string)($_POST['location'] ?? ''));
+                $locationType  = null;
+                $locationId    = null;
+                if ($locationCombo !== '') {
+                    [$lType, $lIdStr] = array_pad(explode('-', $locationCombo, 2), 2, '');
+                    $locationType = $lType  ?: null;
+                    $locationId   = $lIdStr !== '' ? ((int)$lIdStr ?: null) : null;
+                }
+
+                $assetService = new \App\Service\AssetService();
+
+                switch ($action) {
+                    case 'asset_accept_transfer':
+                        $assetService->acceptTransferOfferByOperation($operationId, $adminId);
+                        break;
+
+                    case 'asset_deny':
+                        $assetService->denyWorkflowByOperation($operationId, $adminId);
+                        break;
+
+                    case 'asset_confirm_transfer':
+                        $assetService->confirmTransferReceiptByOperation($operationId, $adminId, $locationType, $locationId);
+                        break;
+
+                    case 'asset_claim_donation':
+                        $claimerRoleRaw = trim((string)($_POST['claimer_role'] ?? ''));
+                        $claimerRole    = $claimerRoleRaw !== '' ? $claimerRoleRaw : null;
+                        if ($claimerRole !== null) {
+                            $sysRole = \App\Enum\SystemRole::tryFrom($claimerRole);
+                            if (!$sysRole || !user_can($sysRole)) {
+                                throw new \RuntimeException('Invalid role or you do not hold that role.');
+                            }
+                        }
+                        $assetService->claimDonationByOperation($operationId, $adminId, $claimerRole);
+                        break;
+
+                    case 'asset_confirm_availability':
+                        $activeRole = trim((string)($_SESSION['active_role_context'] ?? ''));
+                        $ownerRole  = $activeRole !== '' ? $activeRole : null;
+                        $assetService->confirmSharedAvailabilityByOperation($operationId, $adminId, $ownerRole);
+                        break;
+
+                    case 'asset_confirm_receipt_shared':
+                        $activeRole    = trim((string)($_SESSION['active_role_context'] ?? ''));
+                        $requesterRole = $activeRole !== '' ? $activeRole : null;
+                        $assetService->confirmSharedReceiptByOperation($operationId, $adminId, $requesterRole, $locationType, $locationId);
+                        break;
+
+                    default:
+                        throw new \RuntimeException('Unknown asset action: ' . $action);
+                }
+
+                $this->logger->info('ASSET', 'Asset workflow action executed', [
+                    'action'       => $action,
+                    'operation_id' => $operationId,
+                ], $adminId ?: null);
+
+                $this->addFlash('success', trans('assets.action_success'));
                 return $this->redirect($currentUrl);
             }
 

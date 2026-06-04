@@ -296,7 +296,11 @@ try {
 
     } elseif ($requestUri === '/assets/history') {
         $controller = new \App\Controller\AssetController();
-        $controller->history();
+        $controller->history(null);
+
+    } elseif ($requestUri === '/assets/history/operation') {
+        $controller = new \App\Controller\AssetController();
+        $controller->operation(null);
 
     } elseif ($requestUri === '/assets/edit') {
         $controller = new \App\Controller\AssetController();
@@ -308,23 +312,25 @@ try {
 
     } elseif ($requestUri === '/assets/operation') {
         $controller = new \App\Controller\AssetController();
-        $controller->operation();
+        $controller->operation(null);
 
     } elseif ($requestUri === '/assets/operations') {
+        // Deprecated: redirect to personal assets
+        header('Location: /assets', true, 301);
+        exit;
+
+    } elseif (preg_match('#^/assets/(storekeeper|banker|captain|merchant)/history/operation$#', $requestUri, $matches)) {
         $controller = new \App\Controller\AssetController();
-        $controller->operations();
+        $controller->operation($matches[1]);
+
+    } elseif (preg_match('#^/assets/(storekeeper|banker|captain|merchant)/history$#', $requestUri, $matches)) {
+        $controller = new \App\Controller\AssetController();
+        $controller->history($matches[1]);
 
     } elseif (preg_match('#^/assets/(storekeeper|banker|captain|merchant)/operations$#', $requestUri, $matches)) {
-        $controller = new \App\Controller\AssetController();
-        $controller->operationsByRole($matches[1]);
-
-    } elseif ($requestUri === '/assets/requests') {
-        $controller = new \App\Controller\AssetController();
-        $controller->requests();
-
-    } elseif ($requestUri === '/assets/resolve') {
-        $controller = new \App\Controller\AssetController();
-        $controller->resolve();
+        // Deprecated: redirect to role view
+        header('Location: /assets/' . $matches[1], true, 301);
+        exit;
 
     } elseif ($requestUri === '/assets/donate') {
         $controller = new \App\Controller\AssetController();

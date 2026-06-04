@@ -10,6 +10,23 @@
                     <input type="hidden" name="asset_id" value="<?= htmlspecialchars((string)$asset->id) ?>">
                     
                     <div class="mb-3">
+                        <label class="form-label">Request As</label>
+                        <select name="role_context" class="form-select">
+                            <option value="">Personal</option>
+                            <?php
+                            $currentUser = (new \App\Service\AuthService())->getCurrentUser();
+                            if ($currentUser) {
+                                foreach (\App\Enum\SystemRole::cases() as $role) {
+                                    if (user_can($role) && in_array($role, [\App\Enum\SystemRole::BANKER, \App\Enum\SystemRole::STOREKEEPER, \App\Enum\SystemRole::CAPTAIN, \App\Enum\SystemRole::MERCHANT])) {
+                                        echo '<option value="' . htmlspecialchars($role->value) . '">' . htmlspecialchars($role->value) . '</option>';
+                                    }
+                                }
+                            }
+                            ?>
+                        </select>
+                    </div>
+
+                    <div class="mb-3">
                         <label class="form-label">Asset</label>
                         <input type="text" class="form-control" value="<?= htmlspecialchars($asset->reference_item?->name ?? $asset->reference_commodity?->name ?? 'Unknown') ?>" readonly>
                     </div>

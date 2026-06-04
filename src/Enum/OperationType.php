@@ -47,7 +47,6 @@ enum OperationType: string
             self::ASSET_TRANSFER->value,
             self::ASSET_ADDITION->value,
             self::ASSET_REMOVAL->value,
-            self::EVENT->value,
         ];
     }
 }

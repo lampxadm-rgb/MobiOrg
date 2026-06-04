@@ -24,6 +24,7 @@ return [
     'submit' => 'Invia',
     'save' => 'Salva Impostazioni',
     'back' => 'Indietro',
+    'view' => 'Visualizza',
     'preview' => 'Anteprima',
     'test_data' => 'Dato di prova',
   ],
@@ -357,6 +358,7 @@ return [
     'confirm_availability' => 'Conferma Disponibilità',
     'confirm_receipt' => 'Conferma Ricezione',
     'no_operations' => 'Nessuna operazione asset registrata.',
+    'pending_operations' => 'Operazioni in Attesa',
   ],
   'theme' =>
   [

@@ -1,12 +1,20 @@
+<?php
+/** @var string|null $roleContext */
+$roleContext  = $roleContext ?? null;
+$backUrl      = $roleContext ? '/assets/' . htmlspecialchars($roleContext) : '/assets';
+$opBasePath   = $roleContext
+    ? '/assets/' . htmlspecialchars($roleContext) . '/history/operation'
+    : '/assets/history/operation';
+?>
 <div class="container mt-4">
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h2>Asset Details: <?= htmlspecialchars($asset->name) ?></h2>
-        <a href="/assets" class="btn btn-secondary">Back to Assets</a>
+        <a href="<?= $backUrl ?>" class="btn btn-secondary"><?= trans('general.back') ?></a>
     </div>
 
     <!-- Action Bar -->
     <?php if ($canModify || $canTransfer || $canShare || $canDonate): ?>
-    <div class="card shadow-sm border-0 mb-4 bg-light">
+    <div class="card shadow-sm border-0 mb-4">
         <div class="card-body py-2 d-flex gap-2 flex-wrap align-items-center">
             <strong class="me-2">Actions:</strong>
             <?php if ($canShare): ?>
@@ -84,7 +92,7 @@
                                 <td><span class="badge bg-info text-dark"><?= htmlspecialchars($log->action->value ?? $log->action) ?></span></td>
                                 <td>
                                     <?php if ($log->operation_id): ?>
-                                        <a href="/assets/operation?id=<?= $log->operation_id ?>">#<?= $log->operation_id ?></a>
+                                        <a href="<?= $opBasePath ?>?id=<?= $log->operation_id ?>&asset_id=<?= $asset->id ?>">#<?= $log->operation_id ?></a>
                                     <?php else: ?>
                                         <span class="text-muted">-</span>
                                     <?php endif; ?>

@@ -2,6 +2,10 @@
 /**
  * @var array $assetsData
  */
+$_hangarRoleCtx = $assetsData['role_context'] ?? null;
+$_historyBase   = $_hangarRoleCtx
+    ? '/assets/' . $_hangarRoleCtx . '/history'
+    : '/assets/history';
 ?>
 <div class="card shadow-sm border-0 mb-4">
     <div class="card-header d-flex justify-content-between align-items-center">
@@ -53,7 +57,7 @@
                                     <?= htmlspecialchars($asset->location_name ?? 'Unknown') ?>
                                 </td>
                                 <td class="text-end">
-                                    <a href="/assets/history?id=<?= $asset->id ?>" class="btn btn-sm btn-outline-info text-dark" title="Dettagli / Gestisci">
+                                    <a href="<?= $_historyBase ?>?id=<?= $asset->id ?>" class="btn btn-sm btn-outline-info text-dark" title="Dettagli / Gestisci">
                                         <i class="bi bi-gear-fill me-1"></i> Dettagli
                                     </a>
                                 </td>

@@ -49,7 +49,7 @@ $asset_add_url = '/assets/add';
             </a>
         </div>
 
-        <!-- Requests -->
+        <!-- Requests 
         <div class="col-6 col-md-4 col-lg-2">
             <a href="/assets/requests" class="card h-100 text-decoration-none text-dark shadow-sm admin-card">
                 <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
@@ -59,18 +59,8 @@ $asset_add_url = '/assets/add';
                     <h6 class="card-title text-info fw-bold mb-lg-2 mb-sm-1">Requests</h6>
                 </div>
             </a>
-        </div>
+        </div> -->
 
-        <div class="col-6 col-md-4 col-lg-2">
-            <a href="/assets/operations" class="card h-100 text-decoration-none text-dark shadow-sm admin-card">
-                <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
-                    <div class="mb-lg-3 mb-sm-2 text-secondary">
-                        <i class="bi bi-clock-history" style="font-size: 2.5rem;"></i>
-                    </div>
-                    <h6 class="card-title text-secondary fw-bold mb-lg-2 mb-sm-1"><?= trans('assets.operations_title') ?></h6>
-                </div>
-            </a>
-        </div>
         
         <?php if (user_can(SystemRole::ADMIN)): ?>
         <div class="col-6 col-md-4 col-lg-2">
@@ -139,6 +129,66 @@ $asset_add_url = '/assets/add';
     </div>
 
     <!-- Personal Hangar Table -->
+    <?php
+    $pendingOutgoing = $pendingOutgoing ?? [];
+    if (!empty($pendingOutgoing)):
+    ?>
+    <!-- Pending Operations -->
+    <div class="card shadow-sm border-0 mb-4">
+        <div class="card-header d-flex align-items-center gap-2">
+            <h5 class="mb-0">
+                <i class="bi bi-hourglass-split me-2 text-warning"></i><?= trans('assets.pending_operations') ?>
+            </h5>
+            <span class="badge bg-warning text-dark"><?= count($pendingOutgoing) ?></span>
+        </div>
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th><?= trans('assets.date') ?></th>
+                            <th><?= trans('operations.type') ?></th>
+                            <th><?= trans('assets.asset') ?></th>
+                            <th><?= trans('assets.quantity') ?></th>
+                            <th><?= trans('assets.status') ?></th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php foreach ($pendingOutgoing as $pending): ?>
+                        <?php
+                            try {
+                                $opTypeLabel = \App\Enum\OperationType::from($pending['request_type'] ?? '')->label();
+                            } catch (\ValueError $e) {
+                                $opTypeLabel = htmlspecialchars($pending['request_type'] ?? '—');
+                            }
+                            $assetName = ($pending['asset'] ? ($pending['asset']->name ?? '—') : '—');
+                            $opLink = '/assets/history/operation'
+                                    . '?id=' . (int)$pending['operation_id']
+                                    . '&asset_id=' . (int)$pending['asset_id'];
+                        ?>
+                        <tr>
+                            <td class="small text-muted text-nowrap">
+                                <?= $pending['created_at'] ? date('d/m/y H:i', strtotime($pending['created_at'])) : '—' ?>
+                            </td>
+                            <td><span class="fw-semibold"><?= $opTypeLabel ?></span></td>
+                            <td><?= htmlspecialchars($assetName) ?></td>
+                            <td><?= htmlspecialchars((string)($pending['quantity'] ?? '—')) ?></td>
+                            <td><span class="badge bg-warning text-dark"><?= htmlspecialchars($pending['status'] ?? 'PENDING') ?></span></td>
+                            <td>
+                                <a href="<?= $opLink ?>" class="btn btn-sm btn-outline-primary">
+                                    <i class="bi bi-eye me-1"></i><?= trans('general.view') ?>
+                                </a>
+                            </td>
+                        </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    <?php endif; ?>
+
     <?php require __DIR__ . '/_hangar_table.php'; ?>
 
 

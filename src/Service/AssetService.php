@@ -7,7 +7,6 @@ namespace App\Service;
 use App\Core\Database;
 use App\Enum\AssetAction;
 use App\Enum\AssetType;
-use App\Enum\RequestStatus;
 use App\Model\Asset;
 use App\Model\AssetLog;
 
@@ -154,122 +153,6 @@ class AssetService
         }
     }
 
-    /**
-     * Receiver accepts a TRANSFER_OFFER (PENDING → CLAIMED). No asset movement yet.
-     */
-    public function acceptTransferOffer(int $requestId, int $userId): void
-    {
-        $stmt = $this->db->prepare("SELECT * FROM asset_requests WHERE id = :id");
-        $stmt->execute([':id' => $requestId]);
-        $request = $stmt->fetch(\PDO::FETCH_ASSOC);
-
-        if (!$request || $request['request_type'] !== 'TRANSFER_OFFER') {
-            throw new \Exception("Transfer offer not found.");
-        }
-        if ((int)$request['target_id'] !== $userId) {
-            throw new \Exception("Unauthorized.");
-        }
-        if ($request['status'] !== 'PENDING') {
-            throw new \Exception("Offer is not in pending state.");
-        }
-
-        $operationId = isset($request['operation_id']) ? ((int)$request['operation_id'] ?: null) : null;
-        $this->db->prepare("UPDATE asset_requests SET status = 'CLAIMED' WHERE id = :id")->execute([':id' => $requestId]);
-        $this->logAction((int)$request['asset_id'], $userId, $request['target_role_context'], (int)$request['requester_id'], $request['requester_role_context'], \App\Enum\AssetAction::APPROVE, (float)$request['quantity'], 'Transfer offer accepted, awaiting physical confirmation', $operationId, 'TRANSFER_OFFER', 'CLAIMED', true);
-    }
-
-    /**
-     * Receiver confirms physical receipt of a TRANSFER_OFFER (CLAIMED → APPROVED). Asset added to receiver.
-     */
-    public function confirmTransferReceipt(int $requestId, int $userId, ?string $locationType = null, ?int $locationId = null): void
-    {
-        $stmt = $this->db->prepare("SELECT * FROM asset_requests WHERE id = :id");
-        $stmt->execute([':id' => $requestId]);
-        $request = $stmt->fetch(\PDO::FETCH_ASSOC);
-
-        if (!$request || $request['request_type'] !== 'TRANSFER_OFFER') {
-            throw new \Exception("Transfer offer not found.");
-        }
-        if ((int)$request['target_id'] !== $userId) {
-            throw new \Exception("Unauthorized.");
-        }
-        if ($request['status'] !== 'CLAIMED') {
-            throw new \Exception("Offer must be accepted before confirming receipt.");
-        }
-
-        $asset = $this->getAssetById((int)$request['asset_id']);
-        $operationId = isset($request['operation_id']) ? ((int)$request['operation_id'] ?: null) : null;
-
-        $this->db->beginTransaction();
-        try {
-            $this->addAsset(
-                $userId,
-                $request['target_role_context'],
-                $asset->reference_id,
-                $asset->asset_type,
-                (float)$request['quantity'],
-                $asset->quality,
-                'Transfer Receipt Confirmed',
-                $locationType,
-                $locationId,
-                $operationId
-            );
-
-            $this->db->prepare("UPDATE asset_requests SET status = 'APPROVED' WHERE id = :id")->execute([':id' => $requestId]);
-            $this->logAction((int)$request['asset_id'], $userId, $request['target_role_context'], (int)$request['requester_id'], $request['requester_role_context'], \App\Enum\AssetAction::TRANSFER, (float)$request['quantity'], 'Transfer Completed', $operationId, 'TRANSFER_OFFER', 'APPROVED', true);
-
-            if ($operationId) {
-                $this->db->prepare("UPDATE operations SET status = 'COMPLETED' WHERE id = :id AND status = 'PENDING'")->execute([':id' => $operationId]);
-            }
-
-            $this->db->commit();
-        } catch (\Exception $e) {
-            $this->db->rollBack();
-            throw $e;
-        }
-    }
-
-    /**
-     * Receiver denies a TRANSFER_OFFER (PENDING → DENIED). Quantity refunded to sender.
-     */
-    public function denyTransferOffer(int $requestId, int $userId): void
-    {
-        $stmt = $this->db->prepare("SELECT * FROM asset_requests WHERE id = :id");
-        $stmt->execute([':id' => $requestId]);
-        $request = $stmt->fetch(\PDO::FETCH_ASSOC);
-
-        if (!$request || $request['request_type'] !== 'TRANSFER_OFFER') {
-            throw new \Exception("Transfer offer not found.");
-        }
-        if ((int)$request['target_id'] !== $userId) {
-            throw new \Exception("Unauthorized.");
-        }
-        if ($request['status'] !== 'PENDING') {
-            throw new \Exception("Offer is not in pending state.");
-        }
-
-        $operationId = isset($request['operation_id']) ? ((int)$request['operation_id'] ?: null) : null;
-
-        $this->db->beginTransaction();
-        try {
-            // Refund quantity to sender
-            $this->db->prepare("UPDATE assets SET quantity = quantity + :qty, status = 'STOCKED' WHERE id = :id")
-                ->execute([':qty' => $request['quantity'], ':id' => $request['asset_id']]);
-
-            $this->db->prepare("UPDATE asset_requests SET status = 'DENIED' WHERE id = :id")->execute([':id' => $requestId]);
-            $this->logAction((int)$request['asset_id'], $userId, $request['target_role_context'], (int)$request['requester_id'], $request['requester_role_context'], \App\Enum\AssetAction::DENY, (float)$request['quantity'], 'Transfer offer denied, quantity refunded to sender', $operationId, 'TRANSFER_OFFER', 'DENIED', true);
-
-            if ($operationId) {
-                $this->db->prepare("UPDATE operations SET status = 'CANCELLED' WHERE id = :id AND status = 'PENDING'")->execute([':id' => $operationId]);
-            }
-
-            $this->db->commit();
-        } catch (\Exception $e) {
-            $this->db->rollBack();
-            throw $e;
-        }
-    }
-
     public function requestAsset(
         int $assetId, 
         int $requesterId, 
@@ -290,7 +173,7 @@ class AssetService
     }
     
         /**
-     * @return \App\Model\AssetRequest[]
+     * @return array<int, array<string, mixed>>
      */
     public function getIncomingRequests(int $userId, ?string $roleContext = null): array
     {
@@ -353,15 +236,14 @@ class AssetService
         $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
 
         return array_map(function ($row) {
-            $req = new \App\Model\AssetRequest($row);
-            $req->asset = $this->getAssetById($req->asset_id);
-            return $req;
+            $row['asset'] = $this->getAssetById((int)($row['asset_id'] ?? 0));
+            return $row;
         }, $rows);
     }
 
     /**
      * Pending donations visible to systemrole users (PENDING state, not yet claimed).
-     * @return \App\Model\AssetRequest[]
+     * @return array<int, array<string, mixed>>
      */
     public function getPendingDonations(): array
     {
@@ -383,14 +265,13 @@ class AssetService
         $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
 
         return array_map(function ($row) {
-            $req = new \App\Model\AssetRequest($row);
-            $req->asset = $this->getAssetById((int)$row['asset_id']);
-            return $req;
+            $row['asset'] = $this->getAssetById((int)($row['asset_id'] ?? 0));
+            return $row;
         }, $rows);
     }
 
     /**
-     * @return \App\Model\AssetRequest[]
+     * @return array<int, array<string, mixed>>
      */
     public function getOutgoingRequests(int $requesterId, ?string $roleContext = null): array
     {
@@ -447,110 +328,9 @@ class AssetService
         $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
 
         return array_map(function ($row) {
-            $req = new \App\Model\AssetRequest($row);
-            $req->asset = $this->getAssetById((int)$row['asset_id']);
-            return $req;
+            $row['asset'] = $this->getAssetById((int)($row['asset_id'] ?? 0));
+            return $row;
         }, $rows);
-    }
-
-    public function resolveRequest(int $requestId, int $userId, ?string $roleContext, \App\Enum\RequestStatus $status, ?string $notes = null, ?int $operationId = null, ?string $targetLocationType = null, ?int $targetLocationId = null): void
-    {
-        $sql = "SELECT ar.*, a.owner_id, a.role_context as owner_role 
-                FROM asset_requests ar 
-                JOIN assets a ON ar.asset_id = a.id 
-                WHERE ar.id = :id";
-        $stmt = $this->db->prepare($sql);
-        $stmt->execute([':id' => $requestId]);
-        $request = $stmt->fetch(\PDO::FETCH_ASSOC);
-
-        if (!$request) {
-            throw new \Exception("Request not found.");
-        }
-
-        $isOffer = (bool)$request['is_offer'];
-
-        // If it's an offer, the receiver (target) resolves it. If it's a request, the sender (owner) resolves it.
-        if ($isOffer) {
-            if ($request['target_id'] !== $userId || $request['target_role_context'] !== $roleContext) {
-                throw new \Exception("Unauthorized to resolve this offer.");
-            }
-        } else {
-            if ($request['owner_id'] !== $userId || $request['owner_role'] !== $roleContext) {
-                throw new \Exception("Unauthorized to resolve this request.");
-            }
-        }
-        
-        if ($request['status'] !== 'PENDING') {
-            throw new \Exception("Request is already resolved.");
-        }
-
-        $this->db->beginTransaction();
-
-        try {
-            $upd = "UPDATE asset_requests SET status = :status, notes = COALESCE(notes || '\n Resolution: ' || :notes, :notes) WHERE id = :id";
-            $this->db->prepare($upd)->execute([
-                ':status' => $status->value, 
-                ':notes' => $notes, 
-                ':id' => $requestId
-            ]);
-
-            $actionEnum = $status === \App\Enum\RequestStatus::APPROVED ? \App\Enum\AssetAction::APPROVE : \App\Enum\AssetAction::DENY;
-            $this->logAction($request['asset_id'], $userId, $roleContext, $request['requester_id'], $request['requester_role_context'], $actionEnum, (float)$request['quantity'], $notes, $operationId);
-
-            if ($status === \App\Enum\RequestStatus::APPROVED) {
-                $asset = $this->getAssetById($request['asset_id']);
-                
-                if ($isOffer) {
-                    // For an offer, the asset quantity is already deducted. We just add the asset to the target.
-                    $this->addAsset(
-                        $request['target_id'], 
-                        $request['target_role_context'], 
-                        $asset->reference_id, 
-                        $asset->asset_type, 
-                        (float)$request['quantity'], 
-                        $asset->quality, 
-                        "Offer Accepted", 
-                        $targetLocationType, 
-                        $targetLocationId,
-                        $operationId
-                    );
-                    $this->logAction($request['asset_id'], $request['requester_id'], $request['requester_role_context'], $request['target_id'], $request['target_role_context'], \App\Enum\AssetAction::TRANSFER, (float)$request['quantity'], "Transfer Completed", $operationId);
-                } else {
-                    // For a normal request, we must deduct from owner and add to requester
-                    if (!$asset || $asset->quantity < $request['quantity']) {
-                        throw new \Exception("Insufficient quantity in warehouse to approve request.");
-                    }
-                    
-                    // Deduct from current
-                    $sql = "UPDATE assets SET quantity = quantity - :qty WHERE id = :id";
-                    $this->db->prepare($sql)->execute([':qty' => $request['quantity'], ':id' => $request['asset_id']]);
-                    $this->db->prepare("UPDATE assets SET quantity = 0, status = 'EMPTY' WHERE quantity <= 0 AND id = :id")->execute([':id' => $request['asset_id']]);
-
-                    $this->addAsset(
-                        $request['requester_id'], 
-                        $request['requester_role_context'], 
-                        $asset->reference_id, 
-                        $asset->asset_type, 
-                        (float)$request['quantity'], 
-                        $asset->quality, 
-                        "Request Approved", 
-                        null, 
-                        null, // requester can edit location later, or we could pass location from requester
-                        $operationId
-                    );
-                    $this->logAction($request['asset_id'], $request['owner_id'], $request['owner_role'], $request['requester_id'], $request['requester_role_context'], \App\Enum\AssetAction::TRANSFER, (float)$request['quantity'], "Transfer Completed", $operationId);
-                }
-            } else if ($status === \App\Enum\RequestStatus::DENIED && $isOffer) {
-                // Refund the offer quantity back to the sender
-                $sql = "UPDATE assets SET quantity = quantity + :qty, status = 'STOCKED' WHERE id = :id";
-                $this->db->prepare($sql)->execute([':qty' => $request['quantity'], ':id' => $request['asset_id']]);
-            }
-
-            $this->db->commit();
-        } catch (\Exception $e) {
-            $this->db->rollBack();
-            throw $e;
-        }
     }
 
     public function updateAsset(int $assetId, float $quantity, ?string $locationType, ?int $locationId, int $initiatorId, ?string $initiatorRole): void
@@ -788,157 +568,6 @@ class AssetService
                 ->execute([':id' => $assetId]);
 
             $this->logAction($assetId, $donorId, null, null, null, AssetAction::DONATE, $quantity, $notes, $operationId, 'DONATION', 'PENDING', false);
-            $this->db->commit();
-        } catch (\Exception $e) {
-            $this->db->rollBack();
-            throw $e;
-        }
-    }
-
-    public function claimDonation(int $requestId, int $claimerId, ?string $claimerRole): void
-    {
-        $stmt = $this->db->prepare("SELECT ar.*, a.asset_type, a.reference_id, a.quality
-                                    FROM asset_requests ar JOIN assets a ON ar.asset_id = a.id
-                                    WHERE ar.id = :id AND ar.request_type = 'DONATION' AND ar.status = 'PENDING'");
-        $stmt->execute([':id' => $requestId]);
-        $request = $stmt->fetch(\PDO::FETCH_ASSOC);
-        if (!$request) {
-            throw new \Exception('Donation not found or no longer available.');
-        }
-
-        $this->db->beginTransaction();
-        try {
-            $this->db->prepare("UPDATE asset_requests SET status = 'CLAIMED', target_id = :tgt, target_role_context = :role WHERE id = :id")
-                ->execute([':tgt' => $claimerId, ':role' => $claimerRole, ':id' => $requestId]);
-
-            $operationId = isset($request['operation_id']) ? ((int)$request['operation_id'] ?: null) : null;
-            $this->logAction($request['asset_id'], $claimerId, $claimerRole, $request['requester_id'], null, AssetAction::CLAIM, (float)$request['quantity'], null, $operationId, 'DONATION', 'CLAIMED', false);
-            $this->db->commit();
-        } catch (\Exception $e) {
-            $this->db->rollBack();
-            throw $e;
-        }
-    }
-
-    public function confirmDonationTransfer(int $requestId, int $claimerId, ?string $locationType = null, ?int $locationId = null): void
-    {
-        $stmt = $this->db->prepare("SELECT ar.*, a.asset_type, a.reference_id, a.quality
-                                    FROM asset_requests ar JOIN assets a ON ar.asset_id = a.id
-                                    WHERE ar.id = :id AND ar.request_type = 'DONATION' AND ar.status = 'CLAIMED'");
-        $stmt->execute([':id' => $requestId]);
-        $request = $stmt->fetch(\PDO::FETCH_ASSOC);
-
-        if (!$request || (int)$request['target_id'] !== $claimerId) {
-            throw new \Exception('Donation not found or not claimed by you.');
-        }
-
-        $claimerRole = $request['target_role_context'];
-        $operationId = isset($request['operation_id']) ? ((int)$request['operation_id'] ?: null) : null;
-
-        $this->db->beginTransaction();
-        try {
-            $assetType = AssetType::tryFrom($request['asset_type']);
-            $this->addAsset(
-                $claimerId,
-                $claimerRole,
-                (int)$request['reference_id'],
-                $assetType,
-                (float)$request['quantity'],
-                (int)$request['quality'],
-                'Donation received',
-                $locationType,
-                $locationId,
-                $operationId
-            );
-
-            $this->db->prepare("UPDATE asset_requests SET status = 'APPROVED' WHERE id = :id")
-                ->execute([':id' => $requestId]);
-
-            // Mark the associated operation as completed
-            if ($operationId) {
-                $this->db->prepare("UPDATE operations SET status = 'COMPLETED' WHERE id = :id AND status = 'PENDING'")
-                    ->execute([':id' => $operationId]);
-            }
-
-            $this->logAction($request['asset_id'], $request['requester_id'], null, $claimerId, $claimerRole, AssetAction::TRANSFER, (float)$request['quantity'], 'Donation transfer confirmed', $operationId, 'DONATION', 'APPROVED', false);
-            $this->db->commit();
-        } catch (\Exception $e) {
-            $this->db->rollBack();
-            throw $e;
-        }
-    }
-
-    // -------------------------------------------------------------------------
-    // SHARED ASSET REQUEST FLOW (3-phase)
-    // Phase 1: requestAsset()              - Anyone requests a shared asset (PENDING)
-    // Phase 2: confirmSharedAvailability() - Owner confirms item is still available (AVAILABLE)
-    // Phase 3: confirmSharedReceipt()      - Requester confirms physical receipt (APPROVED, transfer)
-    // -------------------------------------------------------------------------
-
-    public function confirmSharedAvailability(int $requestId, int $ownerId, ?string $ownerRole): void
-    {
-        $stmt = $this->db->prepare("SELECT ar.*, a.owner_id, a.role_context as owner_role
-                                    FROM asset_requests ar JOIN assets a ON ar.asset_id = a.id
-                                    WHERE ar.id = :id AND ar.request_type = 'SHARED_REQUEST' AND ar.status = 'PENDING'");
-        $stmt->execute([':id' => $requestId]);
-        $request = $stmt->fetch(\PDO::FETCH_ASSOC);
-
-        if (!$request || $request['owner_id'] !== $ownerId || $request['owner_role'] !== $ownerRole) {
-            throw new \Exception('Request not found or you are not the asset owner.');
-        }
-        if ($request['quantity'] > $this->getAssetById($request['asset_id'])->quantity) {
-            throw new \Exception('Insufficient quantity available.');
-        }
-
-        $this->db->prepare("UPDATE asset_requests SET status = 'AVAILABLE' WHERE id = :id")
-            ->execute([':id' => $requestId]);
-
-        $this->logAction($request['asset_id'], $ownerId, $ownerRole, $request['requester_id'], $request['requester_role_context'], AssetAction::APPROVE, (float)$request['quantity'], 'Availability confirmed, awaiting requester receipt', null, 'SHARED_REQUEST', 'AVAILABLE', false);
-    }
-
-    public function confirmSharedReceipt(int $requestId, int $requesterId, ?string $requesterRole, ?string $locationType = null, ?int $locationId = null, ?int $operationId = null): void
-    {
-        $stmt = $this->db->prepare("SELECT ar.*, a.owner_id, a.role_context as owner_role, a.asset_type, a.reference_id, a.quality
-                                    FROM asset_requests ar JOIN assets a ON ar.asset_id = a.id
-                                    WHERE ar.id = :id AND ar.request_type = 'SHARED_REQUEST' AND ar.status = 'AVAILABLE'");
-        $stmt->execute([':id' => $requestId]);
-        $request = $stmt->fetch(\PDO::FETCH_ASSOC);
-
-        if (!$request || $request['requester_id'] !== $requesterId || $request['requester_role_context'] !== $requesterRole) {
-            throw new \Exception('Request not found or you are not the requester.');
-        }
-
-        $asset = $this->getAssetById($request['asset_id']);
-        if (!$asset || $asset->quantity < $request['quantity']) {
-            throw new \Exception('Asset quantity no longer sufficient.');
-        }
-
-        $this->db->beginTransaction();
-        try {
-            // Deduct from owner
-            $this->db->prepare('UPDATE assets SET quantity = quantity - :qty WHERE id = :id')
-                ->execute([':qty' => $request['quantity'], ':id' => $request['asset_id']]);
-            $this->db->prepare("UPDATE assets SET quantity = 0, status = 'EMPTY' WHERE quantity <= 0 AND id = :id")
-                ->execute([':id' => $request['asset_id']]);
-
-            $assetType = AssetType::tryFrom($request['asset_type']);
-            $this->addAsset(
-                $requesterId,
-                $requesterRole,
-                (int)$request['reference_id'],
-                $assetType,
-                (float)$request['quantity'],
-                (int)$request['quality'],
-                'Shared asset received',
-                $locationType,
-                $locationId,
-                $operationId
-            );
-
-            $this->db->prepare("UPDATE asset_requests SET status = 'APPROVED' WHERE id = :id")
-                ->execute([':id' => $requestId]);
-
-            $this->logAction($request['asset_id'], $request['owner_id'], $request['owner_role'], $requesterId, $requesterRole, AssetAction::TRANSFER, (float)$request['quantity'], 'Shared asset receipt confirmed', $operationId, 'SHARED_REQUEST', 'APPROVED', false);
             $this->db->commit();
         } catch (\Exception $e) {
             $this->db->rollBack();
@@ -1214,33 +843,6 @@ class AssetService
     }
 
     /**
-     * Cancel a donation offer — refunds quantity to the donor.
-     */
-    public function cancelDonation(int $requestId, int $donorId): void
-    {
-        $stmt = $this->db->prepare("SELECT * FROM asset_requests WHERE id = :id AND request_type = 'DONATION' AND requester_id = :uid AND status IN ('PENDING','CLAIMED')");
-        $stmt->execute([':id' => $requestId, ':uid' => $donorId]);
-        $request = $stmt->fetch(\PDO::FETCH_ASSOC);
-        if (!$request) {
-            throw new \Exception('Donation not found or cannot be cancelled.');
-        }
-
-        $this->db->beginTransaction();
-        try {
-            $this->db->prepare("UPDATE asset_requests SET status = 'CANCELLED' WHERE id = :id")
-                ->execute([':id' => $requestId]);
-            // Refund
-            $this->db->prepare("UPDATE assets SET quantity = quantity + :qty, status = 'STOCKED' WHERE id = :id")
-                ->execute([':qty' => $request['quantity'], ':id' => $request['asset_id']]);
-            $this->logAction($request['asset_id'], $donorId, null, null, null, AssetAction::DENY, (float)$request['quantity'], 'Donation cancelled — quantity refunded', null);
-            $this->db->commit();
-        } catch (\Exception $e) {
-            $this->db->rollBack();
-            throw $e;
-        }
-    }
-
-    /**
      * Get all assets for a given role context (all owners).
      * Used by other systemrole users who can view the hangar.
      * @return Asset[]
@@ -1276,5 +878,42 @@ class AssetService
         $stmt->bindValue(':roleContext', $roleContext);
         $stmt->execute();
         return array_map(fn($row) => new Asset($row), $stmt->fetchAll(\PDO::FETCH_ASSOC));
+    }
+
+    /**
+     * Get pending workflow operations (PENDING state) involving a specific role context
+     * as initiator or target. Used by the role-view to show a "Pending Operations" section.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function getPendingOperationsForRole(string $roleContext): array
+    {
+        $sql = "WITH latest_status AS (
+                    SELECT DISTINCT ON (operation_id) *
+                    FROM asset_logs
+                    WHERE request_type IS NOT NULL
+                    ORDER BY operation_id, id DESC
+                )
+                SELECT
+                    ls.*,
+                    o.type         AS operation_type,
+                    ui.username    AS initiator_username,
+                    ut.username    AS target_username
+                FROM latest_status ls
+                JOIN operations o ON o.id = ls.operation_id
+                LEFT JOIN users ui ON ui.id = ls.initiator_id
+                LEFT JOIN users ut ON ut.id = ls.target_id
+                WHERE ls.status = 'PENDING'
+                  AND (
+                    ls.initiator_role_context = :role
+                    OR ls.target_role_context = :role
+                    OR (ls.request_type = 'DONATION' AND ls.initiator_role_context IS NULL AND ls.target_role_context IS NULL)
+                  )
+                ORDER BY ls.created_at DESC";
+
+        $stmt = $this->db->prepare($sql);
+        $stmt->bindValue(':role', $roleContext);
+        $stmt->execute();
+        return $stmt->fetchAll(\PDO::FETCH_ASSOC);
     }
 }

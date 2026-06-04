@@ -100,7 +100,7 @@ class OperationController extends Controller
         }
         // Asset-operation permissions (only for PENDING asset ops)
         if ($permissions['is_asset_op'] && $permissions['is_pending_op']) {
-            if (user_can(SystemRole::STOREKEEPER) || user_can(SystemRole::ADMIN)) {
+            if (user_can(SystemRole::ADMIN)) {
                 $permissions['can_manage_asset'] = true;
             } else {
                 foreach (($detail['asset_logs'] ?? []) as $al) {
@@ -110,6 +110,7 @@ class OperationController extends Controller
                         break;
                     }
                 }
+                // Operation creator can always manage their own pending asset ops
                 if (!$permissions['can_manage_asset']
                     && (int)($operation->created_by ?? 0) === (int)$viewer->id) {
                     $permissions['can_manage_asset'] = true;
@@ -144,6 +145,16 @@ class OperationController extends Controller
         if ($context === null) {
             $this->addFlash('error', 'Operation not found or not accessible.');
             return $this->redirect('/bank');
+        }
+
+        if ($context['permissions']['is_asset_op']) {
+            $this->render('assets/operation_detail', [
+                'operation' => $context['detail']['operation'],
+                'assetLogs' => $context['detail']['asset_logs'] ?? [],
+                'logs'      => $context['detail']['asset_logs'] ?? [],
+                'permissions' => $context['permissions']
+            ]);
+            return;
         }
 
         $this->render('bank/operation_detail', [
@@ -404,7 +415,7 @@ class OperationController extends Controller
 
                     case 'asset_claim_donation':
                         $claimerRoleRaw = trim((string)($_POST['claimer_role'] ?? ''));
-                        $claimerRole    = $claimerRoleRaw !== '' ? $claimerRoleRaw : null;
+                        $claimerRole    = $claimerRoleRaw !== '' ? strtolower($claimerRoleRaw) : null;
                         if ($claimerRole !== null) {
                             $sysRole = \App\Enum\SystemRole::tryFrom($claimerRole);
                             if (!$sysRole || !user_can($sysRole)) {
@@ -415,14 +426,14 @@ class OperationController extends Controller
                         break;
 
                     case 'asset_confirm_availability':
-                        $activeRole = trim((string)($_SESSION['active_role_context'] ?? ''));
-                        $ownerRole  = $activeRole !== '' ? $activeRole : null;
+                        $activeRole = trim((string)($_POST['role_context'] ?? ''));
+                        $ownerRole  = $activeRole !== '' ? strtolower($activeRole) : null;
                         $assetService->confirmSharedAvailabilityByOperation($operationId, $adminId, $ownerRole);
                         break;
 
                     case 'asset_confirm_receipt_shared':
-                        $activeRole    = trim((string)($_SESSION['active_role_context'] ?? ''));
-                        $requesterRole = $activeRole !== '' ? $activeRole : null;
+                        $activeRole    = trim((string)($_POST['role_context'] ?? ''));
+                        $requesterRole = $activeRole !== '' ? strtolower($activeRole) : null;
                         $assetService->confirmSharedReceiptByOperation($operationId, $adminId, $requesterRole, $locationType, $locationId);
                         break;
 

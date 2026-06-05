@@ -2,6 +2,7 @@
 /**
  * @var array<string, \App\Model\Asset[]> $grouped  keys: personal, storekeeper, banker, captain, merchant
  * @var bool $includeEmpty
+ * @var array $pendingOperations
  */
 
 $sections = [
@@ -11,6 +12,9 @@ $sections = [
     'captain'     => ['label' => 'Captain',       'icon' => 'bi-star-fill',      'color' => 'warning'],
     'merchant'    => ['label' => 'Merchant',      'icon' => 'bi-cart-fill',      'color' => 'success'],
 ];
+
+$pendingOperations = $pendingOperations ?? [];
+$linkBase = '/assets/admin/operation';
 ?>
 
 <div class="d-flex justify-content-between align-items-center mb-4">
@@ -24,6 +28,8 @@ $sections = [
         <a href="/assets" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left"></i> Back</a>
     </div>
 </div>
+
+    <?php require __DIR__ . '/_pending_operations.php'; ?>
 
 <!-- Tab nav -->
 <ul class="nav nav-tabs mb-3" role="tablist">
@@ -93,7 +99,7 @@ $sections = [
                                 <?php endif; ?>
                             </td>
                             <td class="text-end">
-                                <a href="/assets/history?id=<?= $asset->id ?>" class="btn btn-sm btn-outline-primary">
+                                <a href="/assets/admin/history?id=<?= $asset->id ?>" class="btn btn-sm btn-outline-primary">
                                     <i class="bi bi-eye me-1"></i>Details
                                 </a>
                             </td>

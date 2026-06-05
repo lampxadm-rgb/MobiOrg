@@ -585,6 +585,7 @@ class AssetController extends Controller
             return;
         }
 
+        $user = clone $this->authService->getCurrentUser();
         $includeEmpty = isset($_GET['include_empty']) && $_GET['include_empty'] === '1';
 
         $grouped = [
@@ -599,9 +600,13 @@ class AssetController extends Controller
             $grouped[$key] = $this->populateAssetReferences($assets);
         }
 
+        $pendingOperations = $this->assetService->getAllPendingOperations();
+        $pendingOperations = $this->populateOperationLocationNames($pendingOperations);
+
         $this->render('assets/admin_view', [
-            'grouped'      => $grouped,
-            'includeEmpty' => $includeEmpty,
+            'grouped'           => $grouped,
+            'includeEmpty'      => $includeEmpty,
+            'pendingOperations' => $pendingOperations,
         ]);
     }
 

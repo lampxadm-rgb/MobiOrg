@@ -836,11 +836,11 @@ class AssetService
      * Get the latest workflow log for an operation (highest id with request_type IS NOT NULL).
      * @return array<string, mixed>|null
      */
-    private function getLatestWorkflowLog(int $operationId): ?array
+    public function getLatestWorkflowLog(int $operationId): ?array
     {
         $stmt = $this->db->prepare(
             "SELECT * FROM asset_logs
-             WHERE operation_id = :op AND request_type IS NOT NULL
+             WHERE operation_id = :op AND request_type IS NOT NULL AND status != 'CANCELLED'
              ORDER BY id DESC LIMIT 1"
         );
         $stmt->execute([':op' => $operationId]);
@@ -851,7 +851,7 @@ class AssetService
      * Get the first (original) workflow log for an operation and request_type.
      * @return array<string, mixed>|null
      */
-    private function getFirstWorkflowLog(int $operationId, string $requestType): ?array
+    public function getFirstWorkflowLog(int $operationId, string $requestType): ?array
     {
         $stmt = $this->db->prepare(
             "SELECT * FROM asset_logs
@@ -939,6 +939,8 @@ class AssetService
                         'Transfer denied — quantity refunded',
                         $operationId, 'TRANSFER_OFFER', 'DENIED', true
                     );
+                    // Update the original TRANSFER_OFFER log from PENDING to DENIED
+                    $this->updateFirstWorkflowLogStatus($operationId, 'TRANSFER_OFFER', 'DENIED');
                     break;
                 case 'DONATION':
                     $this->db->prepare("UPDATE assets SET quantity = quantity + :qty, status = 'STOCKED' WHERE id = :id")
@@ -950,6 +952,12 @@ class AssetService
                         'Donation cancelled — quantity refunded',
                         $operationId, 'DONATION', 'CANCELLED', false
                     );
+                    // Update the original DONATION log from PENDING to CANCELLED
+                    $this->updateFirstWorkflowLogStatus($operationId, 'DONATION', 'CANCELLED');
+                    // If donation was already claimed, also cancel the CLAIM log
+                    if ($latest['status'] === 'CLAIMED') {
+                        $this->updateLatestWorkflowLogStatus($operationId, 'CANCELLED');
+                    }
                     break;
                 case 'SHARED_REQUEST':
                     $this->logAction(
@@ -959,6 +967,8 @@ class AssetService
                         'Shared request denied',
                         $operationId, 'SHARED_REQUEST', 'DENIED', false
                     );
+                    // Update the original SHARED_REQUEST log from PENDING to DENIED
+                    $this->updateFirstWorkflowLogStatus($operationId, 'SHARED_REQUEST', 'DENIED');
                     break;
                 default:
                     throw new \RuntimeException('Unknown workflow type: ' . $latest['request_type']);
@@ -1080,6 +1090,33 @@ class AssetService
             AssetAction::CLAIM, (float)$log['quantity'], null,
             $operationId, 'DONATION', 'CLAIMED', false
         );
+    }
+
+    /**
+     * Cancel a claim on a donation (CLAIMED → PENDING).
+     * The claim log is set to CANCELLED, and the original DONATION log reverts to PENDING.
+     * The donation quantity remains deducted (still in transit).
+     */
+    public function cancelClaimByOperation(int $operationId, int $userId): void
+    {
+        $latest = $this->getLatestWorkflowLog($operationId);
+        if (!$latest || $latest['request_type'] !== 'DONATION' || $latest['status'] !== 'CLAIMED') {
+            throw new \RuntimeException('No claim to cancel for this donation.');
+        }
+
+        $this->db->beginTransaction();
+        try {
+            // Mark the CLAIM log as CANCELLED
+            $this->updateLatestWorkflowLogStatus($operationId, 'CANCELLED');
+
+            // Revert the original DONATION log back to PENDING
+            $this->updateFirstWorkflowLogStatus($operationId, 'DONATION', 'PENDING');
+
+            $this->db->commit();
+        } catch (\Exception $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
     }
 
     /**
@@ -1218,7 +1255,7 @@ class AssetService
         $sql = "WITH latest_status AS (
                     SELECT DISTINCT ON (operation_id) *
                     FROM asset_logs
-                    WHERE request_type IS NOT NULL
+                    WHERE request_type IS NOT NULL AND status != 'CANCELLED'
                     ORDER BY operation_id, id DESC
                 )
                 SELECT
@@ -1257,7 +1294,7 @@ class AssetService
         $sql = "WITH latest_status AS (
                     SELECT DISTINCT ON (operation_id) *
                     FROM asset_logs
-                    WHERE request_type IS NOT NULL
+                    WHERE request_type IS NOT NULL AND status != 'CANCELLED'
                     ORDER BY operation_id, id DESC
                 )
                 SELECT
@@ -1312,7 +1349,7 @@ class AssetService
         $sql = "WITH latest_status AS (
                     SELECT DISTINCT ON (operation_id) *
                     FROM asset_logs
-                    WHERE request_type IS NOT NULL
+                    WHERE request_type IS NOT NULL AND status != 'CANCELLED'
                     ORDER BY operation_id, id DESC
                 )
                 SELECT
@@ -1353,6 +1390,50 @@ class AssetService
         $stmt->bindValue(':role1', $roleContext);
         $stmt->bindValue(':role2', $roleContext);
         $stmt->bindValue(':role3', $roleContext);
+        $stmt->execute();
+        return $stmt->fetchAll(\PDO::FETCH_ASSOC);
+    }
+
+    /**
+     * Get ALL PENDING and CLAIMED operations (admin view).
+     * Returns every active asset operation regardless of role context.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function getAllPendingOperations(): array
+    {
+        $sql = "WITH latest_status AS (
+                    SELECT DISTINCT ON (operation_id) *
+                    FROM asset_logs
+                    WHERE request_type IS NOT NULL AND status != 'CANCELLED'
+                    ORDER BY operation_id, id DESC
+                )
+                SELECT
+                    ls.*,
+                    o.type              AS operation_type,
+                    o.manager_user_id,
+                    o.manager_role,
+                    mu.username         AS manager_username,
+                    ui.username         AS initiator_username,
+                    ut.username         AS target_username,
+                    a.asset_type,
+                    a.reference_id,
+                    a.quality,
+                    a.location_type,
+                    a.location_id,
+                    COALESCE(it.name, cm.name) AS asset_name
+                FROM latest_status ls
+                JOIN operations o ON o.id = ls.operation_id
+                LEFT JOIN users mu ON mu.id = o.manager_user_id
+                LEFT JOIN users ui ON ui.id = ls.initiator_id
+                LEFT JOIN users ut ON ut.id = ls.target_id
+                LEFT JOIN assets a ON a.id = ls.asset_id
+                LEFT JOIN items it ON a.asset_type = 'ITEM' AND it.id = a.reference_id
+                LEFT JOIN commodities cm ON a.asset_type = 'COMMODITY' AND cm.id = a.reference_id
+                WHERE ls.status IN ('PENDING', 'CLAIMED')
+                ORDER BY ls.created_at DESC";
+
+        $stmt = $this->db->prepare($sql);
         $stmt->execute();
         return $stmt->fetchAll(\PDO::FETCH_ASSOC);
     }

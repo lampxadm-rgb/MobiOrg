@@ -17,7 +17,7 @@ $opBasePath   = $roleContext
     <div class="card shadow-sm border-0 mb-4">
         <div class="card-body py-2 d-flex gap-2 flex-wrap align-items-center">
             <strong class="me-2">Actions:</strong>
-            <?php if ($canShare): ?>
+            <?php if ($canShare && $roleContext !== 'admin'): ?>
                 <div id="share-toggle-<?= $asset->id ?>">
                     <?php if ($asset->is_shared): ?>
                         <button class="btn btn-sm btn-success" hx-post="/assets/share" hx-vals='{"asset_id": <?= $asset->id ?>, "is_shared": 0}' hx-target="#share-toggle-<?= $asset->id ?>"><i class="bi bi-people-fill me-1"></i> Shared (Make Private)</button>
@@ -26,7 +26,7 @@ $opBasePath   = $roleContext
                     <?php endif; ?>
                 </div>
             <?php endif; ?>
-            <?php if ($canDonate): ?>
+            <?php if ($canDonate && $roleContext !== 'admin'): ?>
                 <button class="btn btn-sm btn-outline-success" hx-get="/assets/donate?id=<?= $asset->id ?>" hx-target="#modal-container" title="Donate to Org">
                     <i class="bi bi-gift me-1"></i> Donate
                 </button>

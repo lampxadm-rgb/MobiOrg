@@ -162,10 +162,10 @@
                                         data-allow-remove="<?= $cat->allow_remove ? '1' : '0' ?>"
                                         data-bs-toggle="collapse" data-bs-target="#collapseCategoriaForm"
                                     ><?= trans('app.edit'); ?></button>
-                                    <form method="post" action="/admin/events/delete" class="d-inline" onsubmit="return confirm('<?= trans('admin_events.confirm_delete'); ?>');">
+                                    <form method="post" action="/admin/events/delete" class="d-inline">
                                         <?= csrf_field() ?>
                                         <input type="hidden" name="id" value="<?= $cat->id; ?>">
-                                        <button type="submit" class="btn btn-sm btn-outline-danger"><?= trans('app.delete'); ?></button>
+                                        <button type="submit" class="btn btn-sm btn-outline-danger" data-confirm="<?= trans('admin_events.confirm_delete'); ?>" data-confirm-btn-class="btn-danger" data-confirm-btn-text="<?= trans('app.delete'); ?>" data-confirm-title="<?= trans('app.delete'); ?>"><?= trans('app.delete'); ?></button>
                                     </form>
                                 </div>
                             </div>

@@ -79,11 +79,10 @@
                     <div class="card-header bg-primary text-white d-flex justify-content-between align-items-center py-2">
                         <h5 class="mb-0 fw-bold"><?= htmlspecialchars($squad['name']) ?></h5>
                         <!-- Delete Squad -->
-                        <form hx-post="/events/squads/delete" hx-target="#squads-container" hx-swap="outerHTML" class="m-0"
-                              onsubmit="return confirm('<?= addslashes(trans("events.squads.confirm_delete_squad")) ?>');">
+                        <form hx-post="/events/squads/delete" hx-target="#squads-container" hx-swap="outerHTML" class="m-0">
                             <input type="hidden" name="event_id" value="<?= $event['id'] ?>">
                             <input type="hidden" name="squad_id" value="<?= $squad['id'] ?>">
-                            <button type="submit" class="btn btn-sm btn-danger py-0 px-2" title="<?= trans('events.squads.delete_squad_title') ?>">
+                            <button type="submit" class="btn btn-sm btn-danger py-0 px-2" title="<?= trans('events.squads.delete_squad_title') ?>" data-confirm="<?= trans('events.squads.confirm_delete_squad') ?>" data-confirm-btn-class="btn-danger" data-confirm-btn-text="Elimina" data-confirm-title="Elimina Squad">
                                 <i class="bi bi-x-lg"></i>
                             </button>
                         </form>

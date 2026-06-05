@@ -19,10 +19,10 @@ $isPendingOp = $isPendingOp ?? false;
 $isAdmin = $isAdmin ?? false;
 $currentUserId = (int)($_SESSION['user_id'] ?? 0);
 
-// --- Workflow state: last log with request_type set ---
+// --- Workflow state: last active log with request_type set (excludes CANCELLED) ---
 $workflowLog = null;
 foreach (array_reverse($assetLogs) as $log) {
-    if (!empty($log->request_type)) {
+    if (!empty($log->request_type) && $log->status !== 'CANCELLED') {
         $workflowLog = $log;
         break;
     }
@@ -56,11 +56,66 @@ foreach ($assetLogs as $_al) {
 $sharedRequesterId   = (int)($firstSharedLog?->initiator_id ?? 0);
 $sharedRequesterRole = SystemRole::tryFrom((string)($firstSharedLog?->initiator_role_context ?? ''));
 
+// --- DONATION: first log identifies the original donor ---
+$firstDonationLog = null;
+foreach ($assetLogs as $_al) {
+    if (($_al->request_type ?? '') === 'DONATION') {
+        $firstDonationLog = $_al;
+        break;
+    }
+}
+$donorId = (int)($firstDonationLog?->initiator_id ?? 0);
+$isDonor = ($currentUserId === $donorId);
+
+// --- DONATION: claim log (CLAIM action with request_type=DONATION) ---
+$claimLog = null;
+foreach ($assetLogs as $_al) {
+    $actVal = is_object($_al->action) ? $_al->action->value : (string)$_al->action;
+    if (($actVal === 'CLAIM') && (($_al->request_type ?? '') === 'DONATION')) {
+        $claimLog = $_al;
+        break;
+    }
+}
+$claimInitiatorId = (int)($claimLog?->initiator_id ?? 0);
+$claimRoleContext = (string)($claimLog?->initiator_role_context ?? '');
+$claimSysRole     = SystemRole::tryFrom($claimRoleContext);
+$isClaimer        = ($currentUserId === $claimInitiatorId);
+$hasClaimerRole   = $claimSysRole && user_can($claimSysRole);
+
+// --- TRANSFER_OFFER: first log identifies the original sender ---
+$firstTransferLog = null;
+foreach ($assetLogs as $_al) {
+    if (($_al->request_type ?? '') === 'TRANSFER_OFFER') {
+        $firstTransferLog = $_al;
+        break;
+    }
+}
+$senderId = (int)($firstTransferLog?->initiator_id ?? 0);
+$senderRoleContext = (string)($firstTransferLog?->initiator_role_context ?? '');
+$senderSysRole     = SystemRole::tryFrom($senderRoleContext);
+$isSender          = ($currentUserId === $senderId);
+$hasSenderRole     = $senderSysRole && user_can($senderSysRole);
+
 // Extract active role context from URL
 $activeRoleContext = null;
 if (preg_match('#/assets/(storekeeper|banker|captain|merchant)(?:/|$)#i', $currentUri, $m) || preg_match('#/assets/(storekeeper|banker|captain|merchant)(?:/|$)#i', $backUrl, $m)) {
     $activeRoleContext = strtolower($m[1]);
 }
+// Admin path context
+$isAdminContext = (bool)preg_match('#/assets/admin(?:/|$)#i', $currentUri) || (bool)preg_match('#/assets/admin(?:/|$)#i', $backUrl);
+
+// Determine view context: 'personal', 'role', or 'admin'
+$viewContext = 'personal';
+if ($isAdminContext) {
+    $viewContext = 'admin';
+} elseif ($activeRoleContext !== null) {
+    $viewContext = 'role';
+}
+
+// Check if user holds the active role context
+$hasActiveRole = $activeRoleContext !== null
+    && SystemRole::tryFrom($activeRoleContext)
+    && user_can(SystemRole::from($activeRoleContext));
 
 $showActionsCol = $isPendingOp && $canManageAsset;
 
@@ -179,13 +234,247 @@ $statusColors = [
                         <td><?= htmlspecialchars($log->notes ?? '') ?></td>
                         <?php if ($showActionsCol): ?>
                         <td class="text-end">
-                            <?php if ($workflowLog && $log->id === $workflowLog->id): ?>
-                                <?php
-                                // TRANSFER_OFFER — PENDING → Accept / Deny
-                                if ($workflowType === 'TRANSFER_OFFER' && $workflowStatus === 'PENDING'
-                                    && ($isTarget || $hasTargetRole || $isAdmin)):
-                                ?>
+                            <?php
+                            // ─────────────────────────────────────────────────────────────
+                            // PER-ROW ACTION BUTTONS
+                            // Actions appear on the specific log row they relate to,
+                            // not just on the latest workflow log.
+                            // ─────────────────────────────────────────────────────────────
+                            $logActionVal = is_object($log->action) ? $log->action->value : (string)$log->action;
+                            $logRequestType = $log->request_type ?? '';
+                            $logStatus = $log->status ?? '';
+                            $isWorkflowRow = !empty($logRequestType);
+                            $showAction = false;
+
+                            if ($isWorkflowRow && $isPendingOp):
+                                // ─────────────────────────────────────────────────────────
+                                // ADMIN — Deny button on any workflow row
+                                // ─────────────────────────────────────────────────────────
+                                if ($viewContext === 'admin'):
+                                    // For DONATION CLAIMED: show deny on DONATE row (deny donation)
+                                    //   and on CLAIM row (deny claim only)
+                                    if ($workflowType === 'DONATION' && $workflowStatus === 'CLAIMED'):
+                                        if ($logActionVal === 'DONATE'):
+                                            // Deny the entire donation
+                                            $showAction = true;
+                            ?>
                                     <form method="post" action="/operation/manage" class="d-inline">
+                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                        <input type="hidden" name="action" value="asset_deny">
+                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                                        <button type="submit" class="btn btn-sm btn-outline-danger"
+                                            data-confirm="<?= trans('assets.confirm_deny') ?>" data-confirm-btn-class="btn-danger" data-confirm-btn-text="<?= trans('assets.deny') ?>" data-confirm-title="<?= trans('assets.deny') ?>">
+                                            <i class="bi bi-x-lg me-1"></i><?= trans('assets.deny') ?>
+                                        </button>
+                                    </form>
+                            <?php
+                                        elseif ($logActionVal === 'CLAIM' && $logStatus === 'CLAIMED'):
+                                            // Deny the claim only (cancel claim, donation goes back to PENDING)
+                                            $showAction = true;
+                            ?>
+                                    <form method="post" action="/operation/manage" class="d-inline">
+                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                        <input type="hidden" name="action" value="asset_cancel_claim">
+                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                                        <button type="submit" class="btn btn-sm btn-outline-danger"
+                                            data-confirm="<?= trans('assets.confirm_cancel_claim') ?>" data-confirm-btn-class="btn-danger" data-confirm-btn-text="<?= trans('assets.cancel_claim') ?>" data-confirm-title="<?= trans('assets.cancel_claim') ?>">
+                                            <i class="bi bi-x-lg me-1"></i><?= trans('assets.cancel_claim') ?>
+                                        </button>
+                                    </form>
+                            <?php
+                                        endif;
+                                    elseif ($workflowType === 'TRANSFER_OFFER' && $workflowStatus === 'CLAIMED'):
+                                        if ($logActionVal === 'TRANSFER_OFFER'):
+                                            // Deny the entire transfer
+                                            $showAction = true;
+                            ?>
+                                    <form method="post" action="/operation/manage" class="d-inline">
+                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                        <input type="hidden" name="action" value="asset_deny">
+                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                                        <button type="submit" class="btn btn-sm btn-outline-danger"
+                                            data-confirm="<?= trans('assets.confirm_deny') ?>" data-confirm-btn-class="btn-danger" data-confirm-btn-text="<?= trans('assets.deny') ?>" data-confirm-title="<?= trans('assets.deny') ?>">
+                                            <i class="bi bi-x-lg me-1"></i><?= trans('assets.deny') ?>
+                                        </button>
+                                    </form>
+                            <?php
+                                        elseif ($logActionVal === 'APPROVE' && $logStatus === 'CLAIMED'):
+                                            // Cancel the acceptance only (transfer goes back to PENDING)
+                                            $showAction = true;
+                            ?>
+                                    <form method="post" action="/operation/manage" class="d-inline">
+                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                        <input type="hidden" name="action" value="asset_cancel_claim">
+                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                                        <button type="submit" class="btn btn-sm btn-outline-danger"
+                                            data-confirm="<?= trans('assets.confirm_cancel_claim') ?>" data-confirm-btn-class="btn-danger" data-confirm-btn-text="<?= trans('assets.cancel_claim') ?>" data-confirm-title="<?= trans('assets.cancel_claim') ?>">
+                                            <i class="bi bi-x-lg me-1"></i><?= trans('assets.cancel_claim') ?>
+                                        </button>
+                                    </form>
+                            <?php
+                                        endif;
+                                    else:
+                                        // All other workflow types: single deny button on the latest workflow log
+                                        if ($log->id === $workflowLog->id):
+                            ?>
+                                    <form method="post" action="/operation/manage" class="d-inline">
+                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                        <input type="hidden" name="action" value="asset_deny">
+                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                                        <button type="submit" class="btn btn-sm btn-outline-danger"
+                                            data-confirm="<?= trans('assets.confirm_deny') ?>" data-confirm-btn-class="btn-danger" data-confirm-btn-text="<?= trans('assets.deny') ?>" data-confirm-title="<?= trans('assets.deny') ?>">
+                                            <i class="bi bi-x-lg me-1"></i><?= trans('assets.deny') ?>
+                                        </button>
+                                    </form>
+                            <?php
+                                        endif;
+                                    endif;
+
+                                // ─────────────────────────────────────────────────────────
+                                // DONATION — PENDING (DONATE row)
+                                // ─────────────────────────────────────────────────────────
+                                elseif ($workflowType === 'DONATION' && $workflowStatus === 'PENDING'
+                                    && $logActionVal === 'DONATE'):
+                                    // Personal: Cancel donation (donor only)
+                                    if ($isDonor && $viewContext === 'personal'):
+                            ?>
+                                    <form method="post" action="/operation/manage" class="d-inline">
+                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                        <input type="hidden" name="action" value="asset_cancel_donation">
+                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                                        <button type="submit" class="btn btn-sm btn-outline-warning"
+                                            data-confirm="<?= trans('assets.confirm_cancel_donation') ?>" data-confirm-btn-class="btn-warning" data-confirm-btn-text="<?= trans('assets.cancel_donation') ?>" data-confirm-title="<?= trans('assets.cancel_donation') ?>">
+                                            <i class="bi bi-x-circle me-1"></i><?= trans('assets.cancel_donation') ?>
+                                        </button>
+                                    </form>
+                            <?php
+                                    endif;
+                                    // Role: Claim donation
+                                    if ($viewContext === 'role' && $hasActiveRole && $hasAnyOrgRole):
+                            ?>
+                                    <form method="post" action="/operation/manage" class="d-inline ms-1">
+                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                        <input type="hidden" name="action" value="asset_claim_donation">
+                                        <input type="hidden" name="claimer_role" value="<?= htmlspecialchars((string)$activeRoleContext) ?>">
+                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                                        <button type="submit" class="btn btn-sm btn-primary">
+                                            <span class="spinner-grow spinner-grow-sm me-1 d-none" aria-hidden="true"></span>
+                                            <i class="bi bi-hand-index me-1"></i><?= trans('assets.claim') ?>
+                                        </button>
+                                    </form>
+                            <?php
+                                    endif;
+
+                                // ─────────────────────────────────────────────────────────
+                                // DONATION — CLAIMED, DONATE row → Cancel donation (donor)
+                                // ─────────────────────────────────────────────────────────
+                                elseif ($workflowType === 'DONATION' && $workflowStatus === 'CLAIMED'
+                                    && $logActionVal === 'DONATE'):
+                                    if ($isDonor && $viewContext === 'personal'):
+                            ?>
+                                    <form method="post" action="/operation/manage" class="d-inline">
+                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                        <input type="hidden" name="action" value="asset_cancel_donation">
+                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                                        <button type="submit" class="btn btn-sm btn-outline-warning"
+                                            data-confirm="<?= trans('assets.confirm_cancel_donation') ?>" data-confirm-btn-class="btn-warning" data-confirm-btn-text="<?= trans('assets.cancel_donation') ?>" data-confirm-title="<?= trans('assets.cancel_donation') ?>">
+                                            <i class="bi bi-x-circle me-1"></i><?= trans('assets.cancel_donation') ?>
+                                        </button>
+                                    </form>
+                            <?php
+                                    endif;
+
+                                // ─────────────────────────────────────────────────────────
+                                // DONATION — CLAIMED, CLAIM row → Cancel claim + Confirm receipt
+                                // ─────────────────────────────────────────────────────────
+                                elseif ($workflowType === 'DONATION' && $workflowStatus === 'CLAIMED'
+                                    && $logActionVal === 'CLAIM' && $logStatus === 'CLAIMED'):
+                                    // Role: Cancel claim (claimer or claimer role)
+                                    if ($viewContext === 'role' && $hasActiveRole && ($isClaimer || $hasClaimerRole)):
+                            ?>
+                                    <form method="post" action="/operation/manage" class="d-inline">
+                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                        <input type="hidden" name="action" value="asset_cancel_claim">
+                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                                        <button type="submit" class="btn btn-sm btn-outline-warning"
+                                            data-confirm="<?= trans('assets.confirm_cancel_claim') ?>" data-confirm-btn-class="btn-warning" data-confirm-btn-text="<?= trans('assets.cancel_claim') ?>" data-confirm-title="<?= trans('assets.cancel_claim') ?>">
+                                            <i class="bi bi-arrow-counterclockwise me-1"></i><?= trans('assets.cancel_claim') ?>
+                                        </button>
+                                    </form>
+                            <?php
+                                    endif;
+                                    // Role: Confirm receipt (claimer or claimer role)
+                                    if ($viewContext === 'role' && $hasActiveRole && ($isClaimer || $hasClaimerRole)):
+                            ?>
+                                    <form method="post" action="/operation/manage" class="d-inline-flex gap-2 align-items-center flex-wrap ms-1">
+                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                        <input type="hidden" name="action" value="asset_confirm_transfer">
+                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                                        <select name="location" class="form-select form-select-sm" style="width:auto;" required>
+                                            <option value=""><?= trans('assets.select_location') ?>…</option>
+                                            <?php foreach ((new \App\Service\UexService())->getLocations() as $loc): ?>
+                                                <option value="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>">
+                                                    [<?= htmlspecialchars($loc['group_label'] ?? ucfirst($loc['type'])) ?>]
+                                                    <?= htmlspecialchars($loc['name']) ?>
+                                                </option>
+                                            <?php endforeach; ?>
+                                        </select>
+                                        <button type="submit" class="btn btn-sm btn-success">
+                                            <span class="spinner-grow spinner-grow-sm me-1 d-none" aria-hidden="true"></span>
+                                            <i class="bi bi-check2-all me-1"></i><?= trans('assets.confirm_receipt') ?>
+                                        </button>
+                                    </form>
+                            <?php
+                                    endif;
+
+                                // ─────────────────────────────────────────────────────────
+                                // TRANSFER_OFFER — PENDING (TRANSFER_OFFER row)
+                                // Sender: Cancel Transfer | Receiver: Accept / Deny
+                                // ─────────────────────────────────────────────────────────
+                                elseif ($workflowType === 'TRANSFER_OFFER' && $workflowStatus === 'PENDING'
+                                    && $logActionVal === 'TRANSFER_OFFER'):
+                                    // Sender role: Cancel transfer (only on sender's role page)
+                                    if ($viewContext === 'role' && $hasActiveRole && $activeRoleContext !== null
+                                        && strtolower($activeRoleContext) === strtolower($senderRoleContext)):
+                            ?>
+                                    <form method="post" action="/operation/manage" class="d-inline">
+                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                        <input type="hidden" name="action" value="asset_cancel_transfer">
+                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                                        <button type="submit" class="btn btn-sm btn-outline-warning"
+                                            data-confirm="<?= trans('assets.confirm_cancel_transfer') ?>" data-confirm-btn-class="btn-warning" data-confirm-btn-text="<?= trans('assets.cancel_transfer') ?>" data-confirm-title="<?= trans('assets.cancel_transfer') ?>">
+                                            <i class="bi bi-x-circle me-1"></i><?= trans('assets.cancel_transfer') ?>
+                                        </button>
+                                    </form>
+                            <?php
+                                    endif;
+                                    // Target role: Accept / Deny (only on target's role page)
+                                    if ($viewContext === 'role' && $hasActiveRole && $activeRoleContext !== null
+                                        && strtolower($activeRoleContext) === strtolower((string)($firstTransferLog->target_role_context ?? ''))):
+                            ?>
+                                    <form method="post" action="/operation/manage" class="d-inline ms-1">
                                         <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                                         <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
                                         <input type="hidden" name="action" value="asset_accept_transfer">
@@ -203,60 +492,45 @@ $statusColors = [
                                         <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
                                         <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
                                         <button type="submit" class="btn btn-sm btn-outline-danger"
-                                            onclick="return confirm('<?= trans('assets.confirm_deny') ?>')">
+                                            data-confirm="<?= trans('assets.confirm_deny') ?>" data-confirm-btn-class="btn-danger" data-confirm-btn-text="<?= trans('assets.deny') ?>" data-confirm-title="<?= trans('assets.deny') ?>">
                                             <i class="bi bi-x-lg me-1"></i><?= trans('assets.deny') ?>
                                         </button>
                                     </form>
+                            <?php
+                                    endif;
 
-                                <?php
-                                // TRANSFER_OFFER — CLAIMED → Confirm Receipt + location
+                                // ─────────────────────────────────────────────────────────
+                                // TRANSFER_OFFER — CLAIMED, TRANSFER_OFFER row → Cancel transfer (sender)
+                                // ─────────────────────────────────────────────────────────
                                 elseif ($workflowType === 'TRANSFER_OFFER' && $workflowStatus === 'CLAIMED'
-                                    && ($isTarget || $hasTargetRole || $isAdmin)):
-                                ?>
-                                    <form method="post" action="/operation/manage" class="d-inline-flex gap-2 align-items-center flex-wrap">
-                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
-                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
-                                        <input type="hidden" name="action" value="asset_confirm_transfer">
-                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
-                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
-                                        <select name="location" class="form-select form-select-sm" style="width:auto;" required>
-                                            <option value=""><?= trans('assets.select_location') ?>…</option>
-                                            <?php foreach ((new \App\Service\UexService())->getLocations() as $loc): ?>
-                                                <option value="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>">
-                                                    [<?= htmlspecialchars($loc['group_label'] ?? ucfirst($loc['type'])) ?>]
-                                                    <?= htmlspecialchars($loc['name']) ?>
-                                                </option>
-                                            <?php endforeach; ?>
-                                        </select>
-                                        <button type="submit" class="btn btn-sm btn-success">
-                                            <span class="spinner-grow spinner-grow-sm me-1 d-none" aria-hidden="true"></span>
-                                            <i class="bi bi-check2-all me-1"></i><?= trans('assets.confirm_receipt') ?>
-                                        </button>
-                                    </form>
-
-                                <?php
-                                // DONATION — PENDING → Claim
-                                elseif ($workflowType === 'DONATION' && $workflowStatus === 'PENDING'
-                                    && ($activeRoleContext !== null || !$isInitiator) && ($hasAnyOrgRole || $isAdmin)):
-                                ?>
+                                    && $logActionVal === 'TRANSFER_OFFER'):
+                                    // Sender role: Cancel transfer (only on sender's role page)
+                                    if ($viewContext === 'role' && $hasActiveRole && $activeRoleContext !== null
+                                        && strtolower($activeRoleContext) === strtolower($senderRoleContext)):
+                            ?>
                                     <form method="post" action="/operation/manage" class="d-inline">
                                         <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                                         <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
-                                        <input type="hidden" name="action" value="asset_claim_donation">
-                                        <input type="hidden" name="claimer_role" value="<?= htmlspecialchars((string)$activeRoleContext) ?>">
+                                        <input type="hidden" name="action" value="asset_cancel_transfer">
                                         <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
                                         <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
-                                        <button type="submit" class="btn btn-sm btn-primary">
-                                            <span class="spinner-grow spinner-grow-sm me-1 d-none" aria-hidden="true"></span>
-                                            <i class="bi bi-hand-index me-1"></i><?= trans('assets.claim') ?>
+                                        <button type="submit" class="btn btn-sm btn-outline-warning"
+                                            data-confirm="<?= trans('assets.confirm_cancel_transfer') ?>" data-confirm-btn-class="btn-warning" data-confirm-btn-text="<?= trans('assets.cancel_transfer') ?>" data-confirm-title="<?= trans('assets.cancel_transfer') ?>">
+                                            <i class="bi bi-x-circle me-1"></i><?= trans('assets.cancel_transfer') ?>
                                         </button>
                                     </form>
+                            <?php
+                                    endif;
 
-                                <?php
-                                // DONATION — CLAIMED → Confirm Receipt + location
-                                elseif ($workflowType === 'DONATION' && $workflowStatus === 'CLAIMED'
-                                    && ($isInitiator || $hasInitiatorRole || $isAdmin)):
-                                ?>
+                                // ─────────────────────────────────────────────────────────
+                                // TRANSFER_OFFER — CLAIMED (APPROVE row) → Confirm Receipt
+                                // ─────────────────────────────────────────────────────────
+                                elseif ($workflowType === 'TRANSFER_OFFER' && $workflowStatus === 'CLAIMED'
+                                    && $logActionVal === 'APPROVE' && $logStatus === 'CLAIMED'
+                                    && (($viewContext === 'role' && $hasActiveRole && $activeRoleContext !== null
+                                        && strtolower($activeRoleContext) === strtolower((string)($firstTransferLog->target_role_context ?? '')))
+                                        || ($viewContext === 'personal' && $isTarget))):
+                            ?>
                                     <form method="post" action="/operation/manage" class="d-inline-flex gap-2 align-items-center flex-wrap">
                                         <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                                         <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
@@ -277,12 +551,14 @@ $statusColors = [
                                             <i class="bi bi-check2-all me-1"></i><?= trans('assets.confirm_receipt') ?>
                                         </button>
                                     </form>
-
-                                <?php
-                                // SHARED_REQUEST — PENDING → Confirm Available / Deny
+                            <?php
+                                // ─────────────────────────────────────────────────────────
+                                // SHARED_REQUEST — PENDING (REQUEST row) → Confirm Available / Deny
+                                // ─────────────────────────────────────────────────────────
                                 elseif ($workflowType === 'SHARED_REQUEST' && $workflowStatus === 'PENDING'
-                                    && ($isTarget || $hasTargetRole || $isAdmin)):
-                                ?>
+                                    && $logActionVal === 'REQUEST'
+                                    && $viewContext === 'role' && $hasActiveRole && ($isTarget || $hasTargetRole)):
+                            ?>
                                     <form method="post" action="/operation/manage" class="d-inline">
                                         <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                                         <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
@@ -302,18 +578,20 @@ $statusColors = [
                                         <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
                                         <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
                                         <button type="submit" class="btn btn-sm btn-outline-danger"
-                                            onclick="return confirm('<?= trans('assets.confirm_deny') ?>')">
+                                            data-confirm="<?= trans('assets.confirm_deny') ?>" data-confirm-btn-class="btn-danger" data-confirm-btn-text="<?= trans('assets.deny') ?>" data-confirm-title="<?= trans('assets.deny') ?>">
                                             <i class="bi bi-x-lg me-1"></i><?= trans('assets.deny') ?>
                                         </button>
                                     </form>
-
-                                <?php
-                                // SHARED_REQUEST — AVAILABLE → Confirm Receipt + location
+                            <?php
+                                // ─────────────────────────────────────────────────────────
+                                // SHARED_REQUEST — AVAILABLE (APPROVE row) → Confirm Receipt
+                                // ─────────────────────────────────────────────────────────
                                 elseif ($workflowType === 'SHARED_REQUEST' && $workflowStatus === 'AVAILABLE'
+                                    && $logActionVal === 'APPROVE'
+                                    && $viewContext === 'personal'
                                     && ($currentUserId === $sharedRequesterId
-                                        || ($sharedRequesterRole && user_can($sharedRequesterRole))
-                                        || $isAdmin)):
-                                ?>
+                                        || ($sharedRequesterRole && user_can($sharedRequesterRole)))):
+                            ?>
                                     <form method="post" action="/operation/manage" class="d-inline-flex gap-2 align-items-center flex-wrap">
                                         <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                                         <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
@@ -335,11 +613,11 @@ $statusColors = [
                                             <i class="bi bi-check2-all me-1"></i><?= trans('assets.confirm_receipt') ?>
                                         </button>
                                     </form>
-
-                                <?php else: ?>
-                                    <span class="text-muted">—</span>
-                                <?php endif; ?>
-                            <?php else: ?>
+                            <?php
+                                endif;
+                            else:
+                                // Not a workflow row or operation not pending
+                            ?>
                                 <span class="text-muted">—</span>
                             <?php endif; ?>
                         </td>

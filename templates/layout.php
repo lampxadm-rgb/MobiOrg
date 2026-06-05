@@ -404,6 +404,61 @@
                     }
                 }
             });
+
+            // 6. Reusable Confirm Modal
+            // Usage: <button data-confirm="message" data-confirm-btn-class="btn-danger" data-confirm-title="Title">
+            // Any element with data-confirm will trigger the modal instead of browser confirm()
+            const confirmModal = document.getElementById('confirmActionModal');
+            if (confirmModal) {
+                const confirmModalInstance = new bootstrap.Modal(confirmModal);
+                const confirmModalBody = document.getElementById('confirmActionModalBody');
+                const confirmModalTitle = document.getElementById('confirmActionModalTitle');
+                const confirmModalBtn = document.getElementById('confirmActionModalBtn');
+                let pendingForm = null;
+                let pendingButton = null;
+
+                // Intercept clicks on elements with data-confirm
+                document.addEventListener('click', function(e) {
+                    const trigger = e.target.closest('[data-confirm]');
+                    if (!trigger) return;
+
+                    e.preventDefault();
+                    e.stopPropagation();
+
+                    pendingForm = trigger.closest('form');
+                    pendingButton = trigger;
+
+                    const msg = trigger.getAttribute('data-confirm') || trans('common.confirm');
+                    const title = trigger.getAttribute('data-confirm-title') || trans('common.confirm');
+                    const btnClass = trigger.getAttribute('data-confirm-btn-class') || 'btn-primary';
+                    const btnText = trigger.getAttribute('data-confirm-btn-text') || trans('common.confirm');
+
+                    confirmModalBody.textContent = msg;
+                    confirmModalTitle.textContent = title;
+                    confirmModalBtn.className = 'btn btn-sm ' + btnClass;
+                    confirmModalBtn.textContent = btnText;
+
+                    confirmModalInstance.show();
+                }, true); // capture phase to intercept before submit
+
+                confirmModalBtn.addEventListener('click', function() {
+                    confirmModalInstance.hide();
+                    if (pendingButton) {
+                        // Temporarily remove data-confirm to avoid re-interception,
+                        // then click the button to trigger normal form submission
+                        // (this works for both regular and HTMX forms)
+                        const confirmAttr = pendingButton.getAttribute('data-confirm');
+                        pendingButton.removeAttribute('data-confirm');
+                        pendingButton.click();
+                        // Restore data-confirm after a tick
+                        if (confirmAttr) {
+                            requestAnimationFrame(() => pendingButton.setAttribute('data-confirm', confirmAttr));
+                        }
+                    }
+                    pendingForm = null;
+                    pendingButton = null;
+                });
+            }
         });
     </script>
 
@@ -413,5 +468,23 @@
         require_once __DIR__ . '/partials/cookie_consent.php';
     }
     ?>
+
+    <!-- Reusable Confirm Modal -->
+    <div class="modal fade" id="confirmActionModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-sm">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h6 class="modal-title" id="confirmActionModalTitle"><?= trans('common.confirm') ?></h6>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= trans('common.close') ?>"></button>
+                </div>
+                <div class="modal-body" id="confirmActionModalBody"></div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal"><?= trans('common.cancel') ?></button>
+                    <button type="button" class="btn btn-sm" id="confirmActionModalBtn"><?= trans('common.confirm') ?></button>
+                </div>
+            </div>
+        </div>
+    </div>
+
 </body>
 </html>

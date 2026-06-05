@@ -326,6 +326,14 @@ try {
         $controller = new \App\Controller\AssetController();
         $controller->adminView();
 
+    } elseif ($requestUri === '/assets/admin/operation') {
+        $controller = new \App\Controller\AssetController();
+        $controller->operation('admin');
+
+    } elseif ($requestUri === '/assets/admin/history') {
+        $controller = new \App\Controller\AssetController();
+        $controller->history('admin');
+
     } elseif ($requestUri === '/assets/shared') {
         $controller = new \App\Controller\AssetController();
         $controller->shared();

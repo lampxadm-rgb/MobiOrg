@@ -17,7 +17,7 @@
                         <a href="/admin/settings" class="btn btn-warning btn-sm"> <?= trans('admin_homepage.go_to_settings') ?></a>
                     </div>
                 <?php else: ?>
-                <form hx-post="/admin/homepage/update" hx-swap="none" hx-indicator="#gen-spinner" onsubmit="return confirm('<?= trans('admin_homepage.confirm_generate') ?>');">
+                <form hx-post="/admin/homepage/update" hx-swap="none" hx-indicator="#gen-spinner">
                     <div class="mb-3">
                         <label for="template" class="form-label">Template</label>
                         <select class="form-select" id="template" name="template">

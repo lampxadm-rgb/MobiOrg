@@ -396,12 +396,44 @@ class OperationController extends Controller
                         $assetService->acceptTransferOfferByOperation($operationId, $adminId);
                         break;
 
+                    case 'asset_cancel_transfer':
+                        $latestLog = $assetService->getLatestWorkflowLog($operationId);
+                        if (!$latestLog || $latestLog['request_type'] !== 'TRANSFER_OFFER') {
+                            throw new \RuntimeException('Cannot cancel this transfer.');
+                        }
+                        if ($latestLog['status'] === 'COMPLETED') {
+                            throw new \RuntimeException('Cannot cancel a completed transfer.');
+                        }
+                        // Only the initiator (sender) can cancel
+                        $firstLog = $assetService->getFirstWorkflowLog($operationId, 'TRANSFER_OFFER');
+                        if (!$firstLog || (int)$firstLog['initiator_id'] !== $adminId) {
+                            throw new \RuntimeException('Only the sender can cancel this transfer.');
+                        }
+                        $assetService->denyWorkflowByOperation($operationId, $adminId);
+                        break;
+
                     case 'asset_deny':
                         $assetService->denyWorkflowByOperation($operationId, $adminId);
                         break;
 
                     case 'asset_confirm_transfer':
                         $assetService->confirmTransferReceiptByOperation($operationId, $adminId, $locationType, $locationId);
+                        break;
+
+                    case 'asset_cancel_donation':
+                        $latestLog = $assetService->getLatestWorkflowLog($operationId);
+                        if (!$latestLog || $latestLog['request_type'] !== 'DONATION') {
+                            throw new \RuntimeException('Cannot cancel this donation.');
+                        }
+                        if ($latestLog['status'] === 'COMPLETED') {
+                            throw new \RuntimeException('Cannot cancel a completed donation.');
+                        }
+                        // Only the original donor (first log initiator) can cancel
+                        $firstLog = $assetService->getFirstWorkflowLog($operationId, 'DONATION');
+                        if (!$firstLog || (int)$firstLog['initiator_id'] !== $adminId) {
+                            throw new \RuntimeException('Only the donor can cancel this donation.');
+                        }
+                        $assetService->denyWorkflowByOperation($operationId, $adminId);
                         break;
 
                     case 'asset_claim_donation':
@@ -414,6 +446,14 @@ class OperationController extends Controller
                             }
                         }
                         $assetService->claimDonationByOperation($operationId, $adminId, $claimerRole);
+                        break;
+
+                    case 'asset_cancel_claim':
+                        $latestLog = $assetService->getLatestWorkflowLog($operationId);
+                        if (!$latestLog || $latestLog['request_type'] !== 'DONATION' || $latestLog['status'] !== 'CLAIMED') {
+                            throw new \RuntimeException('No claim to cancel for this donation.');
+                        }
+                        $assetService->cancelClaimByOperation($operationId, $adminId);
                         break;
 
                     case 'asset_confirm_availability':

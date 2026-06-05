@@ -7,6 +7,8 @@ namespace App\Service;
 use App\Core\Database;
 use App\Enum\AssetAction;
 use App\Enum\AssetType;
+use App\Enum\OperationStatus;
+use App\Enum\OperationType;
 use App\Model\Asset;
 use App\Model\AssetLog;
 
@@ -219,7 +221,7 @@ class AssetService
                 JOIN assets a ON a.id = fl.asset_id
                 JOIN users ui ON ui.id = fl.initiator_id
                 LEFT JOIN users ut ON ut.id = ls.target_id
-                WHERE ls.status NOT IN ('APPROVED','DENIED','CANCELLED')
+                WHERE ls.status NOT IN ('APPROVED','DENIED','CANCELLED','COMPLETED')
                   AND (
                     (fl.request_type = 'SHARED_REQUEST'
                         AND a.owner_id = :userId
@@ -315,7 +317,7 @@ class AssetService
                 JOIN latest_status ls ON ls.operation_id = fl.operation_id
                 JOIN users ui ON ui.id = fl.initiator_id
                 WHERE fl.initiator_id = :reqId
-                  AND ls.status NOT IN ('APPROVED','DENIED','CANCELLED')
+                  AND ls.status NOT IN ('APPROVED','DENIED','CANCELLED','COMPLETED')
                   AND $roleFilter
                 ORDER BY fl.created_at DESC";
 
@@ -333,32 +335,253 @@ class AssetService
         }, $rows);
     }
 
-    public function updateAsset(int $assetId, float $quantity, ?string $locationType, ?int $locationId, int $initiatorId, ?string $initiatorRole): void
-    {
+    public function updateAsset(
+        int $assetId,
+        float $newQuantity,
+        ?string $locationType,
+        ?int $locationId,
+        int $initiatorId,
+        ?string $initiatorRole,
+        string $notes = ''
+    ): void {
         $asset = $this->getAssetById($assetId);
         if (!$asset) {
             throw new \Exception("Asset not found.");
         }
 
+        // Clamp negative quantity to 0 (status will be set to EMPTY below)
+        if ($newQuantity < 0) {
+            $newQuantity = 0;
+        }
+
+        $currentQty = (float)$asset->quantity;
+        $currentLocType = $asset->location_type;
+        $currentLocId = $asset->location_id !== null ? (int)$asset->location_id : null;
+
+        $qtyChanged = abs($newQuantity - $currentQty) > 0.000001;
+        $locChanged = ($currentLocType !== $locationType) || ($currentLocId !== $locationId);
+
+        // Case C pre-flight: if both qty and location change, newQuantity IS the
+        // quantity to move. It must be strictly less than currentQty for a split;
+        // equal to currentQty is a full move. Greater than currentQty is forbidden
+        // here — user must edit qty first, separately.
+        if ($locChanged && $qtyChanged && ($newQuantity - $currentQty) > 0.000001) {
+            throw new \Exception("Cannot increase quantity while moving location. Edit quantity separately first.");
+        }
+
         $this->db->beginTransaction();
         try {
-            $status = $quantity <= 0 ? 'EMPTY' : 'STOCKED';
-            if ($quantity < 0) $quantity = 0;
+            $operationService = new \App\Service\OperationService();
 
-            $sql = "UPDATE assets SET quantity = :qty, status = :status, location_type = :locType, location_id = :locId WHERE id = :id";
-            $this->db->prepare($sql)->execute([
-                ':qty' => $quantity,
-                ':status' => $status,
-                ':locType' => $locationType,
-                ':locId' => $locationId,
-                ':id' => $assetId
+            if (!$locChanged && !$qtyChanged) {
+                // No-op: nothing changed. Commit empty transaction.
+                $this->db->commit();
+                return;
+            }
+
+            if ($locChanged && !$qtyChanged) {
+                // CASE A: location changed, quantity NOT changed → ASSET_TRANSFER
+                // Must check for existing stack at destination to avoid duplicates.
+                $operationId = $operationService->createAssetOperation(
+                    $initiatorId,
+                    OperationType::ASSET_TRANSFER,
+                    OperationStatus::COMPLETED,
+                    $notes,
+                    $initiatorRole,
+                    $initiatorId
+                );
+
+                // Check if a matching stack already exists at the destination
+                $checkSql = "SELECT id FROM assets
+                             WHERE asset_type = :type AND reference_id = :refId
+                               AND owner_id = :ownerId AND (role_context = :roleContext OR (role_context IS NULL AND :roleContext IS NULL))
+                               AND quality = :quality
+                               AND (location_type = :locationType OR (location_type IS NULL AND :locationType IS NULL))
+                               AND (location_id = :locationId OR (location_id IS NULL AND :locationId IS NULL))
+                               AND id != :excludeId
+                             LIMIT 1 FOR UPDATE";
+                $checkStmt = $this->db->prepare($checkSql);
+                $checkStmt->execute([
+                    ':type' => $asset->asset_type->value,
+                    ':refId' => $asset->reference_id,
+                    ':ownerId' => $asset->owner_id,
+                    ':roleContext' => $asset->role_context,
+                    ':quality' => (int)($asset->quality ?? 500),
+                    ':locationType' => $locationType,
+                    ':locationId' => $locationId,
+                    ':excludeId' => $assetId
+                ]);
+                $existingDest = $checkStmt->fetch(\PDO::FETCH_ASSOC);
+
+                if ($existingDest) {
+                    // Merge: add quantity to existing destination row
+                    $this->db->prepare("UPDATE assets SET quantity = quantity + :qty, status = 'STOCKED' WHERE id = :id")
+                        ->execute([':qty' => $currentQty, ':id' => $existingDest['id']]);
+                    // Mark source as EMPTY
+                    $this->db->prepare("UPDATE assets SET quantity = 0, status = 'EMPTY' WHERE id = :id")
+                        ->execute([':id' => $assetId]);
+                } else {
+                    // No merge needed: just update location on source row
+                    $this->db->prepare("UPDATE assets SET location_type = :locType, location_id = :locId WHERE id = :id")
+                        ->execute([':locType' => $locationType, ':locId' => $locationId, ':id' => $assetId]);
+                }
+
+                $this->logAction(
+                    $assetId, $initiatorId, $initiatorRole,
+                    $initiatorId, $initiatorRole,
+                    AssetAction::TRANSFER, $currentQty,
+                    $notes !== '' ? $notes : 'Asset location updated',
+                    $operationId
+                );
+
+                $this->db->commit();
+                return;
+            }
+
+            if ($qtyChanged && !$locChanged) {
+                // CASE B1 / B2: quantity changed, location NOT changed
+                $delta = $newQuantity - $currentQty;
+                if ($delta > 0) {
+                    $opType = OperationType::ASSET_ADDITION;
+                    $action = AssetAction::ADD;
+                    $logQty = $delta;
+                    $logNote = $notes !== '' ? $notes : 'Asset quantity increased';
+                } else {
+                    $opType = OperationType::ASSET_REMOVAL;
+                    $action = AssetAction::REMOVE;
+                    $logQty = abs($delta);
+                    $logNote = $notes !== '' ? $notes : 'Asset quantity decreased';
+                }
+
+                $operationId = $operationService->createAssetOperation(
+                    $initiatorId, $opType, OperationStatus::COMPLETED,
+                    $notes, $initiatorRole, $initiatorId
+                );
+
+                $status = $newQuantity <= 0 ? 'EMPTY' : 'STOCKED';
+                $sql = "UPDATE assets SET quantity = :qty, status = :status WHERE id = :id";
+                $this->db->prepare($sql)->execute([
+                    ':qty'    => $newQuantity,
+                    ':status' => $status,
+                    ':id'     => $assetId
+                ]);
+
+                $this->logAction(
+                    $assetId, $initiatorId, $initiatorRole,
+                    $initiatorId, $initiatorRole,
+                    $action, $logQty, $logNote, $operationId
+                );
+
+                $this->db->commit();
+                return;
+            }
+
+            // Both quantity AND location changed → CASE C1 (split) or C2 (full move)
+            // Pre-flight check (above) guarantees newQuantity <= currentQty.
+            $isFullMove = abs($newQuantity - $currentQty) <= 0.000001;
+
+            $operationId = $operationService->createAssetOperation(
+                $initiatorId,
+                OperationType::ASSET_TRANSFER,
+                OperationStatus::COMPLETED,
+                $notes,
+                $initiatorRole,
+                $initiatorId
+            );
+
+            if ($isFullMove) {
+                // CASE C2: full move — entire quantity moves to new location
+                // Must check for existing stack at destination to avoid duplicates.
+                $checkSql = "SELECT id FROM assets
+                             WHERE asset_type = :type AND reference_id = :refId
+                               AND owner_id = :ownerId AND (role_context = :roleContext OR (role_context IS NULL AND :roleContext IS NULL))
+                               AND quality = :quality
+                               AND (location_type = :locationType OR (location_type IS NULL AND :locationType IS NULL))
+                               AND (location_id = :locationId OR (location_id IS NULL AND :locationId IS NULL))
+                               AND id != :excludeId
+                             LIMIT 1 FOR UPDATE";
+                $checkStmt = $this->db->prepare($checkSql);
+                $checkStmt->execute([
+                    ':type' => $asset->asset_type->value,
+                    ':refId' => $asset->reference_id,
+                    ':ownerId' => $asset->owner_id,
+                    ':roleContext' => $asset->role_context,
+                    ':quality' => (int)($asset->quality ?? 1000),
+                    ':locationType' => $locationType,
+                    ':locationId' => $locationId,
+                    ':excludeId' => $assetId
+                ]);
+                $existingDest = $checkStmt->fetch(\PDO::FETCH_ASSOC);
+
+                if ($existingDest) {
+                    // Merge: add quantity to existing destination row
+                    $this->db->prepare("UPDATE assets SET quantity = quantity + :qty, status = 'STOCKED' WHERE id = :id")
+                        ->execute([':qty' => $currentQty, ':id' => $existingDest['id']]);
+                    // Mark source as EMPTY
+                    $this->db->prepare("UPDATE assets SET quantity = 0, status = 'EMPTY' WHERE id = :id")
+                        ->execute([':id' => $assetId]);
+                } else {
+                    // No merge needed: just update location on source row
+                    $this->db->prepare("UPDATE assets SET location_type = :locType, location_id = :locId WHERE id = :id")
+                        ->execute([':locType' => $locationType, ':locId' => $locationId, ':id' => $assetId]);
+                }
+
+                $this->logAction(
+                    $assetId, $initiatorId, $initiatorRole,
+                    $initiatorId, $initiatorRole,
+                    AssetAction::TRANSFER, $currentQty,
+                    $notes !== '' ? $notes : 'Asset moved to new location',
+                    $operationId
+                );
+
+                $this->db->commit();
+                return;
+            }
+
+            // CASE C1: split — source A loses newQuantity, new stack B gets newQuantity
+            $remainingOnSource = $currentQty - $newQuantity;
+            $sourceStatus = $remainingOnSource <= 0 ? 'EMPTY' : 'STOCKED';
+
+            $sqlUpd = "UPDATE assets
+                       SET quantity = quantity - :mvQty, status = :status
+                       WHERE id = :id";
+            $this->db->prepare($sqlUpd)->execute([
+                ':mvQty'  => $newQuantity,
+                ':status' => $sourceStatus,
+                ':id'     => $assetId
             ]);
 
-            $this->logAction($assetId, $initiatorId, $initiatorRole, $initiatorId, $initiatorRole, AssetAction::EDIT, $quantity, 'Quantity/Location manually updated', null);
+            // TRANSFER log on the source A
+            $this->logAction(
+                $assetId, $initiatorId, $initiatorRole,
+                $initiatorId, $initiatorRole,
+                AssetAction::TRANSFER, $newQuantity,
+                $notes !== '' ? $notes : "Asset split: $newQuantity moved to new location",
+                $operationId
+            );
+
+            // Reuse addAsset() to insert/merge a new stack at B
+            // (it detects $ownTxn, so the outer transaction wraps this write)
+            $this->addAsset(
+                $asset->owner_id,
+                $asset->role_context,
+                $asset->reference_id,
+                $asset->asset_type,
+                $newQuantity,
+                (int)($asset->quality ?? 1000),
+                $notes !== '' ? $notes : "Stack created from split of asset #$assetId",
+                $locationType,
+                $locationId,
+                $operationId,
+                $asset->is_shared,
+                $assetId
+            );
 
             $this->db->commit();
         } catch (\Exception $e) {
-            $this->db->rollBack();
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
             throw $e;
         }
     }
@@ -389,45 +612,61 @@ class AssetService
     }
 
     public function addAsset(
-        int $ownerId, 
-        ?string $roleContext, 
-        int $referenceId, 
-        AssetType $type, 
-        float $quantity, 
+        int $ownerId,
+        ?string $roleContext,
+        int $referenceId,
+        AssetType $type,
+        float $quantity,
         int $quality = 1000,
         ?string $notes = null,
         ?string $locationType = null,
         ?int $locationId = null,
-        ?int $operationId = null
+        ?int $operationId = null,
+        ?bool $isShared = null,
+        ?int $excludeAssetId = null
     ): Asset {
         $ownTxn = !$this->db->inTransaction();
         if ($ownTxn) $this->db->beginTransaction();
         try {
-            // Check if a stack for this exact object already exists in the same location
-            $checkSql = "SELECT id FROM assets 
-                         WHERE asset_type = :type AND reference_id = :refId 
+            // Check if a stack for this exact object already exists in the same location.
+            // When called as part of a move/split (e.g. updateAsset C1, confirmTransferReceiptByOperation,
+            // confirmSharedReceiptByOperation) the source row has just been UPDATEd to qty=0/EMPTY at
+            // the destination, so it would otherwise match this SELECT and PG's unordered
+            // LIMIT 1 would happily return the source row itself — preventing the actual merge.
+            // Callers therefore pass $excludeAssetId (the source id) to skip that row.
+            $checkSql = "SELECT id FROM assets
+                         WHERE asset_type = :type AND reference_id = :refId
                            AND owner_id = :ownerId AND (role_context = :roleContext OR (role_context IS NULL AND :roleContext IS NULL))
                            AND quality = :quality
                            AND (location_type = :locationType OR (location_type IS NULL AND :locationType IS NULL))
-                           AND (location_id = :locationId OR (location_id IS NULL AND :locationId IS NULL))
-                           AND is_shared = false
-                         LIMIT 1 FOR UPDATE";
-            
-            $stmt = $this->db->prepare($checkSql);
-            $stmt->execute([
+                           AND (location_id = :locationId OR (location_id IS NULL AND :locationId IS NULL))";
+            if ($excludeAssetId !== null) {
+                $checkSql .= " AND id != :excludeId";
+            }
+            $checkSql .= " LIMIT 1 FOR UPDATE";
+
+            $params = [
                 ':type' => $type->value,
                 ':refId' => $referenceId,
                 ':ownerId' => $ownerId,
                 ':roleContext' => $roleContext,
                 ':quality' => $quality,
                 ':locationType' => $locationType,
-                ':locationId' => $locationId
-            ]);
-            
+                ':locationId' => $locationId,
+            ];
+            if ($excludeAssetId !== null) {
+                $params[':excludeId'] = $excludeAssetId;
+            }
+
+            $stmt = $this->db->prepare($checkSql);
+            $stmt->execute($params);
+
             $existing = $stmt->fetch(\PDO::FETCH_ASSOC);
-            
+
             if ($existing) {
-                // Change status back to STOCKED if it was empty (though the check above excludes empty)
+                // Merge into existing stack at destination.
+                // is_shared is INHERITED from the existing destination row by design
+                // (per user requirement: destination dictates the share flag).
                 $updSql = "UPDATE assets SET quantity = quantity + :quantity, status = 'STOCKED' WHERE id = :id RETURNING *";
                 $updStmt = $this->db->prepare($updSql);
                 $updStmt->execute([
@@ -436,10 +675,12 @@ class AssetService
                 ]);
                 $row = $updStmt->fetch(\PDO::FETCH_ASSOC);
             } else {
-                $sql = "INSERT INTO assets (asset_type, reference_id, quantity, quality, owner_id, role_context, notes, location_type, location_id, status)
-                        VALUES (:type, :refId, :quantity, :quality, :ownerId, :roleContext, :notes, :locationType, :locationId, 'STOCKED') 
+                // No existing stack at destination → INSERT a new one.
+                // Propagate the source's is_shared value (default = DB default false).
+                $sql = "INSERT INTO assets (asset_type, reference_id, quantity, quality, owner_id, role_context, notes, location_type, location_id, status, is_shared)
+                        VALUES (:type, :refId, :quantity, :quality, :ownerId, :roleContext, :notes, :locationType, :locationId, 'STOCKED', :isShared)
                         RETURNING *";
-                        
+
                 $insStmt = $this->db->prepare($sql);
                 $insStmt->execute([
                     ':type' => $type->value,
@@ -450,7 +691,8 @@ class AssetService
                     ':roleContext' => $roleContext,
                     ':notes' => $notes,
                     ':locationType' => $locationType,
-                    ':locationId' => $locationId
+                    ':locationId' => $locationId,
+                    ':isShared' => $isShared ?? false
                 ]);
                 $row = $insStmt->fetch(\PDO::FETCH_ASSOC);
             }
@@ -679,8 +921,10 @@ class AssetService
                 default:
                     throw new \RuntimeException('Unknown workflow type: ' . $latest['request_type']);
             }
-            $this->db->prepare("UPDATE operations SET status = 'CANCELLED' WHERE id = :id AND status = 'PENDING'")
-                ->execute([':id' => $operationId]);
+            (new \App\Service\OperationService())->updateOperationStatus(
+                $operationId,
+                \App\Enum\OperationStatus::CANCELLED
+            );
             $this->db->commit();
         } catch (\Exception $e) {
             $this->db->rollBack();
@@ -713,14 +957,16 @@ class AssetService
                     $receiverId, $receiverRole,
                     $asset->reference_id, $asset->asset_type,
                     (float)$first['quantity'], $asset->quality,
-                    'Transfer Receipt Confirmed', $locationType, $locationId, $operationId
+                    'Transfer Receipt Confirmed', $locationType, $locationId, $operationId,
+                    $asset->is_shared,
+                    (int)$first['asset_id']
                 );
                 $this->logAction(
                     (int)$first['asset_id'], $receiverId, $receiverRole,
                     (int)$first['initiator_id'], $first['initiator_role_context'],
                     AssetAction::TRANSFER, (float)$first['quantity'],
                     'Transfer Completed',
-                    $operationId, 'TRANSFER_OFFER', 'APPROVED', true
+                    $operationId, 'TRANSFER_OFFER', 'COMPLETED', true
                 );
             } elseif ($latest['request_type'] === 'DONATION') {
                 // Claimer (target of CLAIMED log) confirms receipt
@@ -730,20 +976,24 @@ class AssetService
                     $claimerId, $claimerRole,
                     $asset->reference_id, $asset->asset_type,
                     (float)$first['quantity'], $asset->quality,
-                    'Donation received', $locationType, $locationId, $operationId
+                    'Donation received', $locationType, $locationId, $operationId,
+                    $asset->is_shared,
+                    (int)$first['asset_id']
                 );
                 $this->logAction(
                     (int)$first['asset_id'], (int)$first['initiator_id'], null,
                     $claimerId, $claimerRole,
                     AssetAction::TRANSFER, (float)$first['quantity'],
                     'Donation transfer confirmed',
-                    $operationId, 'DONATION', 'APPROVED', false
+                    $operationId, 'DONATION', 'COMPLETED', false
                 );
             } else {
                 throw new \RuntimeException('Confirm transfer not applicable for: ' . $latest['request_type']);
             }
-            $this->db->prepare("UPDATE operations SET status = 'COMPLETED' WHERE id = :id AND status = 'PENDING'")
-                ->execute([':id' => $operationId]);
+            (new \App\Service\OperationService())->updateOperationStatus(
+                $operationId,
+                \App\Enum\OperationStatus::COMPLETED
+            );
             $this->db->commit();
         } catch (\Exception $e) {
             $this->db->rollBack();
@@ -822,7 +1072,9 @@ class AssetService
                 $requesterId, $requesterRole,
                 $asset->reference_id, $asset->asset_type,
                 (float)$first['quantity'], $asset->quality,
-                'Shared asset received', $locationType, $locationId, $operationId
+                'Shared asset received', $locationType, $locationId, $operationId,
+                $asset->is_shared,
+                (int)$first['asset_id']
             );
             // target of first log = owner
             $this->logAction(
@@ -831,10 +1083,12 @@ class AssetService
                 $requesterId, $requesterRole,
                 AssetAction::TRANSFER, (float)$first['quantity'],
                 'Shared asset receipt confirmed',
-                $operationId, 'SHARED_REQUEST', 'APPROVED', false
+                $operationId, 'SHARED_REQUEST', 'COMPLETED', false
             );
-            $this->db->prepare("UPDATE operations SET status = 'COMPLETED' WHERE id = :id AND status = 'PENDING'")
-                ->execute([':id' => $operationId]);
+            (new \App\Service\OperationService())->updateOperationStatus(
+                $operationId,
+                \App\Enum\OperationStatus::COMPLETED
+            );
             $this->db->commit();
         } catch (\Exception $e) {
             $this->db->rollBack();

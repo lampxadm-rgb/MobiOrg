@@ -3,6 +3,7 @@
  * @var App\Model\Asset $asset
  * @var array $locations
  */
+$step = ($asset->asset_type === \App\Enum\AssetType::ITEM) ? '1' : '0.001';
 ?>
 <div class="modal fade" id="editAssetModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog">
@@ -14,13 +15,13 @@
             <form method="POST" action="/assets/edit">
                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                 <input type="hidden" name="id" value="<?= $asset->id ?>">
-                
+                <input type="hidden" name="notes" value="">
+
                 <div class="modal-body">
                     <p>Editing <strong><?= htmlspecialchars($asset->name) ?></strong></p>
-                    
+
                     <div class="mb-3">
-                        <label class="form-label fw-bold">Quantity</label>
-                        <?php $step = ($asset->asset_type === \App\Enum\AssetType::ITEM) ? '1' : '0.001'; ?>
+                        <label class="form-label fw-bold"><?= trans('assets.quantity') ?></label>
                         <input type="number" class="form-control" name="quantity" min="0" step="<?= $step ?>" value="<?= $asset->quantity ?>" required>
                     </div>
 
@@ -39,7 +40,10 @@
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-                    <button type="submit" class="btn btn-primary">Save Changes</button>
+                    <button type="submit" class="btn btn-primary">
+                        <span class="spinner-grow spinner-grow-sm d-none" role="status" aria-hidden="true"></span>
+                        Save Changes
+                    </button>
                 </div>
             </form>
         </div>

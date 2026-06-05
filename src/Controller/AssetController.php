@@ -304,18 +304,15 @@ class AssetController extends Controller
             $quantity = (float)floor($quantity);
         }
 
-        $salePrice = (int)($_POST['sale_price'] ?? 0);
-        if ($salePrice <= 0) $salePrice = null;
         $notes = trim($_POST['notes'] ?? '');
 
         try {
             $asset = $this->assetService->getAssetById($assetId);
             $operationService = new \App\Service\OperationService();
-            $operationType = $salePrice > 0 ? \App\Enum\OperationType::ASSET_TRANSFER : \App\Enum\OperationType::ASSET_DONATION;
 
             $operationId = $operationService->createAssetOperation(
                 $user->id,
-                $operationType,
+                \App\Enum\OperationType::ASSET_TRANSFER,
                 \App\Enum\OperationStatus::PENDING,
                 $notes,
                 $asset->role_context,
@@ -329,7 +326,7 @@ class AssetController extends Controller
                 $targetUserId,
                 $targetRoleContext,
                 $quantity,
-                $salePrice,
+                null,
                 $notes,
                 $operationId
             );
@@ -395,13 +392,13 @@ class AssetController extends Controller
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $this->requireCsrfValid();
             $quantity = (float)($_POST['quantity'] ?? 0);
-            $locationCombo = $_POST['location'] ?? null;
+            $locationCombo = trim((string)($_POST['location'] ?? ''));
             $locationType = null;
             $locationId = null;
-            if ($locationCombo) {
-                [$locationType, $locationIdStr] = explode('-', $locationCombo, 2);
-                $locationType = $locationType ?: null;
-                $locationId = isset($locationIdStr) ? ((int)$locationIdStr ?: null) : null;
+            if ($locationCombo !== '') {
+                [$lType, $lIdStr] = array_pad(explode('-', $locationCombo, 2), 2, '');
+                $locationType = $lType !== '' ? $lType : null;
+                $locationId   = $lIdStr !== '' ? ((int)$lIdStr ?: null) : null;
             }
 
             if ($quantity < 0) $quantity = 0;
@@ -409,9 +406,14 @@ class AssetController extends Controller
                 $quantity = (int)$quantity;
             }
 
+            $notes = trim($_POST['notes'] ?? '');
+
             try {
                 $actorRole = $isAssetOwner ? $asset->role_context : null;
-                $this->assetService->updateAsset($assetId, $quantity, $locationType, $locationId, $user->id, $actorRole);
+                $this->assetService->updateAsset(
+                    $assetId, $quantity, $locationType, $locationId,
+                    $user->id, $actorRole, $notes
+                );
                 $this->addFlash('success', 'Asset updated successfully.');
             } catch (\Exception $e) {
                 $this->addFlash('error', $e->getMessage());

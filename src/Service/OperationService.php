@@ -1098,7 +1098,10 @@ class OperationService
         ?string $managerRole = null,
         ?int $managerUserId = null
     ): int {
-        $this->pdo->beginTransaction();
+        $ownTxn = !$this->pdo->inTransaction();
+        if ($ownTxn) {
+            $this->pdo->beginTransaction();
+        }
         try {
             $stmt = $this->pdo->prepare("INSERT INTO operations (type, status, created_by, description, manager_role, manager_user_id) VALUES (?, ?, ?, ?, ?, ?) RETURNING id");
             $stmt->execute([
@@ -1110,11 +1113,14 @@ class OperationService
                 $managerUserId
             ]);
             $operationId = (int)$stmt->fetchColumn();
-            
-            $this->pdo->commit();
+            if ($ownTxn) {
+                $this->pdo->commit();
+            }
             return $operationId;
         } catch (\Exception $e) {
-            $this->pdo->rollBack();
+            if ($ownTxn) {
+                $this->pdo->rollBack();
+            }
             throw $e;
         }
     }
@@ -1198,5 +1204,32 @@ class OperationService
     private function updateOperationManagerInDb(int $operationId, ?string $role, ?int $userId): void {
         $stmt = $this->pdo->prepare("UPDATE operations SET manager_role = ?, manager_user_id = ? WHERE id = ?");
         $stmt->execute([$role, $userId, $operationId]);
+    }
+
+    /**
+     * Conditionally update an operation's status.
+     *
+     * The update is only applied if the operation is currently PENDING, mirroring
+     * the safety check used by AssetService. The method does NOT open a new
+     * transaction; it relies on the caller's active transaction (or runs an
+     * implicit single statement if no transaction is active).
+     *
+     * @return bool true when a row was updated, false when the operation is missing
+     *              or not in PENDING state.
+     */
+    public function updateOperationStatus(int $operationId, OperationStatus $newStatus): bool
+    {
+        $stmt = $this->pdo->prepare(
+            "UPDATE operations
+             SET status = :newStatus, updated_at = CURRENT_TIMESTAMP
+             WHERE id = :id AND status = :pendingStatus"
+        );
+        $stmt->execute([
+            ':newStatus'    => $newStatus->value,
+            ':id'           => $operationId,
+            ':pendingStatus' => OperationStatus::PENDING->value,
+        ]);
+
+        return $stmt->rowCount() > 0;
     }
 }

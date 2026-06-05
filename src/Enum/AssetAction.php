@@ -11,6 +11,7 @@ enum AssetAction: string
     case BUY = 'BUY';
     case SELL = 'SELL';
     case DELETE = 'DELETE';
+    case REMOVE = 'REMOVE';
     case SHARE = 'SHARE';
     case UNSHARE = 'UNSHARE';
     case REQUEST = 'REQUEST';

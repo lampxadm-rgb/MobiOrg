@@ -155,7 +155,7 @@ class OperationController extends Controller
                 'permissions' => $context['permissions']
             ]);
             return;
-        }
+        } // questa condizione è sbagliata, bisogna sempre mostrare l'operazione completa di eventi transazioni e asset_logs e le azioni disponibili in base a permessi/ruoli e azioni possibili sia per assets che per transazioni ed eventi.
 
         $this->render('bank/operation_detail', [
             'operation'    => $context['detail']['operation'],

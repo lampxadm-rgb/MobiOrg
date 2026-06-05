@@ -111,7 +111,7 @@ class AssetService
 
         if ($result) {
             $action = $isShared ? AssetAction::SHARE : AssetAction::UNSHARE;
-            $this->logAction($assetId, $ownerId, $roleContext, null, null, $action, $asset->quantity, null, $operationId);
+            $this->logAction($assetId, $ownerId, $roleContext, null, null, $action, $asset->quantity, null, $operationId, null, 'COMPLETED');
         }
 
         return $result;
@@ -599,7 +599,7 @@ class AssetService
             // "può eliminare qualsiasi oggetto... o azzerare/modificare la quantità". 
             // In many ERPs, it's better to zero it out, but ASSET.txt says "possono eliminare... o azzerare". Let's delete the record for "delete".
             
-            $this->logAction($assetId, $initiatorId, $initiatorRole, $initiatorId, $initiatorRole, AssetAction::DESTROY, $asset->quantity, "Asset manually deleted", null);
+            $this->logAction($assetId, $initiatorId, $initiatorRole, $initiatorId, $initiatorRole, AssetAction::DESTROY, $asset->quantity, "Asset manually deleted", null, null, 'COMPLETED');
             
             $sql = "DELETE FROM assets WHERE id = :id";
             $this->db->prepare($sql)->execute([':id' => $assetId]);
@@ -692,14 +692,14 @@ class AssetService
                     ':notes' => $notes,
                     ':locationType' => $locationType,
                     ':locationId' => $locationId,
-                    ':isShared' => $isShared ?? false
+                    ':isShared' => ($isShared ?? false) ? 'true' : 'false'
                 ]);
                 $row = $insStmt->fetch(\PDO::FETCH_ASSOC);
             }
             
             $asset = new Asset($row);
             
-            $this->logAction($asset->id, $ownerId, $roleContext, null, null, AssetAction::ADD, $quantity, $notes, $operationId);
+            $this->logAction($asset->id, $ownerId, $roleContext, null, null, AssetAction::ADD, $quantity, $notes, $operationId, null, 'COMPLETED');
 
             if ($ownTxn) $this->db->commit();
             return $asset;
@@ -750,10 +750,15 @@ class AssetService
      */
     public function getAssetLogs(int $assetId): array
     {
-        $sql = "SELECT l.*, ui.username AS initiator_username, ut.username AS target_username
+        $sql = "SELECT l.*, ui.username AS initiator_username, ut.username AS target_username,
+                       a.asset_type, a.reference_id,
+                       COALESCE(it.name, cm.name) AS asset_name
                 FROM asset_logs l
                 LEFT JOIN users ui ON l.initiator_id = ui.id
                 LEFT JOIN users ut ON l.target_id = ut.id
+                LEFT JOIN assets a ON a.id = l.asset_id
+                LEFT JOIN items it ON a.asset_type = 'ITEM' AND it.id = a.reference_id
+                LEFT JOIN commodities cm ON a.asset_type = 'COMMODITY' AND cm.id = a.reference_id
                 WHERE l.asset_id = :id
                 ORDER BY l.created_at DESC, l.id DESC";
         $stmt = $this->db->prepare($sql);
@@ -767,10 +772,15 @@ class AssetService
      */
     public function getOperationLogs(int $operationId): array
     {
-        $sql = "SELECT l.*, ui.username AS initiator_username, ut.username AS target_username
+        $sql = "SELECT l.*, ui.username AS initiator_username, ut.username AS target_username,
+                       a.asset_type, a.reference_id,
+                       COALESCE(it.name, cm.name) AS asset_name
                 FROM asset_logs l
                 LEFT JOIN users ui ON l.initiator_id = ui.id
                 LEFT JOIN users ut ON l.target_id = ut.id
+                LEFT JOIN assets a ON a.id = l.asset_id
+                LEFT JOIN items it ON a.asset_type = 'ITEM' AND it.id = a.reference_id
+                LEFT JOIN commodities cm ON a.asset_type = 'COMMODITY' AND cm.id = a.reference_id
                 WHERE l.operation_id = :op
                 ORDER BY l.created_at ASC, l.id ASC";
         $stmt = $this->db->prepare($sql);
@@ -850,6 +860,38 @@ class AssetService
         );
         $stmt->execute([':op' => $operationId, ':rt' => $requestType]);
         return $stmt->fetch(\PDO::FETCH_ASSOC) ?: null;
+    }
+
+    /**
+     * Update the status of the latest workflow log (last log with request_type set) for an operation.
+     */
+    private function updateLatestWorkflowLogStatus(int $operationId, string $newStatus): void
+    {
+        $stmt = $this->db->prepare(
+            "UPDATE asset_logs SET status = :status
+             WHERE id = (
+                 SELECT id FROM asset_logs
+                 WHERE operation_id = :op AND request_type IS NOT NULL
+                 ORDER BY id DESC LIMIT 1
+             )"
+        );
+        $stmt->execute([':status' => $newStatus, ':op' => $operationId]);
+    }
+
+    /**
+     * Update the status of the first workflow log for a given request_type.
+     */
+    private function updateFirstWorkflowLogStatus(int $operationId, string $requestType, string $newStatus): void
+    {
+        $stmt = $this->db->prepare(
+            "UPDATE asset_logs SET status = :status
+             WHERE id = (
+                 SELECT id FROM asset_logs
+                 WHERE operation_id = :op AND request_type = :rt
+                 ORDER BY id ASC LIMIT 1
+             )"
+        );
+        $stmt->execute([':status' => $newStatus, ':op' => $operationId, ':rt' => $requestType]);
     }
 
     /**
@@ -953,6 +995,17 @@ class AssetService
                 // Receiver (target of first log) confirms receipt
                 $receiverId   = (int)$first['target_id'];
                 $receiverRole = $first['target_role_context'];
+
+                // 1. Log TRANSFER as PENDING first
+                $this->logAction(
+                    (int)$first['asset_id'], $receiverId, $receiverRole,
+                    (int)$first['initiator_id'], $first['initiator_role_context'],
+                    AssetAction::TRANSFER, (float)$first['quantity'],
+                    'Transfer receipt confirmed',
+                    $operationId, 'TRANSFER_OFFER', 'PENDING', true
+                );
+
+                // 2. Add asset to receiver hangar (creates ADD log with COMPLETED)
                 $this->addAsset(
                     $receiverId, $receiverRole,
                     $asset->reference_id, $asset->asset_type,
@@ -961,17 +1014,28 @@ class AssetService
                     $asset->is_shared,
                     (int)$first['asset_id']
                 );
-                $this->logAction(
-                    (int)$first['asset_id'], $receiverId, $receiverRole,
-                    (int)$first['initiator_id'], $first['initiator_role_context'],
-                    AssetAction::TRANSFER, (float)$first['quantity'],
-                    'Transfer Completed',
-                    $operationId, 'TRANSFER_OFFER', 'COMPLETED', true
-                );
+
+                // 3. Update TRANSFER log to COMPLETED
+                $this->updateLatestWorkflowLogStatus($operationId, 'COMPLETED');
+
+                // 4. Update original TRANSFER_OFFER log to COMPLETED
+                $this->updateFirstWorkflowLogStatus($operationId, 'TRANSFER_OFFER', 'COMPLETED');
+
             } elseif ($latest['request_type'] === 'DONATION') {
                 // Claimer (target of CLAIMED log) confirms receipt
                 $claimerId   = (int)$latest['initiator_id'];
                 $claimerRole = $latest['initiator_role_context'];
+
+                // 1. Log TRANSFER as PENDING first
+                $this->logAction(
+                    (int)$first['asset_id'], (int)$first['initiator_id'], null,
+                    $claimerId, $claimerRole,
+                    AssetAction::TRANSFER, (float)$first['quantity'],
+                    'Donation transfer confirmed',
+                    $operationId, 'DONATION', 'PENDING', false
+                );
+
+                // 2. Add asset to claimer hangar (creates ADD log with COMPLETED)
                 $this->addAsset(
                     $claimerId, $claimerRole,
                     $asset->reference_id, $asset->asset_type,
@@ -980,13 +1044,13 @@ class AssetService
                     $asset->is_shared,
                     (int)$first['asset_id']
                 );
-                $this->logAction(
-                    (int)$first['asset_id'], (int)$first['initiator_id'], null,
-                    $claimerId, $claimerRole,
-                    AssetAction::TRANSFER, (float)$first['quantity'],
-                    'Donation transfer confirmed',
-                    $operationId, 'DONATION', 'COMPLETED', false
-                );
+
+                // 3. Update TRANSFER log to COMPLETED
+                $this->updateLatestWorkflowLogStatus($operationId, 'COMPLETED');
+
+                // 4. Update original DONATION log to COMPLETED
+                $this->updateFirstWorkflowLogStatus($operationId, 'DONATION', 'COMPLETED');
+
             } else {
                 throw new \RuntimeException('Confirm transfer not applicable for: ' . $latest['request_type']);
             }
@@ -1068,6 +1132,17 @@ class AssetService
             $this->db->prepare("UPDATE assets SET quantity = 0, status = 'EMPTY' WHERE quantity <= 0 AND id = :id")
                 ->execute([':id' => $first['asset_id']]);
 
+            // 1. Log TRANSFER as PENDING first
+            $this->logAction(
+                (int)$first['asset_id'],
+                (int)$first['target_id'], $first['target_role_context'],
+                $requesterId, $requesterRole,
+                AssetAction::TRANSFER, (float)$first['quantity'],
+                'Shared asset receipt confirmed',
+                $operationId, 'SHARED_REQUEST', 'PENDING', false
+            );
+
+            // 2. Add asset to requester hangar (creates ADD log with COMPLETED)
             $this->addAsset(
                 $requesterId, $requesterRole,
                 $asset->reference_id, $asset->asset_type,
@@ -1076,15 +1151,13 @@ class AssetService
                 $asset->is_shared,
                 (int)$first['asset_id']
             );
-            // target of first log = owner
-            $this->logAction(
-                (int)$first['asset_id'],
-                (int)$first['target_id'], $first['target_role_context'],
-                $requesterId, $requesterRole,
-                AssetAction::TRANSFER, (float)$first['quantity'],
-                'Shared asset receipt confirmed',
-                $operationId, 'SHARED_REQUEST', 'COMPLETED', false
-            );
+
+            // 3. Update TRANSFER log to COMPLETED
+            $this->updateLatestWorkflowLogStatus($operationId, 'COMPLETED');
+
+            // 4. Update original SHARED_REQUEST log to COMPLETED
+            $this->updateFirstWorkflowLogStatus($operationId, 'SHARED_REQUEST', 'COMPLETED');
+
             (new \App\Service\OperationService())->updateOperationStatus(
                 $operationId,
                 \App\Enum\OperationStatus::COMPLETED
@@ -1167,6 +1240,119 @@ class AssetService
 
         $stmt = $this->db->prepare($sql);
         $stmt->bindValue(':role', $roleContext);
+        $stmt->execute();
+        return $stmt->fetchAll(\PDO::FETCH_ASSOC);
+    }
+
+    /**
+     * Get PENDING and CLAIMED operations visible to a user in their personal hangar.
+     * A user sees operations where:
+     * - They are the manager (manager_user_id = user AND (manager_role IS NULL OR manager_role = 'unit_role'))
+     * - OR they appear in asset_logs as initiator/target with null or UNIT_ROLE role context
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function getPendingOperationsForPersonal(int $userId): array
+    {
+        $sql = "WITH latest_status AS (
+                    SELECT DISTINCT ON (operation_id) *
+                    FROM asset_logs
+                    WHERE request_type IS NOT NULL
+                    ORDER BY operation_id, id DESC
+                )
+                SELECT
+                    ls.*,
+                    o.type              AS operation_type,
+                    o.manager_user_id,
+                    o.manager_role,
+                    mu.username         AS manager_username,
+                    ui.username         AS initiator_username,
+                    ut.username         AS target_username,
+                    a.asset_type,
+                    a.reference_id,
+                    a.quality,
+                    a.location_type,
+                    a.location_id,
+                    COALESCE(it.name, cm.name) AS asset_name
+                FROM latest_status ls
+                JOIN operations o ON o.id = ls.operation_id
+                LEFT JOIN users mu ON mu.id = o.manager_user_id
+                LEFT JOIN users ui ON ui.id = ls.initiator_id
+                LEFT JOIN users ut ON ut.id = ls.target_id
+                LEFT JOIN assets a ON a.id = ls.asset_id
+                LEFT JOIN items it ON a.asset_type = 'ITEM' AND it.id = a.reference_id
+                LEFT JOIN commodities cm ON a.asset_type = 'COMMODITY' AND cm.id = a.reference_id
+                WHERE ls.status IN ('PENDING', 'CLAIMED')
+                  AND (
+                    o.manager_user_id = :user_id1 AND (o.manager_role IS NULL OR o.manager_role = 'unit_role')
+                    OR ls.initiator_id = :user_id2 AND (ls.initiator_role_context IS NULL OR ls.initiator_role_context = 'unit_role')
+                    OR ls.target_id = :user_id3 AND (ls.target_role_context IS NULL OR ls.target_role_context = 'unit_role')
+                  )
+                ORDER BY ls.created_at DESC";
+
+        $stmt = $this->db->prepare($sql);
+        $stmt->bindValue(':user_id1', $userId, \PDO::PARAM_INT);
+        $stmt->bindValue(':user_id2', $userId, \PDO::PARAM_INT);
+        $stmt->bindValue(':user_id3', $userId, \PDO::PARAM_INT);
+        $stmt->execute();
+        return $stmt->fetchAll(\PDO::FETCH_ASSOC);
+    }
+
+    /**
+     * Get PENDING and CLAIMED operations visible to a user in a role-context hangar.
+     * A user sees operations where:
+     * - They are the manager for that role (manager_user_id = user AND manager_role = role)
+     * - OR they appear in asset_logs as initiator/target with that role context
+     * - PLUS: PENDING DONATION operations with no specific role manager (claimable by any systemrole holder)
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function getPendingOperationsForRoleContext(string $roleContext, int $userId): array
+    {
+        $sql = "WITH latest_status AS (
+                    SELECT DISTINCT ON (operation_id) *
+                    FROM asset_logs
+                    WHERE request_type IS NOT NULL
+                    ORDER BY operation_id, id DESC
+                )
+                SELECT
+                    ls.*,
+                    o.type              AS operation_type,
+                    o.manager_user_id,
+                    o.manager_role,
+                    mu.username         AS manager_username,
+                    ui.username         AS initiator_username,
+                    ut.username         AS target_username,
+                    a.asset_type,
+                    a.reference_id,
+                    a.quality,
+                    a.location_type,
+                    a.location_id,
+                    COALESCE(it.name, cm.name) AS asset_name
+                FROM latest_status ls
+                JOIN operations o ON o.id = ls.operation_id
+                LEFT JOIN users mu ON mu.id = o.manager_user_id
+                LEFT JOIN users ui ON ui.id = ls.initiator_id
+                LEFT JOIN users ut ON ut.id = ls.target_id
+                LEFT JOIN assets a ON a.id = ls.asset_id
+                LEFT JOIN items it ON a.asset_type = 'ITEM' AND it.id = a.reference_id
+                LEFT JOIN commodities cm ON a.asset_type = 'COMMODITY' AND cm.id = a.reference_id
+                WHERE ls.status IN ('PENDING', 'CLAIMED')
+                  AND (
+                    o.manager_user_id = :user_id1 AND o.manager_role = :role1
+                    OR ls.initiator_id = :user_id2 AND ls.initiator_role_context = :role2
+                    OR ls.target_id = :user_id3 AND ls.target_role_context = :role3
+                    OR (ls.request_type = 'DONATION' AND ls.status = 'PENDING' AND (o.manager_role IS NULL OR o.manager_role = 'unit_role'))
+                  )
+                ORDER BY ls.created_at DESC";
+
+        $stmt = $this->db->prepare($sql);
+        $stmt->bindValue(':user_id1', $userId, \PDO::PARAM_INT);
+        $stmt->bindValue(':user_id2', $userId, \PDO::PARAM_INT);
+        $stmt->bindValue(':user_id3', $userId, \PDO::PARAM_INT);
+        $stmt->bindValue(':role1', $roleContext);
+        $stmt->bindValue(':role2', $roleContext);
+        $stmt->bindValue(':role3', $roleContext);
         $stmt->execute();
         return $stmt->fetchAll(\PDO::FETCH_ASSOC);
     }

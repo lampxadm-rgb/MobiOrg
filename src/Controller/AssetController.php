@@ -72,6 +72,24 @@ class AssetController extends Controller
         return $assets;
     }
 
+    private function populateOperationLocationNames(array $operations): array
+    {
+        foreach ($operations as &$op) {
+            $locationType = $op['location_type'] ?? null;
+            $locationId = $op['location_id'] ?? null;
+            if ($locationType !== null && $locationId !== null) {
+                $locName = $this->uexService->getLocationName($locationType, (int)$locationId);
+                $op['location_name'] = $locName
+                    ? '[' . ucfirst($locationType) . '] ' . $locName
+                    : ucfirst($locationType) . ' #' . $locationId;
+            } else {
+                $op['location_name'] = null;
+            }
+        }
+        unset($op);
+        return $operations;
+    }
+
     public function index()
     {
         $this->requireAuth();
@@ -94,12 +112,13 @@ class AssetController extends Controller
         $sharedAssets = $this->assetService->getSharedAssets($includeEmpty);
         $sharedAssets = $this->populateAssetReferences($sharedAssets);
 
-        $pendingOutgoing = $this->assetService->getOutgoingRequests($user->id, null);
+        $pendingOperations = $this->assetService->getPendingOperationsForPersonal($user->id);
+        $pendingOperations = $this->populateOperationLocationNames($pendingOperations);
 
         $this->render('assets/index', [
              'assetsData' => $assetsData,
              'sharedAssets' => $sharedAssets,
-             'pendingOutgoing' => $pendingOutgoing,
+             'pendingOperations' => $pendingOperations,
              'user' => $user
         ]);
     }
@@ -127,7 +146,8 @@ class AssetController extends Controller
             'include_empty' => $includeEmpty,
         ];
 
-        $pendingOperations = $this->assetService->getPendingOperationsForRole($sysRole->value);
+        $pendingOperations = $this->assetService->getPendingOperationsForRoleContext($sysRole->value, $user->id);
+        $pendingOperations = $this->populateOperationLocationNames($pendingOperations);
 
         $this->render('assets/role_view', [
             'assetsData'        => $assetsData,
@@ -650,32 +670,18 @@ class AssetController extends Controller
             $this->addFlash('danger', trans('assets.invalid_operation'));
             return $this->redirect($roleContext ? '/assets/' . $roleContext : '/assets');
         }
-        $assetId = (int)($_GET['asset_id'] ?? 0);
-        if ($assetId > 0) {
-            $returnTo = $roleContext
-                ? '/assets/' . $roleContext . '/history?id=' . $assetId
-                : '/assets/history?id=' . $assetId;
-        } else {
-            $returnTo = $roleContext ? '/assets/' . $roleContext : '/assets';
+        // Derive back URL from current path by removing /operation suffix
+        // e.g. /assets/captain/operation → /assets/captain, /assets/operation → /assets
+        $currentPath = rtrim(parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH), '/');
+        $backUrl = str_ends_with($currentPath, '/operation')
+            ? substr($currentPath, 0, -strlen('/operation'))
+            : ($roleContext ? '/assets/' . $roleContext : '/assets');
+        if (empty($backUrl) || $backUrl === '') {
+            $backUrl = '/assets';
         }
-        // Set return_to so OperationController::show() picks it up for the back button
-        $_GET['return_to'] = $returnTo;
+        $_GET['return_to'] = $backUrl;
         // Forward without redirect — keeps the browser URL at /assets/.../operation
         $opController = new \App\Controller\OperationController();
         $opController->show();
-    }
-
-    /**
-     * @deprecated Redirects to /assets for backward compatibility.
-     */
-    public function operations()
-    {
-        return $this->redirect('/assets');
-    }
-
-    public function operationsByRole(string $role)
-    {
-        // Redirect to role view; the dedicated /assets/{role}/operations page is removed.
-        return $this->redirect('/assets/' . $role);
     }
 }

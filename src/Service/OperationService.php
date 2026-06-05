@@ -205,10 +205,15 @@ class OperationService
         $transactions = $stmtTx->fetchAll(PDO::FETCH_CLASS, \App\Model\Transaction::class);
 
         $stmtAl = $this->pdo->prepare(
-            "SELECT al.*, ui.username AS initiator_username, ut.username AS target_username
+            "SELECT al.*, ui.username AS initiator_username, ut.username AS target_username,
+                    a.asset_type, a.reference_id,
+                    COALESCE(it.name, cm.name) AS asset_name
              FROM asset_logs al
              LEFT JOIN users ui ON ui.id = al.initiator_id
              LEFT JOIN users ut ON ut.id = al.target_id
+             LEFT JOIN assets a ON a.id = al.asset_id
+             LEFT JOIN items it ON a.asset_type = 'ITEM' AND it.id = a.reference_id
+             LEFT JOIN commodities cm ON a.asset_type = 'COMMODITY' AND cm.id = a.reference_id
              WHERE al.operation_id = :operation_id
              ORDER BY al.id ASC"
         );
@@ -1142,6 +1147,20 @@ class OperationService
         }
 
         // 2. Fallback to dynamic legacy evaluation if columns are NULL
+
+        // For asset operations, manager_role NULL means "any systemrole can handle it" — don't default to BANKER
+        $assetTypes = \App\Enum\OperationType::getAssetTypes();
+        if (in_array($operation->type, $assetTypes, true)) {
+            // Leave manager_role as NULL — no specific role manager for asset operations
+            // The manager_user_id may still be set (e.g., the donor for a donation)
+            if ($operation->manager_user_id !== null && empty($operation->manager_username)) {
+                $stmtU = $this->pdo->prepare("SELECT username FROM users WHERE id = :id");
+                $stmtU->execute([':id' => $operation->manager_user_id]);
+                $operation->manager_username = $stmtU->fetchColumn() ?: null;
+            }
+            return;
+        }
+
         $operation->manager_role = \App\Enum\SystemRole::BANKER->value;
 
         if ($operation->type === \App\Enum\OperationType::EVENT->value) {

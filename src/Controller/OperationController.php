@@ -147,24 +147,15 @@ class OperationController extends Controller
             return $this->redirect('/bank');
         }
 
-        if ($context['permissions']['is_asset_op']) {
-            $this->render('assets/operation_detail', [
-                'operation' => $context['detail']['operation'],
-                'assetLogs' => $context['detail']['asset_logs'] ?? [],
-                'logs'      => $context['detail']['asset_logs'] ?? [],
-                'permissions' => $context['permissions']
-            ]);
-            return;
-        } // questa condizione è sbagliata, bisogna sempre mostrare l'operazione completa di eventi transazioni e asset_logs e le azioni disponibili in base a permessi/ruoli e azioni possibili sia per assets che per transazioni ed eventi.
-
-        $this->render('bank/operation_detail', [
-            'operation'    => $context['detail']['operation'],
-            'transactions' => $context['detail']['transactions'],
-            'assetLogs'    => $context['detail']['asset_logs'] ?? [],
+        // Always render the unified template with ALL data
+        $this->render('operation/detail', [
+            'operation'        => $context['detail']['operation'],
+            'transactions'     => $context['detail']['transactions'],
+            'assetLogs'        => $context['detail']['asset_logs'] ?? [],
             'relatedEvents'    => $context['relatedEvents'],
             'sellGroupEvents'  => $context['sellGroupEvents'],
             'unassignedEvents' => $context['unassignedEvents'],
-            'permissions'  => $context['permissions']
+            'permissions'      => $context['permissions'],
         ]);
     }
 

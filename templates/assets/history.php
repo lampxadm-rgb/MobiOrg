@@ -3,8 +3,8 @@
 $roleContext  = $roleContext ?? null;
 $backUrl      = $roleContext ? '/assets/' . htmlspecialchars($roleContext) : '/assets';
 $opBasePath   = $roleContext
-    ? '/assets/' . htmlspecialchars($roleContext) . '/history/operation'
-    : '/assets/history/operation';
+    ? '/assets/' . htmlspecialchars($roleContext) . '/operation'
+    : '/assets/operation';
 ?>
 <div class="container mt-4">
     <div class="d-flex justify-content-between align-items-center mb-4">
@@ -92,7 +92,7 @@ $opBasePath   = $roleContext
                                 <td><span class="badge bg-info text-dark"><?= htmlspecialchars($log->action->value ?? $log->action) ?></span></td>
                                 <td>
                                     <?php if ($log->operation_id): ?>
-                                        <a href="<?= $opBasePath ?>?id=<?= $log->operation_id ?>&asset_id=<?= $asset->id ?>">#<?= $log->operation_id ?></a>
+                                        <a href="<?= $opBasePath ?>?id=<?= $log->operation_id ?>">#<?= $log->operation_id ?></a>
                                     <?php else: ?>
                                         <span class="text-muted">-</span>
                                     <?php endif; ?>

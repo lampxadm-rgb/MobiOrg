@@ -25,7 +25,7 @@ $_historyBase   = $_hangarRoleCtx
             <?php endif; ?>
         </div>
     </div>
-    <div class="card-body">
+    <div class="card-body p-0">
         <?php if (empty($assetsData['assets'])): ?>
             <p class="text-muted mb-0">No assets found in this hangar.</p>
         <?php else: ?>

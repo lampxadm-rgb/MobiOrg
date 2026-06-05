@@ -298,7 +298,7 @@ try {
         $controller = new \App\Controller\AssetController();
         $controller->history(null);
 
-    } elseif ($requestUri === '/assets/history/operation') {
+    } elseif ($requestUri === '/assets/operation') {
         $controller = new \App\Controller\AssetController();
         $controller->operation(null);
 
@@ -310,27 +310,13 @@ try {
         $controller = new \App\Controller\AssetController();
         $controller->delete();
 
-    } elseif ($requestUri === '/assets/operation') {
-        $controller = new \App\Controller\AssetController();
-        $controller->operation(null);
-
-    } elseif ($requestUri === '/assets/operations') {
-        // Deprecated: redirect to personal assets
-        header('Location: /assets', true, 301);
-        exit;
-
-    } elseif (preg_match('#^/assets/(storekeeper|banker|captain|merchant)/history/operation$#', $requestUri, $matches)) {
+    } elseif (preg_match('#^/assets/(storekeeper|banker|captain|merchant)/operation$#', $requestUri, $matches)) {
         $controller = new \App\Controller\AssetController();
         $controller->operation($matches[1]);
 
     } elseif (preg_match('#^/assets/(storekeeper|banker|captain|merchant)/history$#', $requestUri, $matches)) {
         $controller = new \App\Controller\AssetController();
         $controller->history($matches[1]);
-
-    } elseif (preg_match('#^/assets/(storekeeper|banker|captain|merchant)/operations$#', $requestUri, $matches)) {
-        // Deprecated: redirect to role view
-        header('Location: /assets/' . $matches[1], true, 301);
-        exit;
 
     } elseif ($requestUri === '/assets/donate') {
         $controller = new \App\Controller\AssetController();

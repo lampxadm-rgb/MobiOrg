@@ -430,6 +430,11 @@ By continuing to browse, you accept the use of these operational cookies.',
     'transfer_to_warehouse' => 'Transfer to Warehouse',
     'modify_quantity' => 'Modify quantity',
     'confirm_quantity' => 'Confirm quantity or leave empty for original',
+    'squad_hangar' => 'Squad Hangar',
+    'squad_hangar_title' => 'Squad Hangar',
+    'squad_no_captain' => 'No Captain found for your squad.',
+    'ask_transfer' => 'Ask Transfer',
+    'select_location_required' => 'Please select a location or choose Use Immediately.',
   ],
   'common' =>
   [

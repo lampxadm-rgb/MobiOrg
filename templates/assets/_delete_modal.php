@@ -3,7 +3,7 @@
  * @var App\Model\Asset $asset
  */
 ?>
-<div class="modal fade" id="deleteAssetModal" tabindex="-1" aria-hidden="true">
+<div class="modal fade" id="deleteAssetModal" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
     <div class="modal-dialog">
         <div class="modal-content border-0 shadow">
             <div class="modal-header bg-danger text-white">

@@ -31,13 +31,16 @@ $render_datalist = function($label, $fieldName, $categoryItems, $currentId, $req
     echo '</div>';
 };
 ?>
-<div class="modal-header">
-    <h5 class="modal-title"><?= $isEdit ? 'Edit Loadout' : 'Create New Loadout' ?></h5>
-    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
-</div>
-<form action="/admin/loadouts/save" method="POST">
-    <?= csrf_field() ?>
-    <div class="modal-body border-bottom px-4">
+<div class="modal fade" id="loadoutFormModal" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header">
+                <h5 class="modal-title"><?= $isEdit ? 'Edit Loadout' : 'Create New Loadout' ?></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form action="/admin/loadouts/save" method="POST">
+                <?= csrf_field() ?>
+                <div class="modal-body border-bottom px-4">
         <?php if ($isEdit): ?>
             <input type="hidden" name="id" value="<?= $loadout->id ?>">
         <?php endif; ?>
@@ -112,12 +115,15 @@ $render_datalist = function($label, $fieldName, $categoryItems, $currentId, $req
                 <?php endif; ?>
             </div>
         </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Annulla</button>
+                    <button type="submit" class="btn btn-primary px-4"><i class="bi bi-save me-1"></i> Salva Loadout</button>
+                </div>
+            </form>
+        </div>
     </div>
-    <div class="modal-footer bg-light">
-        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Annulla</button>
-        <button type="submit" class="btn btn-primary px-4"><i class="bi bi-save me-1"></i> Salva Loadout</button>
-    </div>
-</form>
+</div>
 
 <script>
     // JS for updating hidden input when datalist is used

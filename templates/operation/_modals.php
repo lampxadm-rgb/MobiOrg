@@ -17,7 +17,7 @@ $taxPercentage = (new \App\Service\TransactionService())->getTaxPercentage();
 ?>
 <?php if ($canDelete): ?>
 <!-- Delete Operation Modal -->
-<div class="modal fade" id="deleteOperationModal" tabindex="-1" aria-labelledby="deleteOperationModalLabel" aria-hidden="true">
+<div class="modal fade" id="deleteOperationModal" tabindex="-1" aria-labelledby="deleteOperationModalLabel" aria-hidden="true" data-bs-backdrop="static">
     <div class="modal-dialog">
         <div class="modal-content">
             <div class="modal-header">
@@ -43,7 +43,7 @@ $taxPercentage = (new \App\Service\TransactionService())->getTaxPercentage();
 </div>
 
 <!-- Approve Event Transaction Modal -->
-<div class="modal fade" id="approveEventModal" tabindex="-1" aria-labelledby="approveEventModalLabel" aria-hidden="true">
+<div class="modal fade" id="approveEventModal" tabindex="-1" aria-labelledby="approveEventModalLabel" aria-hidden="true" data-bs-backdrop="static">
     <div class="modal-dialog">
         <div class="modal-content">
             <div class="modal-header bg-info text-dark">
@@ -96,7 +96,7 @@ $taxPercentage = (new \App\Service\TransactionService())->getTaxPercentage();
 </div>
 
 <!-- Delete Transaction Modal -->
-<div class="modal fade" id="deleteTransactionModal" tabindex="-1" aria-labelledby="deleteTransactionModalLabel" aria-hidden="true">
+<div class="modal fade" id="deleteTransactionModal" tabindex="-1" aria-labelledby="deleteTransactionModalLabel" aria-hidden="true" data-bs-backdrop="static">
     <div class="modal-dialog">
         <div class="modal-content">
             <div class="modal-header">

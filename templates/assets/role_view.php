@@ -3,8 +3,13 @@
  * @var App\Model\User|null $user
  * @var array $assetsData
  * @var array $pendingOperations  Rows from asset_logs (PENDING) involving this role
+ * @var bool $isSquadView  Whether this is a squad view (UNIT_ROLE user viewing Captain hangar)
+ * @var array|null $squadCaptainInfo  Captain user data for squad view
  */
 use App\Enum\SystemRole;
+
+$isSquadView = $isSquadView ?? false;
+$squadCaptainInfo = $squadCaptainInfo ?? null;
 
 // Determine colors based on context
 $roleColorMapping = [
@@ -15,7 +20,7 @@ $roleColorMapping = [
 ];
 $color = $roleColorMapping[strtolower($assetsData['role_context'])] ?? 'primary';
 $roleCtx = $assetsData['role_context'];
-$asset_add_url = '/assets/add?role_context=' . htmlspecialchars($roleCtx);
+$asset_add_url = $isSquadView ? null : '/assets/add?role_context=' . htmlspecialchars($roleCtx);
 $pendingOperations = $pendingOperations ?? [];
 ?>
 <div class="container-fluid p-0">

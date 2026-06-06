@@ -6,7 +6,7 @@
  * @var array $locations
  */
 ?>
-<div class="modal fade" id="addAssetModal" tabindex="-1" aria-hidden="true">
+<div class="modal fade" id="addAssetModal" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
     <div class="modal-dialog">
         <div class="modal-content border-0 shadow">
             <div class="modal-header bg-primary text-white">

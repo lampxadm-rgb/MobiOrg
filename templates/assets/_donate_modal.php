@@ -6,7 +6,7 @@ $isItem = $asset->asset_type === \App\Enum\AssetType::ITEM;
 $step   = $isItem ? '1' : '0.001';
 $maxQty = $asset->quantity;
 ?>
-<div class="modal fade" id="donateModal" tabindex="-1" aria-labelledby="donateModalLabel" aria-hidden="true">
+<div class="modal fade" id="donateModal" tabindex="-1" aria-labelledby="donateModalLabel" aria-hidden="true" data-bs-backdrop="static">
   <div class="modal-dialog">
     <form method="post" action="/assets/donate?id=<?= $asset->id ?>">
       <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
@@ -49,12 +49,3 @@ $maxQty = $asset->quantity;
   </div>
 </div>
 
-<script>
-(function(){
-    const modal = new bootstrap.Modal(document.getElementById('donateModal'));
-    modal.show();
-    document.getElementById('donateModal').addEventListener('hidden.bs.modal', function(){
-        document.getElementById('modal-container').innerHTML = '';
-    });
-})();
-</script>

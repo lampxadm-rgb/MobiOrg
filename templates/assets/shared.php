@@ -28,6 +28,9 @@
                         <p class="card-text mb-1">
                             <small class="text-muted">Qty:</small> <?= htmlspecialchars((string)$asset->quantity) ?>
                         </p>
+                        <p class="card-text mb-1">
+                            <small class="text-muted">Quality:</small> <?= htmlspecialchars((string)($asset->quality ?? '—')) ?>
+                        </p>
                         <p class="card-text mb-2">
                             <small class="text-muted">Location:</small>
                             <?= htmlspecialchars($asset->location_name ?? '—') ?>

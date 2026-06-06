@@ -5,7 +5,7 @@
  */
 $step = ($asset->asset_type === \App\Enum\AssetType::ITEM) ? '1' : '0.001';
 ?>
-<div class="modal fade" id="editAssetModal" tabindex="-1" aria-hidden="true">
+<div class="modal fade" id="editAssetModal" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
     <div class="modal-dialog">
         <div class="modal-content border-0 shadow">
             <div class="modal-header bg-primary text-white">

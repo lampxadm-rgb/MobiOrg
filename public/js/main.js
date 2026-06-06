@@ -27,5 +27,32 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    // Possiamo aggiungere altre inizializzazioni globali qui
+    // --- Global Modal Safety Net ---
+    // Ensure all modals default to static backdrop (no close on outside click)
+    document.addEventListener('show.bs.modal', function(e) {
+        const modalEl = e.target;
+        if (!modalEl.classList.contains('modal')) return;
+        // Force static backdrop unless explicitly set to false
+        if (modalEl.dataset.bsBackdrop !== 'false') {
+            const instance = bootstrap.Modal.getInstance(modalEl) || bootstrap.Modal.getOrCreateInstance(modalEl);
+            if (instance && instance._config) {
+                instance._config.backdrop = 'static';
+            }
+        }
+    });
+
+    // Clean up orphaned modal backdrops when any modal is hidden
+    document.addEventListener('hidden.bs.modal', function(e) {
+        setTimeout(function() {
+            const openModals = document.querySelectorAll('.modal.show');
+            if (openModals.length === 0) {
+                document.querySelectorAll('.modal-backdrop').forEach(function(backdrop) {
+                    backdrop.remove();
+                });
+                document.body.classList.remove('modal-open');
+                document.body.style.removeProperty('overflow');
+                document.body.style.removeProperty('padding-right');
+            }
+        }, 150);
+    });
 });

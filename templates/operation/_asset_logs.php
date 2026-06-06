@@ -659,7 +659,7 @@ $statusColors = [
                                         </div>
 
                                         <div class="location-group">
-                                            <select name="location" id="location_select_<?= (int)$operation->id ?>" class="form-select form-select-sm" style="width:auto;">
+                                            <select name="location" id="location_select_<?= (int)$operation->id ?>" class="form-select form-select-sm" style="width:auto;" required>
                                                 <option value=""><?= trans('assets.select_location') ?>…</option>
                                                 <?php foreach ((new \App\Service\UexService())->getLocations() as $loc): ?>
                                                     <option value="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>">
@@ -669,11 +669,27 @@ $statusColors = [
                                                 <?php endforeach; ?>
                                             </select>
                                         </div>
-                                        <button type="submit" class="btn btn-sm btn-success">
+                                        <button type="submit" class="btn btn-sm btn-success" id="shared-receipt-btn-<?= (int)$operation->id ?>">
                                             <span class="spinner-grow spinner-grow-sm me-1 d-none" aria-hidden="true"></span>
                                             <i class="bi bi-check2-all me-1"></i><?= trans('assets.confirm_receipt') ?>
                                         </button>
                                     </form>
+                                    <script>
+                                    (function() {
+                                        const form = document.getElementById('shared-receipt-form-<?= (int)$operation->id ?>');
+                                        const switchEl = document.getElementById('use_immediately_switch_<?= (int)$operation->id ?>');
+                                        const locationSelect = document.getElementById('location_select_<?= (int)$operation->id ?>');
+                                        if (form && switchEl && locationSelect) {
+                                            form.addEventListener('submit', function(e) {
+                                                if (!switchEl.checked && !locationSelect.value) {
+                                                    e.preventDefault();
+                                                    alert('<?= trans('assets.select_location_required') ?? 'Please select a location or choose Use Immediately.' ?>');
+                                                    return false;
+                                                }
+                                            });
+                                        }
+                                    })();
+                                    </script>
                             <?php
                                     // Requester: Cancel Request (also available in AVAILABLE phase)
                                     if ($isSharedRequester):

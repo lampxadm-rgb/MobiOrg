@@ -38,7 +38,11 @@ $_historyBase   = $_hangarRoleCtx
                             <th>Quantity</th>
                             <th>Quality</th>
                             <th>Location</th>
+                            <?php if (empty($isSquadView)): ?>
                             <th class="text-end">Actions</th>
+                            <?php elseif (!empty($isSquadView)): ?>
+                            <th class="text-end"><?= trans('assets.ask_transfer') ?? 'Ask Transfer' ?></th>
+                            <?php endif; ?>
                         </tr>
                     </thead>
                     <tbody>
@@ -56,11 +60,19 @@ $_historyBase   = $_hangarRoleCtx
                                 <td>
                                     <?= htmlspecialchars($asset->location_name ?? 'Unknown') ?>
                                 </td>
+                                <?php if (empty($isSquadView)): ?>
                                 <td class="text-end">
                                     <a href="<?= $_historyBase ?>?id=<?= $asset->id ?>" class="btn btn-sm btn-outline-info text-dark" title="Dettagli / Gestisci">
                                         <i class="bi bi-gear-fill me-1"></i> Dettagli
                                     </a>
                                 </td>
+                                <?php elseif (!empty($isSquadView) && ($asset->status ?? '') !== 'EMPTY'): ?>
+                                <td class="text-end">
+                                    <button class="btn btn-sm btn-outline-primary" hx-get="/assets/request?id=<?= $asset->id ?>&squad=1" hx-target="#modal-container">
+                                        <i class="bi bi-send me-1"></i> <?= trans('assets.ask_transfer') ?? 'Ask Transfer' ?>
+                                    </button>
+                                </td>
+                                <?php endif; ?>
                             </tr>
                         <?php endforeach; ?>
                     </tbody>

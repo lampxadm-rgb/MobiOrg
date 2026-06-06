@@ -26,7 +26,7 @@ $canCreate = $isAdmin || $isCaptain;
         </ul>
         <?php if ($canCreate): ?>
             <div class="text-end mb-2">
-                <button class="btn btn-outline-primary btn-sm" hx-get="/admin/loadouts/create" hx-target="#modal-container" data-bs-toggle="modal" data-bs-target="#actionModal">
+                <button class="btn btn-outline-primary btn-sm" hx-get="/admin/loadouts/create" hx-target="#modal-container">
                     <i class="bi bi-plus-lg"></i> <?= trans('app.add') ?>
                 </button>
             </div>
@@ -72,19 +72,8 @@ $canCreate = $isAdmin || $isCaptain;
     </div>
 </div>
 
-<!-- Modal Shell setup for HTMX dynamic loading -->
-<div class="modal fade" id="actionModal" tabindex="-1" aria-labelledby="actionModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-lg">
-        <div class="modal-content" id="modal-container">
-            <!-- Loading indicator while HTMX fetches the form -->
-            <div class="modal-body text-center py-5">
-                <div class="spinner-grow text-primary" role="status">
-                    <span class="visually-hidden">Loading...</span>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
+<!-- Modal Shell for HTMX dynamic loading -->
+<div id="modal-container"></div>
 
 <script>
 document.addEventListener('DOMContentLoaded', function() {

@@ -5,7 +5,7 @@
  * @var array $roles
  */
 ?>
-<div class="modal fade" id="transferAssetModal" tabindex="-1" aria-hidden="true">
+<div class="modal fade" id="transferAssetModal" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
     <div class="modal-dialog">
         <div class="modal-content border-0 shadow">
             <div class="modal-header bg-warning text-dark">
@@ -51,15 +51,6 @@
                             <?php endforeach; ?>
                         </select>
                         <div class="form-text">Send this to a specific division instead of their personal storage.</div>
-                    </div>
-
-                    <div class="mb-3">
-                        <label class="form-label fw-bold">Sale Price (Optional)</label>
-                        <div class="input-group">
-                            <span class="input-group-text">aUEC</span>
-                            <input type="number" class="form-control" name="sale_price" min="0" placeholder="0 = Free Transfer">
-                        </div>
-                        <div class="form-text">Note: This only records the sale price in semantics. Credits exchange is handled via Bank.</div>
                     </div>
 
                     <div class="mb-3">

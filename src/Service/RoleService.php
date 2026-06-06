@@ -236,5 +236,110 @@ RIATTIVARE DOPO TEST */
         
         return $stmt->fetchAll(\PDO::FETCH_OBJ);
     }
+
+    /**
+     * Given a user ID, find the Captain user who shares the same UNIT_ROLE squad.
+     *
+     * Logic:
+     * 1. Get all UNIT_ROLE entries from role_configurations
+     * 2. Check which UNIT_ROLE discord_role_ids the current user has in their discord_roles
+     * 3. For each matching UNIT_ROLE, find Captain users who also have that UNIT_ROLE discord_role_id
+     * 4. Return the first Captain found (id, username, unit_role_name) or null
+     *
+     * @param int $userId The user looking for their squad's Captain
+     * @return array|null Captain user data ['id', 'username', 'unit_role_name'] or null
+     */
+    public function getCaptainForUserUnitRole(int $userId): ?array
+    {
+        $db = Database::getInstance()->getConnection();
+
+        // 1. Get the current user's discord_roles JSON
+        $stmt = $db->prepare("SELECT discord_roles FROM users WHERE id = ?");
+        $stmt->execute([$userId]);
+        $userRolesJson = $stmt->fetchColumn();
+        if (!$userRolesJson) {
+            return null;
+        }
+        $userRoleIds = [];
+        $userRoles = json_decode($userRolesJson, true) ?: [];
+        foreach ($userRoles as $role) {
+            $rid = $role['id'] ?? '';
+            if ($rid !== '') {
+                $userRoleIds[] = (string)$rid;
+            }
+        }
+        if (empty($userRoleIds)) {
+            return null;
+        }
+
+        // 2. Get all UNIT_ROLE discord_role_ids from role_configurations
+        $unitRoles = $this->getRolesBySystemRole(SystemRole::UNIT_ROLE);
+        if (empty($unitRoles)) {
+            return null;
+        }
+
+        // 3. Find which UNIT_ROLEs the user belongs to
+        $matchingUnitRoles = [];
+        foreach ($unitRoles as $unitRole) {
+            $unitDiscordRoleId = (string)($unitRole['role_id'] ?? '');
+            if (in_array($unitDiscordRoleId, $userRoleIds, true)) {
+                $matchingUnitRoles[] = $unitRole;
+            }
+        }
+        if (empty($matchingUnitRoles)) {
+            return null;
+        }
+
+        // 4. Get the CAPTAIN discord_role_id(s)
+        $captainDiscordRoleIds = [];
+        $captainRoles = $this->getRolesBySystemRole(SystemRole::CAPTAIN);
+        foreach ($captainRoles as $captainRole) {
+            $captainDiscordRoleIds[] = (string)($captainRole['role_id'] ?? '');
+        }
+        if (empty($captainDiscordRoleIds)) {
+            return null;
+        }
+
+        // 5. For each matching UNIT_ROLE, find Captain users who also have that UNIT_ROLE discord_role_id
+        foreach ($matchingUnitRoles as $unitRole) {
+            $unitDiscordRoleId = (string)($unitRole['role_id']);
+            $unitRoleName = $unitRole['name'] ?? '';
+
+            // Build JSON snippets for matching both string and numeric ID formats
+            $strJson = '[{"id": "' . $unitDiscordRoleId . '"}]';
+            $numJson = is_numeric($unitDiscordRoleId) ? '[{"id": ' . $unitDiscordRoleId . '}]' : $strJson;
+
+            // Build captain role matching conditions
+            $captainConditions = [];
+            $captainParams = [];
+            foreach ($captainDiscordRoleIds as $capRoleId) {
+                $capStrJson = '[{"id": "' . $capRoleId . '"}]';
+                $capNumJson = is_numeric($capRoleId) ? '[{"id": ' . $capRoleId . '}]' : $capStrJson;
+                $captainConditions[] = '(discord_roles @> CAST(? AS jsonb) OR discord_roles @> CAST(? AS jsonb))';
+                $captainParams[] = $capStrJson;
+                $captainParams[] = $capNumJson;
+            }
+            $captainWhere = implode(' OR ', $captainConditions);
+
+            $sql = "SELECT id, username FROM users
+                    WHERE locked = false
+                    AND id != ?
+                    AND (discord_roles @> CAST(? AS jsonb) OR discord_roles @> CAST(? AS jsonb))
+                    AND ($captainWhere)
+                    LIMIT 1";
+
+            $params = array_merge([$userId, $strJson, $numJson], $captainParams);
+            $stmt = $db->prepare($sql);
+            $stmt->execute($params);
+            $captain = $stmt->fetch(\PDO::FETCH_ASSOC);
+
+            if ($captain) {
+                $captain['unit_role_name'] = $unitRoleName;
+                return $captain;
+            }
+        }
+
+        return null;
+    }
 }
 

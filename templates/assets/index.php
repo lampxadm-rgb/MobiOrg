@@ -84,10 +84,27 @@ $asset_add_url = '/assets/add';
                     <div class="mb-lg-3 mb-sm-2 text-warning">
                         <i class="bi bi-star-fill" style="font-size: 2.5rem;"></i>
                     </div>
-                    <h6 class="card-title text-warning fw-bold mb-lg-2 mb-sm-1">Captain</h6>
+                    <h6 class="card-title text-warning fw-bold mb-lg-2 mb-sm-1"><?= trans('roles.captain') ?></h6>
                 </div>
             </a>
         </div>
+        <?php elseif (user_can(SystemRole::UNIT_ROLE)): ?>
+        <?php
+            $roleService = new \App\Service\RoleService();
+            $squadCaptain = $roleService->getCaptainForUserUnitRole($user->id);
+        ?>
+        <?php if ($squadCaptain): ?>
+        <div class="col-6 col-md-4 col-lg-2">
+            <a href="/assets/captain" class="card h-100 text-decoration-none text-dark shadow-sm admin-card">
+                <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
+                    <div class="mb-lg-3 mb-sm-2 text-warning">
+                        <i class="bi bi-shield-fill" style="font-size: 2.5rem;"></i>
+                    </div>
+                    <h6 class="card-title text-warning fw-bold mb-lg-2 mb-sm-1"><?= trans('assets.squad_hangar') ?></h6>
+                </div>
+            </a>
+        </div>
+        <?php endif; ?>
         <?php endif; ?>
 
         <?php if (user_can(SystemRole::MERCHANT)): ?>

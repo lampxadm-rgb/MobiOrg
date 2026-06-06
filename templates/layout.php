@@ -395,11 +395,49 @@
             });
 
             // 5. Apertura Modali da HTMX
+            // Global modal cleanup: remove orphaned backdrops and dispose stale instances
+            function cleanupModalBackdrops() {
+                const openModals = document.querySelectorAll('.modal.show');
+                if (openModals.length === 0) {
+                    document.querySelectorAll('.modal-backdrop').forEach(backdrop => {
+                        backdrop.remove();
+                    });
+                    document.body.classList.remove('modal-open');
+                    document.body.style.removeProperty('overflow');
+                    document.body.style.removeProperty('padding-right');
+                }
+            }
+
+            // Dispose any existing Bootstrap Modal instance on an element
+            function disposeModalInstance(el) {
+                const existingInstance = bootstrap.Modal.getInstance(el);
+                if (existingInstance) {
+                    existingInstance.dispose();
+                }
+            }
+
             document.body.addEventListener('htmx:afterSwap', function(evt) {
                 if (evt.detail.target.id === 'modal-container') {
                     const modalEl = evt.detail.target.querySelector('.modal');
                     if (modalEl) {
-                        const modal = new bootstrap.Modal(modalEl);
+                        // Dispose any previous modal instance on this element
+                        disposeModalInstance(modalEl);
+                        // Clean up any orphaned backdrops from previous modals
+                        cleanupModalBackdrops();
+                        // Create modal with static backdrop (no close on outside click)
+                        const backdropSetting = modalEl.dataset.bsBackdrop === 'false' ? false : 'static';
+                        const modal = new bootstrap.Modal(modalEl, {
+                            backdrop: backdropSetting,
+                            keyboard: true
+                        });
+                        // Clean up when modal is hidden
+                        modalEl.addEventListener('hidden.bs.modal', function() {
+                            disposeModalInstance(modalEl);
+                            // Clear the modal container content
+                            evt.detail.target.innerHTML = '';
+                            // Ensure no orphaned backdrops remain
+                            cleanupModalBackdrops();
+                        }, { once: true });
                         modal.show();
                     }
                 }
@@ -470,7 +508,7 @@
     ?>
 
     <!-- Reusable Confirm Modal -->
-    <div class="modal fade" id="confirmActionModal" tabindex="-1" aria-hidden="true">
+    <div class="modal fade" id="confirmActionModal" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
         <div class="modal-dialog modal-sm">
             <div class="modal-content">
                 <div class="modal-header">

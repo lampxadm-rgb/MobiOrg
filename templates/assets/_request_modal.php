@@ -1,15 +1,19 @@
-<div class="modal fade" id="requestModal" tabindex="-1">
+<div class="modal fade" id="requestModal" tabindex="-1" data-bs-backdrop="static">
     <div class="modal-dialog">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title"><?= trans('assets.request_transfer') ?? 'Request Transfer' ?></h5>
+                <h5 class="modal-title"><?= $isSquadRequest ? (trans('assets.ask_transfer') ?? 'Ask Transfer') : (trans('assets.request_transfer') ?? 'Request Transfer') ?></h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= trans('common.close') ?? 'Close' ?>"></button>
             </div>
             <form hx-post="/assets/request" hx-target="#modal-container">
                 <div class="modal-body">
                     <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                     <input type="hidden" name="asset_id" value="<?= htmlspecialchars((string)$asset->id) ?>">
+                    <?php if (!empty($isSquadRequest)): ?>
+                    <input type="hidden" name="squad" value="1">
+                    <?php endif; ?>
                     
+                    <?php if (empty($isSquadRequest)): ?>
                     <div class="mb-3">
                         <label class="form-label"><?= trans('assets.request_as') ?? 'Request As' ?></label>
                         <select name="role_context" class="form-select">
@@ -26,6 +30,7 @@
                             ?>
                         </select>
                     </div>
+                    <?php endif; ?>
 
                     <div class="mb-3">
                         <label class="form-label"><?= trans('assets.asset') ?? 'Asset' ?></label>
@@ -56,13 +61,3 @@
         </div>
     </div>
 </div>
-
-<script>
-(function(){
-    const modal = new bootstrap.Modal(document.getElementById('requestModal'));
-    modal.show();
-    document.getElementById('requestModal').addEventListener('hidden.bs.modal', function(){
-        document.getElementById('modal-container').innerHTML = '';
-    });
-})();
-</script>

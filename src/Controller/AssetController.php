@@ -108,8 +108,8 @@ class AssetController extends Controller
              'include_empty' => $includeEmpty
         ];
 
-        // Shared board snippet
-        $sharedAssets = $this->assetService->getSharedAssets($includeEmpty);
+        // Shared board — exclude current user's own assets
+        $sharedAssets = $this->assetService->getSharedAssets($includeEmpty, $user->id);
         $sharedAssets = $this->populateAssetReferences($sharedAssets);
 
         $pendingOperations = $this->assetService->getPendingOperationsForPersonal($user->id);
@@ -128,7 +128,23 @@ class AssetController extends Controller
         $this->requireAuth();
 
         $sysRole = SystemRole::tryFrom(strtolower($roleContext));
-        if (!$sysRole || !user_can($sysRole)) {
+        $isSquadView = false;
+        $squadCaptainInfo = null;
+
+        // Standard access: user has the required system role
+        if ($sysRole && user_can($sysRole)) {
+            // Standard flow — user has this role
+        } elseif ($sysRole === SystemRole::CAPTAIN && user_can(SystemRole::UNIT_ROLE)) {
+            // Squad access: UNIT_ROLE user viewing Captain hangar of their squad
+            $squadCaptainInfo = $this->roleService->getCaptainForUserUnitRole(
+                $this->authService->getCurrentUser()->id
+            );
+            if (!$squadCaptainInfo) {
+                $this->addFlash('error', trans('assets.squad_no_captain'));
+                return $this->redirect('/assets');
+            }
+            $isSquadView = true;
+        } else {
             $this->addFlash('error', 'Unauthorized.');
             return $this->redirect('/assets');
         }
@@ -136,11 +152,18 @@ class AssetController extends Controller
         $user = clone $this->authService->getCurrentUser();
         $includeEmpty = isset($_GET['include_empty']) && $_GET['include_empty'] === '1';
 
-        $roleAssets = $this->assetService->getAssets($user->id, $sysRole->value, $includeEmpty);
+        // For squad view, use the Captain's user ID; otherwise use the current user's ID
+        $ownerId = $isSquadView ? (int)$squadCaptainInfo['id'] : $user->id;
+
+        $roleAssets = $this->assetService->getAssets($ownerId, $sysRole->value, $includeEmpty);
         $roleAssets = $this->populateAssetReferences($roleAssets);
 
+        $title = $isSquadView
+            ? trans('assets.squad_hangar_title')
+            : $sysRole->label() . ' Hangar';
+
         $assetsData = [
-            'title'        => $sysRole->label() . ' Hangar',
+            'title'        => $title,
             'assets'       => $roleAssets,
             'role_context' => $sysRole->value,
             'include_empty' => $includeEmpty,
@@ -153,6 +176,8 @@ class AssetController extends Controller
             'assetsData'        => $assetsData,
             'user'              => $user,
             'pendingOperations' => $pendingOperations,
+            'isSquadView'       => $isSquadView,
+            'squadCaptainInfo'  => $squadCaptainInfo,
         ]);
     }
 
@@ -233,6 +258,7 @@ class AssetController extends Controller
     {
         $this->requireAuth();
         $user = clone $this->authService->getCurrentUser();
+        $isSquadRequest = isset($_GET['squad']) && $_GET['squad'] === '1';
 
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
             $assetId = (int)($_GET['id'] ?? 0);
@@ -241,6 +267,19 @@ class AssetController extends Controller
             if (!$asset) {
                 echo "<div class='alert alert-danger'>Asset not found.</div>";
                 return;
+            }
+
+            // Squad request: validate that the user has UNIT_ROLE and the asset belongs to a Captain in their squad
+            if ($isSquadRequest) {
+                if (!user_can(SystemRole::UNIT_ROLE) || user_can(SystemRole::CAPTAIN)) {
+                    echo "<div class='alert alert-danger'>Unauthorized.</div>";
+                    return;
+                }
+                $squadCaptainInfo = $this->roleService->getCaptainForUserUnitRole($user->id);
+                if (!$squadCaptainInfo || (int)$squadCaptainInfo['id'] !== $asset->owner_id || $asset->role_context !== 'captain') {
+                    echo "<div class='alert alert-danger'>Unauthorized.</div>";
+                    return;
+                }
             }
 
             if ($asset->asset_type === AssetType::ITEM) {
@@ -257,6 +296,7 @@ class AssetController extends Controller
 
         $assetId = (int)($_POST['asset_id'] ?? 0);
         $quantity = (float)($_POST['quantity'] ?? 1);
+        $isSquadPost = isset($_POST['squad']) && $_POST['squad'] === '1';
         
         $asset = $this->assetService->getAssetById($assetId);
         if ($asset && $asset->asset_type === AssetType::ITEM) {
@@ -267,14 +307,19 @@ class AssetController extends Controller
         $requesterRoleContext = $_POST['role_context'] ?? null;
         if ($requesterRoleContext === '') $requesterRoleContext = null;
 
+        // For squad requests, always use personal context
+        if ($isSquadPost) {
+            $requesterRoleContext = null;
+        }
+
         try {
-            $operationId = $this->assetService->requestAsset($assetId, $user->id, $requesterRoleContext, $quantity, $note ?: null);
+            $operationId = $this->assetService->requestAsset($assetId, $user->id, $requesterRoleContext, $quantity, $note ?: null, $isSquadPost);
             $this->addFlash('success', trans('assets.request_sent'));
         } catch (\Exception $e) {
             $this->addFlash('danger', 'Error sending request: ' . $e->getMessage());
         }
 
-        $this->redirect('/assets');
+        $this->redirect($isSquadPost ? '/assets/captain' : '/assets');
     }
 
     public function transfer()
@@ -346,7 +391,6 @@ class AssetController extends Controller
                 $targetUserId,
                 $targetRoleContext,
                 $quantity,
-                null,
                 $notes,
                 $operationId
             );
@@ -613,8 +657,9 @@ class AssetController extends Controller
     public function shared(): void
     {
         $this->requireAuth();
+        $user = clone $this->authService->getCurrentUser();
         $includeEmpty = isset($_GET['include_empty']) && $_GET['include_empty'] === '1';
-        $sharedAssets = $this->assetService->getSharedAssets($includeEmpty);
+        $sharedAssets = $this->assetService->getSharedAssets($includeEmpty, $user->id);
         $sharedAssets = $this->populateAssetReferences($sharedAssets);
         $this->render('assets/shared', [
             'sharedAssets' => $sharedAssets,

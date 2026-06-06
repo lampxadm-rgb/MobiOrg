@@ -26,7 +26,7 @@ $getRoleName = function($id) use ($rolesMap) {
                         <i class="bi bi-gear"></i>
                     </button>
                     <ul class="dropdown-menu dropdown-menu-end shadow-sm">
-                        <li><a class="dropdown-item" href="#" hx-get="/admin/loadouts/<?= $loadout->id ?>/edit" hx-target="#modal-container" data-bs-toggle="modal" data-bs-target="#actionModal"><i class="bi bi-pencil me-2"></i> Edit</a></li>
+                        <li><a class="dropdown-item" href="#" hx-get="/admin/loadouts/<?= $loadout->id ?>/edit" hx-target="#modal-container"><i class="bi bi-pencil me-2"></i> Edit</a></li>
                         <li><hr class="dropdown-divider"></li>
                         <li><a class="dropdown-item text-danger" href="#" hx-post="/admin/loadouts/<?= $loadout->id ?>/delete" hx-confirm="Are you sure you want to delete this loadout?"><i class="bi bi-trash me-2"></i> Delete</a></li>
                     </ul>

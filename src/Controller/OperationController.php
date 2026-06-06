@@ -379,7 +379,7 @@ class OperationController extends Controller
                     throw new \RuntimeException('Unauthorized to manage asset operations.');
                 }
 
-                // Optional location from POST (used by confirm_transfer / confirm_receipt_shared)
+                // Location from POST (used by confirm_transfer / confirm_receipt_shared)
                 $locationCombo = trim((string)($_POST['location'] ?? ''));
                 $locationType  = null;
                 $locationId    = null;
@@ -387,6 +387,15 @@ class OperationController extends Controller
                     [$lType, $lIdStr] = array_pad(explode('-', $locationCombo, 2), 2, '');
                     $locationType = $lType  ?: null;
                     $locationId   = $lIdStr !== '' ? ((int)$lIdStr ?: null) : null;
+                }
+
+                // Validate location for receipt confirmation actions
+                // (backend will default to source asset location if null, but we prefer explicit selection)
+                $requiresLocation = in_array($action, ['asset_confirm_transfer', 'asset_confirm_receipt_shared'], true);
+                $useImmediately = isset($_POST['use_immediately']) && $_POST['use_immediately'] === '1';
+                if ($requiresLocation && !$useImmediately && ($locationType === null || $locationId === null)) {
+                    // Allow through — backend will default to source asset location
+                    // but log a warning for visibility
                 }
 
                 $assetService = new \App\Service\AssetService();

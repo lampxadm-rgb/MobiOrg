@@ -430,6 +430,11 @@ return [
     'transfer_to_warehouse' => 'Trasferisci in magazzino',
     'modify_quantity' => 'Modifica quantità',
     'confirm_quantity' => 'Conferma quantità o lascia vuoto per l\'originale',
+    'squad_hangar' => 'Magazzino di Squadra',
+    'squad_hangar_title' => 'Magazzino di Squadra',
+    'squad_no_captain' => 'Nessun Capitano trovato per la tua squadra.',
+    'ask_transfer' => 'Richiedi Trasferimento',
+    'select_location_required' => 'Seleziona una località oppure scegli Usa Immediatamente.',
   ],
   'common' =>
   [

@@ -66,7 +66,7 @@ class AssetService
         return array_map(fn($row) => new Asset($row), $stmt->fetchAll(\PDO::FETCH_ASSOC));
     }
     
-    public function getSharedAssets(bool $includeEmpty = false): array
+    public function getSharedAssets(bool $includeEmpty = false, ?int $excludeOwnerId = null): array
     {
         $sql = "SELECT a.*, u.username as owner_username 
                 FROM assets a
@@ -76,10 +76,17 @@ class AssetService
         if (!$includeEmpty) {
             $sql .= "AND a.status != 'EMPTY' ";
         }
+
+        if ($excludeOwnerId !== null) {
+            $sql .= "AND a.owner_id != :exclude_id ";
+        }
         
         $sql .= "ORDER BY a.updated_at DESC";
 
         $stmt = $this->db->prepare($sql);
+        if ($excludeOwnerId !== null) {
+            $stmt->bindValue(':exclude_id', $excludeOwnerId, \PDO::PARAM_INT);
+        }
         $stmt->execute();
 
         return array_map(fn($row) => new Asset($row), $stmt->fetchAll(\PDO::FETCH_ASSOC));
@@ -124,7 +131,6 @@ class AssetService
         int $targetId,
         ?string $targetRole,
         float $quantity,
-        ?int $salePrice = null,
         ?string $notes = null,
         ?int $operationId = null
     ): void {
@@ -160,11 +166,19 @@ class AssetService
         int $requesterId,
         ?string $requesterRole,
         float $quantity,
-        ?string $notes
+        ?string $notes,
+        bool $allowSquadRequest = false
     ): int {
         $asset = $this->getAssetById($assetId);
-        if (!$asset || !$asset->is_shared) {
+        if (!$asset) {
+            throw new \Exception("Asset not found.");
+        }
+        // Squad requests bypass the is_shared check — the asset belongs to the squad Captain
+        if (!$allowSquadRequest && !$asset->is_shared) {
             throw new \Exception("Asset not available for request.");
+        }
+        if ($allowSquadRequest && $asset->role_context !== 'captain') {
+            throw new \Exception("Squad request only valid for Captain assets.");
         }
         if ($quantity > $asset->quantity || $quantity <= 0) {
             throw new \Exception("Invalid request quantity.");
@@ -1137,6 +1151,12 @@ class AssetService
             throw new \RuntimeException('Asset not found.');
         }
 
+        // Default to source asset location if none provided
+        if ($locationType === null || $locationId === null) {
+            $locationType = $asset->location_type;
+            $locationId = $asset->location_id;
+        }
+
         $this->db->beginTransaction();
         try {
             if ($latest['request_type'] === 'TRANSFER_OFFER') {
@@ -1316,6 +1336,12 @@ class AssetService
         $asset = $this->getAssetById((int)$first['asset_id']);
         if (!$asset || $asset->quantity < (float)$first['quantity']) {
             throw new \RuntimeException('Asset quantity no longer sufficient.');
+        }
+
+        // Default to source asset location if none provided (for warehouse transfer)
+        if (!$useImmediately && ($locationType === null || $locationId === null)) {
+            $locationType = $asset->location_type;
+            $locationId = $asset->location_id;
         }
 
         $this->db->beginTransaction();

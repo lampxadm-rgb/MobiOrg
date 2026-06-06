@@ -16,7 +16,6 @@ class Asset
     public int $owner_id;
     public ?string $role_context;
     public bool $is_shared;
-    public ?int $sale_price;
     public ?string $location_type;
     public ?int $location_id;
     public ?string $notes;
@@ -41,7 +40,6 @@ class Asset
         if (isset($data['owner_id'])) $this->owner_id = (int)$data['owner_id'];
         $this->role_context = $data['role_context'] ?? null;
         if (isset($data['is_shared'])) $this->is_shared = (bool)$data['is_shared'];
-        $this->sale_price = isset($data['sale_price']) ? (int)$data['sale_price'] : null;
         $this->location_type = $data['location_type'] ?? null;
         $this->location_id = isset($data['location_id']) ? (int)$data['location_id'] : null;
         $this->notes = $data['notes'] ?? null;

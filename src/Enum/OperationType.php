@@ -12,6 +12,7 @@ enum OperationType: string
 
     case ASSET_DONATION = 'ASSET_DONATION';
     case ASSET_TRANSFER = 'ASSET_TRANSFER';
+    case ASSET_REQUEST = 'ASSET_REQUEST';
     case ASSET_ADDITION = 'ASSET_ADDITION';
     case ASSET_REMOVAL = 'ASSET_REMOVAL';
 
@@ -45,8 +46,10 @@ enum OperationType: string
         return [
             self::ASSET_DONATION->value,
             self::ASSET_TRANSFER->value,
+            self::ASSET_REQUEST->value,
             self::ASSET_ADDITION->value,
             self::ASSET_REMOVAL->value,
+            self::EVENT->value,
         ];
     }
 }

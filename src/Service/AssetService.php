@@ -156,13 +156,12 @@ class AssetService
     }
 
     public function requestAsset(
-        int $assetId, 
-        int $requesterId, 
-        ?string $requesterRole, 
-        float $quantity, 
-        ?string $notes,
-        ?int $operationId = null
-    ): void {
+        int $assetId,
+        int $requesterId,
+        ?string $requesterRole,
+        float $quantity,
+        ?string $notes
+    ): int {
         $asset = $this->getAssetById($assetId);
         if (!$asset || !$asset->is_shared) {
             throw new \Exception("Asset not available for request.");
@@ -171,7 +170,146 @@ class AssetService
             throw new \Exception("Invalid request quantity.");
         }
 
-        $this->logAction($assetId, $requesterId, $requesterRole, $asset->owner_id, $asset->role_context, AssetAction::REQUEST, $quantity, $notes, $operationId, 'SHARED_REQUEST', 'PENDING', false);
+        $this->db->beginTransaction();
+        try {
+            $operationService = new \App\Service\OperationService();
+            $operationId = $operationService->createAssetOperation(
+                $requesterId,
+                OperationType::ASSET_REQUEST,
+                OperationStatus::PENDING,
+                $notes ?? 'Shared asset request',
+                $asset->role_context,
+                $asset->owner_id
+            );
+
+            $this->logAction($assetId, $requesterId, $requesterRole, $asset->owner_id, $asset->role_context, AssetAction::REQUEST, $quantity, $notes, $operationId, 'SHARED_REQUEST', 'PENDING', false);
+
+            $this->db->commit();
+            return $operationId;
+        } catch (\Exception $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Update the requested quantity on a SHARED_REQUEST (Phase B — owner modifies quantity).
+     * Only allowed when the latest workflow log is SHARED_REQUEST with status PENDING.
+     */
+    public function updateSharedRequestQuantity(int $operationId, int $ownerId, ?string $ownerRole, float $newQuantity): void
+    {
+        $latest = $this->getLatestWorkflowLog($operationId);
+        if (!$latest || $latest['request_type'] !== 'SHARED_REQUEST' || $latest['status'] !== 'PENDING') {
+            throw new \RuntimeException('Shared request not found or not in PENDING state.');
+        }
+
+        // Validate the current user is the asset owner (target of the request)
+        $first = $this->getFirstWorkflowLog($operationId, 'SHARED_REQUEST');
+        $normalizedOwnerRole = $ownerRole === '' ? null : $ownerRole;
+        if ((int)$first['target_id'] !== $ownerId || $first['target_role_context'] !== $normalizedOwnerRole) {
+            throw new \RuntimeException('Only the asset owner can modify the requested quantity.');
+        }
+
+        $asset = $this->getAssetById((int)$first['asset_id']);
+        if (!$asset) {
+            throw new \RuntimeException('Asset not found.');
+        }
+        if ($newQuantity <= 0 || $newQuantity > $asset->quantity) {
+            throw new \RuntimeException('Invalid quantity. Must be greater than 0 and not exceed available quantity.');
+        }
+
+        // Update the quantity on the first SHARED_REQUEST log
+        $stmt = $this->db->prepare(
+            "UPDATE asset_logs SET quantity = :qty
+             WHERE id = (SELECT id FROM asset_logs
+                         WHERE operation_id = :op AND request_type = 'SHARED_REQUEST'
+                         ORDER BY id ASC LIMIT 1)"
+        );
+        $stmt->execute([':qty' => $newQuantity, ':op' => $operationId]);
+    }
+
+    /**
+     * Cancel a shared request by the requester.
+     */
+    public function cancelSharedRequestByRequester(int $operationId, int $requesterId, ?string $requesterRole): void
+    {
+        $latest = $this->getLatestWorkflowLog($operationId);
+        if (!$latest || $latest['request_type'] !== 'SHARED_REQUEST') {
+            throw new \RuntimeException('Not a shared request.');
+        }
+        if (!in_array($latest['status'], ['PENDING', 'AVAILABLE'], true)) {
+            throw new \RuntimeException('Shared request cannot be cancelled in its current state.');
+        }
+
+        $first = $this->getFirstWorkflowLog($operationId, 'SHARED_REQUEST');
+        $normalizedRequesterRole = $requesterRole === '' ? null : $requesterRole;
+        if ((int)$first['initiator_id'] !== $requesterId || $first['initiator_role_context'] !== $normalizedRequesterRole) {
+            throw new \RuntimeException('Only the requester can cancel this request.');
+        }
+
+        $this->db->beginTransaction();
+        try {
+            $this->logAction(
+                (int)$first['asset_id'], $requesterId, $requesterRole,
+                (int)$first['target_id'], $first['target_role_context'],
+                AssetAction::DENY, (float)$first['quantity'],
+                'Request cancelled by requester',
+                $operationId, 'SHARED_REQUEST', 'CANCELLED', false
+            );
+            $this->updateFirstWorkflowLogStatus($operationId, 'SHARED_REQUEST', 'CANCELLED');
+
+            (new \App\Service\OperationService())->forceUpdateOperationStatus(
+                $operationId,
+                \App\Enum\OperationStatus::CANCELLED
+            );
+            $this->db->commit();
+        } catch (\Exception $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    /**
+     * Cancel/deny a shared request by the owner.
+     */
+    public function cancelSharedRequestByOwner(int $operationId, int $ownerId, ?string $ownerRole): void
+    {
+        $latest = $this->getLatestWorkflowLog($operationId);
+        if (!$latest || $latest['request_type'] !== 'SHARED_REQUEST') {
+            throw new \RuntimeException('Not a shared request.');
+        }
+        if (!in_array($latest['status'], ['PENDING', 'AVAILABLE'], true)) {
+            throw new \RuntimeException('Shared request cannot be denied in its current state.');
+        }
+
+        $first = $this->getFirstWorkflowLog($operationId, 'SHARED_REQUEST');
+        $normalizedOwnerRole = $ownerRole === '' ? null : $ownerRole;
+        if ((int)$first['target_id'] !== $ownerId || $first['target_role_context'] !== $normalizedOwnerRole) {
+            throw new \RuntimeException('Only the asset owner can deny this request.');
+        }
+
+        $this->db->beginTransaction();
+        try {
+            $this->logAction(
+                (int)$first['asset_id'], $ownerId, $ownerRole,
+                (int)$first['initiator_id'], $first['initiator_role_context'],
+                AssetAction::DENY, (float)$first['quantity'],
+                'Request denied by owner',
+                $operationId, 'SHARED_REQUEST', 'DENIED', false
+            );
+            $this->updateFirstWorkflowLogStatus($operationId, 'SHARED_REQUEST', 'DENIED');
+
+            (new \App\Service\OperationService())->forceUpdateOperationStatus(
+                $operationId,
+                \App\Enum\OperationStatus::CANCELLED
+            );
+            $this->db->commit();
+        } catch (\Exception $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
     }
     
         /**
@@ -1121,40 +1259,58 @@ class AssetService
 
     /**
      * Confirm shared asset availability (PENDING → AVAILABLE) identified by operation_id.
+     * Optionally allows the owner to modify the confirmed quantity.
      */
-    public function confirmSharedAvailabilityByOperation(int $operationId, int $ownerId, ?string $ownerRole): void
+    public function confirmSharedAvailabilityByOperation(int $operationId, int $ownerId, ?string $ownerRole, ?float $confirmedQuantity = null): void
     {
         $log = $this->getLatestWorkflowLog($operationId);
         if (!$log || $log['request_type'] !== 'SHARED_REQUEST' || $log['status'] !== 'PENDING') {
             throw new \RuntimeException('Shared request not found or not in PENDING state.');
         }
         $asset = $this->getAssetById((int)$log['asset_id']);
-        if (!$asset || $asset->owner_id !== $ownerId || $asset->role_context !== $ownerRole) {
+        // Normalize null vs empty string for role_context comparison
+        $normalizedOwnerRole = $ownerRole === '' ? null : $ownerRole;
+        if (!$asset || $asset->owner_id !== $ownerId || $asset->role_context !== $normalizedOwnerRole) {
             throw new \RuntimeException('You are not the asset owner.');
         }
-        if ($asset->quantity < (float)$log['quantity']) {
-            throw new \RuntimeException('Insufficient quantity available.');
+
+        // If owner wants to modify the quantity, update the first SHARED_REQUEST log
+        $finalQuantity = (float)$log['quantity'];
+        if ($confirmedQuantity !== null) {
+            if ($confirmedQuantity <= 0 || $confirmedQuantity > $asset->quantity) {
+                throw new \RuntimeException('Invalid confirmed quantity. Must be greater than 0 and not exceed available quantity.');
+            }
+            $this->updateSharedRequestQuantity($operationId, $ownerId, $normalizedOwnerRole, $confirmedQuantity);
+            $finalQuantity = $confirmedQuantity;
+        } else {
+            if ($asset->quantity < $finalQuantity) {
+                throw new \RuntimeException('Insufficient quantity available.');
+            }
         }
+
         $this->logAction(
             (int)$log['asset_id'], $ownerId, $ownerRole,
             (int)$log['initiator_id'], $log['initiator_role_context'],
-            AssetAction::APPROVE, (float)$log['quantity'],
+            AssetAction::APPROVE, $finalQuantity,
             'Availability confirmed, awaiting requester receipt',
             $operationId, 'SHARED_REQUEST', 'AVAILABLE', false
         );
     }
 
     /**
-     * Confirm shared asset receipt (AVAILABLE → APPROVED) identified by operation_id.
+     * Confirm shared asset receipt (AVAILABLE → COMPLETED) identified by operation_id.
+     * If $useImmediately is true, the asset is consumed without creating a new hangar entry.
+     * If $useImmediately is false (warehouse transfer), the asset is transferred to the requester's hangar.
      */
-    public function confirmSharedReceiptByOperation(int $operationId, int $requesterId, ?string $requesterRole, ?string $locationType, ?int $locationId): void
+    public function confirmSharedReceiptByOperation(int $operationId, int $requesterId, ?string $requesterRole, bool $useImmediately, ?string $locationType, ?int $locationId): void
     {
         $latest = $this->getLatestWorkflowLog($operationId);
         if (!$latest || $latest['request_type'] !== 'SHARED_REQUEST' || $latest['status'] !== 'AVAILABLE') {
             throw new \RuntimeException('Shared request not in AVAILABLE state.');
         }
         $first = $this->getFirstWorkflowLog($operationId, 'SHARED_REQUEST');
-        if ((int)$first['initiator_id'] !== $requesterId || $first['initiator_role_context'] !== $requesterRole) {
+        $normalizedRequesterRole = $requesterRole === '' ? null : $requesterRole;
+        if ((int)$first['initiator_id'] !== $requesterId || $first['initiator_role_context'] !== $normalizedRequesterRole) {
             throw new \RuntimeException('Unauthorized.');
         }
         $asset = $this->getAssetById((int)$first['asset_id']);
@@ -1164,33 +1320,47 @@ class AssetService
 
         $this->db->beginTransaction();
         try {
+            // Deduct quantity from the shared asset (owner's asset)
             $this->db->prepare('UPDATE assets SET quantity = quantity - :qty WHERE id = :id')
                 ->execute([':qty' => $first['quantity'], ':id' => $first['asset_id']]);
             $this->db->prepare("UPDATE assets SET quantity = 0, status = 'EMPTY' WHERE quantity <= 0 AND id = :id")
                 ->execute([':id' => $first['asset_id']]);
 
-            // 1. Log TRANSFER as PENDING first
-            $this->logAction(
-                (int)$first['asset_id'],
-                (int)$first['target_id'], $first['target_role_context'],
-                $requesterId, $requesterRole,
-                AssetAction::TRANSFER, (float)$first['quantity'],
-                'Shared asset receipt confirmed',
-                $operationId, 'SHARED_REQUEST', 'PENDING', false
-            );
+            if ($useImmediately) {
+                // Use immediately: no new asset created, just log the transfer as completed
+                $this->logAction(
+                    (int)$first['asset_id'],
+                    (int)$first['target_id'], $first['target_role_context'],
+                    $requesterId, $requesterRole,
+                    AssetAction::TRANSFER, (float)$first['quantity'],
+                    'Shared asset used immediately',
+                    $operationId, 'SHARED_REQUEST', 'COMPLETED', false
+                );
+            } else {
+                // Warehouse transfer: create a new asset in the requester's hangar
+                // 1. Log TRANSFER as PENDING first
+                $this->logAction(
+                    (int)$first['asset_id'],
+                    (int)$first['target_id'], $first['target_role_context'],
+                    $requesterId, $requesterRole,
+                    AssetAction::TRANSFER, (float)$first['quantity'],
+                    'Shared asset receipt confirmed',
+                    $operationId, 'SHARED_REQUEST', 'PENDING', false
+                );
 
-            // 2. Add asset to requester hangar (creates ADD log with COMPLETED)
-            $this->addAsset(
-                $requesterId, $requesterRole,
-                $asset->reference_id, $asset->asset_type,
-                (float)$first['quantity'], $asset->quality,
-                'Shared asset received', $locationType, $locationId, $operationId,
-                $asset->is_shared,
-                (int)$first['asset_id']
-            );
+                // 2. Add asset to requester hangar (creates ADD log with COMPLETED)
+                $this->addAsset(
+                    $requesterId, $requesterRole,
+                    $asset->reference_id, $asset->asset_type,
+                    (float)$first['quantity'], $asset->quality,
+                    'Shared asset received', $locationType, $locationId, $operationId,
+                    $asset->is_shared,
+                    (int)$first['asset_id']
+                );
 
-            // 3. Update TRANSFER log to COMPLETED
-            $this->updateLatestWorkflowLogStatus($operationId, 'COMPLETED');
+                // 3. Update TRANSFER log to COMPLETED
+                $this->updateLatestWorkflowLogStatus($operationId, 'COMPLETED');
+            }
 
             // 4. Update original SHARED_REQUEST log to COMPLETED
             $this->updateFirstWorkflowLogStatus($operationId, 'SHARED_REQUEST', 'COMPLETED');
@@ -1267,7 +1437,7 @@ class AssetService
                 JOIN operations o ON o.id = ls.operation_id
                 LEFT JOIN users ui ON ui.id = ls.initiator_id
                 LEFT JOIN users ut ON ut.id = ls.target_id
-                WHERE ls.status = 'PENDING'
+                WHERE ls.status IN ('PENDING', 'CLAIMED', 'AVAILABLE')
                   AND (
                     ls.initiator_role_context = :role
                     OR ls.target_role_context = :role
@@ -1319,7 +1489,7 @@ class AssetService
                 LEFT JOIN assets a ON a.id = ls.asset_id
                 LEFT JOIN items it ON a.asset_type = 'ITEM' AND it.id = a.reference_id
                 LEFT JOIN commodities cm ON a.asset_type = 'COMMODITY' AND cm.id = a.reference_id
-                WHERE ls.status IN ('PENDING', 'CLAIMED')
+                WHERE ls.status IN ('PENDING', 'CLAIMED', 'AVAILABLE')
                   AND (
                     o.manager_user_id = :user_id1 AND (o.manager_role IS NULL OR o.manager_role = 'unit_role')
                     OR ls.initiator_id = :user_id2 AND (ls.initiator_role_context IS NULL OR ls.initiator_role_context = 'unit_role')
@@ -1374,7 +1544,7 @@ class AssetService
                 LEFT JOIN assets a ON a.id = ls.asset_id
                 LEFT JOIN items it ON a.asset_type = 'ITEM' AND it.id = a.reference_id
                 LEFT JOIN commodities cm ON a.asset_type = 'COMMODITY' AND cm.id = a.reference_id
-                WHERE ls.status IN ('PENDING', 'CLAIMED')
+                WHERE ls.status IN ('PENDING', 'CLAIMED', 'AVAILABLE')
                   AND (
                     o.manager_user_id = :user_id1 AND o.manager_role = :role1
                     OR ls.initiator_id = :user_id2 AND ls.initiator_role_context = :role2
@@ -1430,7 +1600,7 @@ class AssetService
                 LEFT JOIN assets a ON a.id = ls.asset_id
                 LEFT JOIN items it ON a.asset_type = 'ITEM' AND it.id = a.reference_id
                 LEFT JOIN commodities cm ON a.asset_type = 'COMMODITY' AND cm.id = a.reference_id
-                WHERE ls.status IN ('PENDING', 'CLAIMED')
+                WHERE ls.status IN ('PENDING', 'CLAIMED', 'AVAILABLE')
                 ORDER BY ls.created_at DESC";
 
         $stmt = $this->db->prepare($sql);

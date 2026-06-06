@@ -459,13 +459,39 @@ class OperationController extends Controller
                     case 'asset_confirm_availability':
                         $activeRole = trim((string)($_POST['role_context'] ?? ''));
                         $ownerRole  = $activeRole !== '' ? strtolower($activeRole) : null;
-                        $assetService->confirmSharedAvailabilityByOperation($operationId, $adminId, $ownerRole);
+                        $confirmedQty = isset($_POST['confirmed_quantity']) && $_POST['confirmed_quantity'] !== '' ? (float)$_POST['confirmed_quantity'] : null;
+                        $assetService->confirmSharedAvailabilityByOperation($operationId, $adminId, $ownerRole, $confirmedQty);
+                        break;
+
+                    case 'asset_update_request_quantity':
+                        $newQuantity = (float)($_POST['quantity'] ?? 0);
+                        if ($newQuantity <= 0) {
+                            throw new \RuntimeException('Quantity must be positive.');
+                        }
+                        $assetService->updateSharedRequestQuantity($operationId, $adminId, null, $newQuantity);
+                        break;
+
+                    case 'asset_cancel_shared_request':
+                        $latestLog = $assetService->getLatestWorkflowLog($operationId);
+                        if (!$latestLog || $latestLog['request_type'] !== 'SHARED_REQUEST') {
+                            throw new \RuntimeException('Not a shared request.');
+                        }
+                        $firstLog = $assetService->getFirstWorkflowLog($operationId, 'SHARED_REQUEST');
+                        // Determine if the current user is the requester or the owner
+                        $firstInitiatorRole = $firstLog['initiator_role_context'] ?? null;
+                        $firstTargetRole = $firstLog['target_role_context'] ?? null;
+                        if ((int)$firstLog['initiator_id'] === $adminId) {
+                            $assetService->cancelSharedRequestByRequester($operationId, $adminId, $firstInitiatorRole === '' ? null : $firstInitiatorRole);
+                        } else {
+                            $assetService->cancelSharedRequestByOwner($operationId, $adminId, $firstTargetRole === '' ? null : $firstTargetRole);
+                        }
                         break;
 
                     case 'asset_confirm_receipt_shared':
                         $activeRole    = trim((string)($_POST['role_context'] ?? ''));
                         $requesterRole = $activeRole !== '' ? strtolower($activeRole) : null;
-                        $assetService->confirmSharedReceiptByOperation($operationId, $adminId, $requesterRole, $locationType, $locationId);
+                        $useImmediately = isset($_POST['use_immediately']) && $_POST['use_immediately'] === '1';
+                        $assetService->confirmSharedReceiptByOperation($operationId, $adminId, $requesterRole, $useImmediately, $locationType, $locationId);
                         break;
 
                     default:

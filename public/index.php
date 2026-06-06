@@ -294,6 +294,10 @@ try {
         $controller = new \App\Controller\AssetController();
         $controller->toggleShare();
 
+    } elseif ($requestUri === '/assets/request') {
+        $controller = new \App\Controller\AssetController();
+        $controller->request();
+
     } elseif ($requestUri === '/assets/history') {
         $controller = new \App\Controller\AssetController();
         $controller->history(null);

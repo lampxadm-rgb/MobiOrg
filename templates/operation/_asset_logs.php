@@ -56,6 +56,10 @@ foreach ($assetLogs as $_al) {
 $sharedRequesterId   = (int)($firstSharedLog?->initiator_id ?? 0);
 $sharedRequesterRole = SystemRole::tryFrom((string)($firstSharedLog?->initiator_role_context ?? ''));
 
+// --- SHARED_REQUEST: is the current user the requester? ---
+$isSharedRequester = ($currentUserId === $sharedRequesterId)
+    || ($sharedRequesterRole && user_can($sharedRequesterRole));
+
 // --- DONATION: first log identifies the original donor ---
 $firstDonationLog = null;
 foreach ($assetLogs as $_al) {
@@ -322,7 +326,8 @@ $statusColors = [
                             <?php
                                         endif;
                                     else:
-                                        // All other workflow types: single deny button on the latest workflow log
+                                        // All other workflow types: deny button on the latest workflow log
+                                        // For SHARED_REQUEST, also show cancel request button
                                         if ($log->id === $workflowLog->id):
                             ?>
                                     <form method="post" action="/operation/manage" class="d-inline">
@@ -337,6 +342,21 @@ $statusColors = [
                                         </button>
                                     </form>
                             <?php
+                                            if ($workflowType === 'SHARED_REQUEST'):
+                            ?>
+                                    <form method="post" action="/operation/manage" class="d-inline ms-1">
+                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                        <input type="hidden" name="action" value="asset_cancel_shared_request">
+                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                                        <button type="submit" class="btn btn-sm btn-outline-warning"
+                                            data-confirm="<?= trans('assets.confirm_cancel_request') ?? 'Are you sure you want to cancel this request?' ?>" data-confirm-btn-class="btn-warning" data-confirm-btn-text="<?= trans('assets.cancel_request') ?? 'Cancel Request' ?>" data-confirm-title="<?= trans('assets.cancel_request') ?? 'Cancel Request' ?>">
+                                            <i class="bi bi-x-circle me-1"></i><?= trans('assets.cancel_request') ?? 'Cancel Request' ?>
+                                        </button>
+                                    </form>
+                            <?php
+                                            endif;
                                         endif;
                                     endif;
 
@@ -553,19 +573,50 @@ $statusColors = [
                                     </form>
                             <?php
                                 // ─────────────────────────────────────────────────────────
-                                // SHARED_REQUEST — PENDING (REQUEST row) → Confirm Available / Deny
+                                // SHARED_REQUEST — PENDING (REQUEST row)
                                 // ─────────────────────────────────────────────────────────
                                 elseif ($workflowType === 'SHARED_REQUEST' && $workflowStatus === 'PENDING'
-                                    && $logActionVal === 'REQUEST'
-                                    && $viewContext === 'role' && $hasActiveRole && ($isTarget || $hasTargetRole)):
+                                    && $logActionVal === 'REQUEST'):
+                                    // Requester: Cancel Request (personal or role context)
+                                    if ($isSharedRequester):
                             ?>
                                     <form method="post" action="/operation/manage" class="d-inline">
                                         <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                                         <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
-                                        <input type="hidden" name="action" value="asset_confirm_availability">
-                                        <input type="hidden" name="role_context" value="<?= htmlspecialchars((string)$activeRoleContext) ?>">
+                                        <input type="hidden" name="action" value="asset_cancel_shared_request">
                                         <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
                                         <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                                        <button type="submit" class="btn btn-sm btn-outline-warning"
+                                            data-confirm="<?= trans('assets.confirm_cancel_request') ?? 'Are you sure you want to cancel this request?' ?>" data-confirm-btn-class="btn-warning" data-confirm-btn-text="<?= trans('assets.cancel_request') ?? 'Cancel Request' ?>" data-confirm-title="<?= trans('assets.cancel_request') ?? 'Cancel Request' ?>">
+                                            <i class="bi bi-x-circle me-1"></i><?= trans('assets.cancel_request') ?? 'Cancel Request' ?>
+                                        </button>
+                                    </form>
+                            <?php
+                                    endif;
+                                    // Owner: Confirm Available (with optional quantity) + Deny
+                                    // Owner can be in role context (role hangar) or personal context (shared personal asset)
+                                    $isOwnerOfSharedAsset = ($viewContext === 'personal' && $currentUserId === $workflowTargetId)
+                                        || ($viewContext === 'role' && $hasActiveRole && ($isTarget || $hasTargetRole))
+                                        || ($viewContext === 'admin');
+                                    if ($isOwnerOfSharedAsset):
+                            ?>
+                                    <form method="post" action="/operation/manage" class="d-inline-flex gap-2 align-items-center flex-wrap">
+                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                        <input type="hidden" name="action" value="asset_confirm_availability">
+                                        <input type="hidden" name="role_context" value="<?= htmlspecialchars((string)($workflowLog->target_role_context ?? $activeRoleContext ?? '')) ?>">
+                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                                        <?php
+                                            // Get the asset for max quantity
+                                            $sharedAsset = null;
+                                            if ($firstSharedLog) {
+                                                $sharedAsset = (new \App\Service\AssetService())->getAssetById((int)$firstSharedLog->asset_id);
+                                            }
+                                            $maxQty = $sharedAsset ? (float)$sharedAsset->quantity : 999;
+                                            $stepQty = ($sharedAsset && $sharedAsset->asset_type === \App\Enum\AssetType::ITEM) ? '1' : '0.001';
+                                        ?>
+                                        <input type="number" name="confirmed_quantity" class="form-control form-control-sm" style="width:5rem;" min="<?= $stepQty === '1' ? '1' : '0.001' ?>" step="<?= $stepQty ?>" max="<?= htmlspecialchars((string)$maxQty) ?>" value="<?= htmlspecialchars((string)($firstSharedLog->quantity ?? 1)) ?>" title="<?= trans('assets.confirm_quantity') ?? 'Confirm quantity or leave empty' ?>">
                                         <button type="submit" class="btn btn-sm btn-primary">
                                             <span class="spinner-grow spinner-grow-sm me-1 d-none" aria-hidden="true"></span>
                                             <i class="bi bi-check-lg me-1"></i><?= trans('assets.confirm_available') ?>
@@ -583,37 +634,63 @@ $statusColors = [
                                         </button>
                                     </form>
                             <?php
+                                    endif;
                                 // ─────────────────────────────────────────────────────────
                                 // SHARED_REQUEST — AVAILABLE (APPROVE row) → Confirm Receipt
                                 // ─────────────────────────────────────────────────────────
                                 elseif ($workflowType === 'SHARED_REQUEST' && $workflowStatus === 'AVAILABLE'
                                     && $logActionVal === 'APPROVE'
-                                    && $viewContext === 'personal'
-                                    && ($currentUserId === $sharedRequesterId
-                                        || ($sharedRequesterRole && user_can($sharedRequesterRole)))):
+                                    && (($viewContext === 'personal' && $currentUserId === $sharedRequesterId)
+                                        || ($viewContext === 'role' && $hasActiveRole && $sharedRequesterRole && user_can($sharedRequesterRole))
+                                        || ($viewContext === 'admin'))):
                             ?>
-                                    <form method="post" action="/operation/manage" class="d-inline-flex gap-2 align-items-center flex-wrap">
+                                    <form method="post" action="/operation/manage" class="d-inline-flex gap-2 align-items-center flex-wrap" id="shared-receipt-form-<?= (int)$operation->id ?>">
                                         <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                                         <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
                                         <input type="hidden" name="action" value="asset_confirm_receipt_shared">
-                                        <input type="hidden" name="role_context" value="<?= htmlspecialchars((string)$activeRoleContext) ?>">
+                                        <input type="hidden" name="role_context" value="<?= htmlspecialchars((string)($sharedRequesterRole?->value ?? $activeRoleContext ?? '')) ?>">
                                         <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
                                         <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
-                                        <select name="location" class="form-select form-select-sm" style="width:auto;" required>
-                                            <option value=""><?= trans('assets.select_location') ?>…</option>
-                                            <?php foreach ((new \App\Service\UexService())->getLocations() as $loc): ?>
-                                                <option value="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>">
-                                                    [<?= htmlspecialchars($loc['group_label'] ?? ucfirst($loc['type'])) ?>]
-                                                    <?= htmlspecialchars($loc['name']) ?>
-                                                </option>
-                                            <?php endforeach; ?>
-                                        </select>
+                                        <input type="hidden" name="use_immediately" id="use_immediately_<?= (int)$operation->id ?>" value="0">
+
+                                        <div class="form-check form-switch me-2">
+                                            <input class="form-check-input" type="checkbox" role="switch" id="use_immediately_switch_<?= (int)$operation->id ?>" onchange="document.getElementById('use_immediately_<?= (int)$operation->id ?>').value = this.checked ? '1' : '0'; document.getElementById('location_select_<?= (int)$operation->id ?>').closest('.location-group').style.display = this.checked ? 'none' : '';">
+                                            <label class="form-check-label small" for="use_immediately_switch_<?= (int)$operation->id ?>"><?= trans('assets.use_immediately') ?? 'Use Immediately' ?></label>
+                                        </div>
+
+                                        <div class="location-group">
+                                            <select name="location" id="location_select_<?= (int)$operation->id ?>" class="form-select form-select-sm" style="width:auto;">
+                                                <option value=""><?= trans('assets.select_location') ?>…</option>
+                                                <?php foreach ((new \App\Service\UexService())->getLocations() as $loc): ?>
+                                                    <option value="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>">
+                                                        [<?= htmlspecialchars($loc['group_label'] ?? ucfirst($loc['type'])) ?>]
+                                                        <?= htmlspecialchars($loc['name']) ?>
+                                                    </option>
+                                                <?php endforeach; ?>
+                                            </select>
+                                        </div>
                                         <button type="submit" class="btn btn-sm btn-success">
                                             <span class="spinner-grow spinner-grow-sm me-1 d-none" aria-hidden="true"></span>
                                             <i class="bi bi-check2-all me-1"></i><?= trans('assets.confirm_receipt') ?>
                                         </button>
                                     </form>
                             <?php
+                                    // Requester: Cancel Request (also available in AVAILABLE phase)
+                                    if ($isSharedRequester):
+                            ?>
+                                    <form method="post" action="/operation/manage" class="d-inline ms-1">
+                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                        <input type="hidden" name="action" value="asset_cancel_shared_request">
+                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                                        <button type="submit" class="btn btn-sm btn-outline-warning"
+                                            data-confirm="<?= trans('assets.confirm_cancel_request') ?? 'Are you sure you want to cancel this request?' ?>" data-confirm-btn-class="btn-warning" data-confirm-btn-text="<?= trans('assets.cancel_request') ?? 'Cancel Request' ?>" data-confirm-title="<?= trans('assets.cancel_request') ?? 'Cancel Request' ?>">
+                                            <i class="bi bi-x-circle me-1"></i><?= trans('assets.cancel_request') ?? 'Cancel Request' ?>
+                                        </button>
+                                    </form>
+                            <?php
+                                    endif;
                                 endif;
                             else:
                                 // Not a workflow row or operation not pending

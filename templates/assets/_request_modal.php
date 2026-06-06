@@ -2,17 +2,18 @@
     <div class="modal-dialog">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title">Request Transfer</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                <h5 class="modal-title"><?= trans('assets.request_transfer') ?? 'Request Transfer' ?></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= trans('common.close') ?? 'Close' ?>"></button>
             </div>
-            <form hx-post="/assets/request" hx-target="body">
+            <form hx-post="/assets/request" hx-target="#modal-container">
                 <div class="modal-body">
+                    <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                     <input type="hidden" name="asset_id" value="<?= htmlspecialchars((string)$asset->id) ?>">
                     
                     <div class="mb-3">
-                        <label class="form-label">Request As</label>
+                        <label class="form-label"><?= trans('assets.request_as') ?? 'Request As' ?></label>
                         <select name="role_context" class="form-select">
-                            <option value="">Personal</option>
+                            <option value=""><?= trans('assets.personal') ?? 'Personal' ?></option>
                             <?php
                             $currentUser = (new \App\Service\AuthService())->getCurrentUser();
                             if ($currentUser) {
@@ -27,31 +28,41 @@
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label">Asset</label>
+                        <label class="form-label"><?= trans('assets.asset') ?? 'Asset' ?></label>
                         <input type="text" class="form-control" value="<?= htmlspecialchars($asset->reference_item?->name ?? $asset->reference_commodity?->name ?? 'Unknown') ?>" readonly>
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label">Quantity</label>
+                        <label class="form-label"><?= trans('assets.quantity') ?? 'Quantity' ?></label>
                         <?php $step = ($asset->asset_type === \App\Enum\AssetType::ITEM) ? '1' : '0.001'; ?>
                         <?php $min = ($asset->asset_type === \App\Enum\AssetType::ITEM) ? '1' : '0.001'; ?>
                         <input type="number" class="form-control" name="quantity" min="<?= $min ?>" step="<?= $step ?>" max="<?= htmlspecialchars((string)$asset->quantity) ?>" value="1" required>
-                        <small class="text-muted">Available: <?= htmlspecialchars((string)$asset->quantity) ?></small>
+                        <small class="text-muted"><?= trans('assets.available') ?? 'Available' ?>: <?= htmlspecialchars((string)$asset->quantity) ?></small>
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label">Request Note (Optional)</label>
+                        <label class="form-label"><?= trans('assets.request_note') ?? 'Request Note (Optional)' ?></label>
                         <input type="text" class="form-control" name="note" maxlength="255">
                     </div>
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('common.cancel') ?? 'Cancel' ?></button>
                     <button type="submit" class="btn btn-primary d-flex align-items-center gap-2">
-                        <span class="htmx-indicator spinner-grow spinner-grow-sm" role="status" aria-hidden="true"></span>
-                        Send Request
+                        <span class="spinner-grow spinner-grow-sm htmx-indicator" role="status" aria-hidden="true"></span>
+                        <?= trans('assets.send_request') ?? 'Send Request' ?>
                     </button>
                 </div>
             </form>
         </div>
     </div>
 </div>
+
+<script>
+(function(){
+    const modal = new bootstrap.Modal(document.getElementById('requestModal'));
+    modal.show();
+    document.getElementById('requestModal').addEventListener('hidden.bs.modal', function(){
+        document.getElementById('modal-container').innerHTML = '';
+    });
+})();
+</script>

@@ -268,8 +268,8 @@ class AssetController extends Controller
         if ($requesterRoleContext === '') $requesterRoleContext = null;
 
         try {
-            $this->assetService->requestAsset($assetId, $user->id, $requesterRoleContext, $quantity, $note ?: null);
-            $this->addFlash('success', 'Transfer request sent successfully.');
+            $operationId = $this->assetService->requestAsset($assetId, $user->id, $requesterRoleContext, $quantity, $note ?: null);
+            $this->addFlash('success', trans('assets.request_sent'));
         } catch (\Exception $e) {
             $this->addFlash('danger', 'Error sending request: ' . $e->getMessage());
         }

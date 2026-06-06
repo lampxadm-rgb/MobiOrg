@@ -1251,4 +1251,24 @@ class OperationService
 
         return $stmt->rowCount() > 0;
     }
+
+    /**
+     * Force update operation status regardless of current state.
+     * Used for workflow transitions where the operation may not be in PENDING state
+     * (e.g., cancelling a SHARED_REQUEST that has moved to AVAILABLE).
+     */
+    public function forceUpdateOperationStatus(int $operationId, OperationStatus $newStatus): bool
+    {
+        $stmt = $this->pdo->prepare(
+            "UPDATE operations
+             SET status = :newStatus, updated_at = CURRENT_TIMESTAMP
+             WHERE id = :id"
+        );
+        $stmt->execute([
+            ':newStatus' => $newStatus->value,
+            ':id'        => $operationId,
+        ]);
+
+        return $stmt->rowCount() > 0;
+    }
 }

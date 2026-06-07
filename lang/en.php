@@ -302,6 +302,17 @@ By continuing to browse, you accept the use of these operational cookies.',
       'completed' => 'Completed',
       'failed' => 'Failed',
     ],
+    'errors' => 
+    [
+      'invalid_operation' => 'Invalid operation selected.',
+      'invalid_amount' => 'Invalid amount.',
+      'event_not_participant' => 'You must be a participant in at least one linked event to add transactions to this operation.',
+      'event_movement_failed' => 'Unable to register event movement:',
+    ],
+    'messages' => 
+    [
+      'event_movement_success' => 'Event movement registered successfully.',
+    ],
   ],
   'operations' => 
   [

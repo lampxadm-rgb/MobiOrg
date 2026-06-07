@@ -8,6 +8,7 @@ enum OperationType: string
     case EXPENSE = 'EXPENSE';
     case DONATION = 'DONATION';
     case INCOME = 'INCOME';
+    case SALARY_PAYMENT = 'SALARY_PAYMENT';
     case ADMIN_ADJUSTMENT = 'ADMIN_ADJUSTMENT';
 
     case ASSET_DONATION = 'ASSET_DONATION';
@@ -17,6 +18,7 @@ enum OperationType: string
     case ASSET_REMOVAL = 'ASSET_REMOVAL';
 
     case EVENT = 'EVENT';
+    case EVENT_PAYMENT = 'EVENT_PAYMENT';
 
     public function label(): string
     {

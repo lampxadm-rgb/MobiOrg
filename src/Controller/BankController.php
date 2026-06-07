@@ -217,7 +217,7 @@ class BankController extends Controller
         }
 
         $user = $this->authService->getCurrentUser();
-        $pendingEventOperations = $this->operationService->getPendingEventOperationsForSelection();
+        $pendingEventOperations = $this->operationService->getPendingEventOperationsForUser($user->getId());
         $eventService = new \App\Service\EventService();
         $unassignedEvents = $eventService->getUnassignedEventsByCreatorOrParticipants($user->getId());
 
@@ -597,6 +597,7 @@ class BankController extends Controller
 
         $user = $this->authService->getCurrentUser();
         $isBanker = user_can(SystemRole::BANKER);
+        $isAdmin = user_can(SystemRole::ADMIN);
         $movementType = trim((string)($_POST['movement_type'] ?? 'profit'));
         $operationSelection = trim((string)($_POST['operation_selection'] ?? ''));
         $operationId = null;
@@ -604,7 +605,7 @@ class BankController extends Controller
         if ($operationSelection !== '' && $operationSelection !== 'new') {
             $operationId = (int)$operationSelection;
             if ($operationId <= 0) {
-                $this->addFlash('error', 'Invalid operation selected.');
+                $this->addFlash('error', trans('bank.errors.invalid_operation'));
                 return $this->redirect('/bank/events');
             }
         }
@@ -621,11 +622,35 @@ class BankController extends Controller
             : TransactionType::EVENT_PROFIT;
 
         if ($amount <= 0) {
-            $this->addFlash('error', 'Invalid amount.');
+            $this->addFlash('error', trans('bank.errors.invalid_amount'));
             return $this->redirect('/bank/events');
         }
 
         $eventId = !empty($_POST['event_id']) ? (int)$_POST['event_id'] : null;
+
+        // Permission check: verify user can add transactions to this EVENT operation
+        $eventService = new \App\Service\EventService();
+        if (!$isAdmin && !$isBanker) {
+            if ($operationId !== null && $operationId > 0) {
+                // Adding to an existing operation — check participation
+                if (!$eventService->canUserAddToEventOperation($user->getId(), $operationId)) {
+                    $this->addFlash('error', trans('bank.errors.event_not_participant'));
+                    return $this->redirect('/bank/events');
+                }
+            } elseif ($eventId !== null && $eventId > 0) {
+                // Creating new operation with a specific event — check participation in that event
+                if (!$eventService->isUserEventParticipant($eventId, $user->getId())) {
+                    $this->addFlash('error', trans('bank.errors.event_not_participant'));
+                    return $this->redirect('/bank/events');
+                }
+            } else {
+                // Creating new operation without a specific event — check sell_group participation
+                if (!$eventService->canUserAddToEventOperation($user->getId(), null)) {
+                    $this->addFlash('error', trans('bank.errors.event_not_participant'));
+                    return $this->redirect('/bank/events');
+                }
+            }
+        }
 
         // Check acting manager role.
         $actingManagerRole = null;
@@ -641,7 +666,6 @@ class BankController extends Controller
                 }
             }
         } elseif ($eventId !== null && $eventId > 0) {
-            $eventService = new \App\Service\EventService();
             $ev = $eventService->getEventById($eventId);
             if ($ev && (int)$ev['creator_id'] === $user->getId()) {
                 $evManagerRole = null;
@@ -676,13 +700,12 @@ class BankController extends Controller
             );
 
             if ($operationId === null && $eventId !== null && $eventId > 0) {
-                $eventService = new \App\Service\EventService();
                 $eventService->assignOperationToEvent($eventId, $createdOpId);
             }
 
-            $this->addFlash('success', 'Event movement registered successfully.');
+            $this->addFlash('success', trans('bank.messages.event_movement_success'));
         } catch (\Throwable $e) {
-            $this->addFlash('error', 'Unable to register event movement: ' . $e->getMessage());
+            $this->addFlash('error', trans('bank.errors.event_movement_failed') . ' ' . $e->getMessage());
         }
 
         return $this->redirect('/bank');

@@ -57,4 +57,16 @@ class SystemSettingService
         // Merge DB values over defaults
         return array_merge($defaults, $rows);
     }
+
+    public function getTaxPercentage(): float
+    {
+        return (float)$this->get('bank_transfer_tax_percentage', '0.5');
+    }
+
+    public function getBankCalculationMode(): Bool
+    {
+        $val = (bool)($this->get('bank_calculation_mode', '0'));
+        $val = $val === 0 ? false : true;
+        return $val;
+    }
 }

@@ -361,6 +361,27 @@ class EventService
         }
         return $participants;
     }
+
+    public function getFinalizedEventParticipants(int $eventId): array
+    {
+        $stmt = $this->db->prepare("
+            SELECT s.status, u.username, u.discord_nick, u.display_name, u.discord_name 
+            FROM discord_event_signups s 
+            JOIN users u ON s.user_id = u.id 
+            WHERE s.event_id = :eid AND s.status = :status
+            ORDER BY s.updated_at
+        ");
+        $stmt->execute(['eid' => $eventId, 'status' => \App\Enum\EventSubscriptionStatus::ACCEPTED->value]);
+        
+        $participants = [];
+        
+        foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $p) {
+            $name = $p['username'] ?: ($p['discord_nick'] ?: ($p['display_name'] ?: $p['discord_name']));
+            $participants[] = $name;
+        }
+        return $participants;
+    }
+    
     public function getGeneratedSquadsData(int $eventId): array
     {
         $stmtSq = $this->db->prepare("SELECT id, name FROM discord_event_squads WHERE event_id = ? ORDER BY id ASC");
@@ -545,7 +566,7 @@ class EventService
             SELECT DISTINCT e.id, e.name, e.start_time 
             FROM discord_events e
             JOIN discord_event_signups s ON e.id = s.event_id
-            WHERE e.sell_group = 0 AND e.operation_id IS NULL AND s.user_id = ?
+            WHERE e.sell_group = 0 AND e.operation_id IS NULL AND s.user_id = ? AND s.status IN ('accepted', 'maybe')
             ORDER BY e.start_time DESC
         ");
         $stmt->execute([$creatorId]);
@@ -558,13 +579,18 @@ class EventService
             SELECT DISTINCT e.id, e.name, e.start_time, e.sell_group, c.category as category_name
             FROM discord_events e
             JOIN discord_events_category c ON e.category = c.id
-            LEFT JOIN discord_event_signups s ON e.id = s.event_id
             WHERE (e.discord_event_id IS NOT NULL OR e.discord_message_id IS NOT NULL)
               AND e.operation_id IS NULL 
-              AND (e.creator_id = ? OR s.user_id = ?)
+              AND (
+                  e.creator_id = :uid
+                  OR EXISTS (
+                      SELECT 1 FROM discord_event_signups s
+                      WHERE s.event_id = e.id AND s.user_id = :uid2 AND s.status IN ('accepted', 'maybe')
+                  )
+              )
             ORDER BY e.start_time DESC
         ");
-        $stmt->execute([$userId, $userId]);
+        $stmt->execute([':uid' => $userId, ':uid2' => $userId]);
         return $stmt->fetchAll(\PDO::FETCH_ASSOC);
     }
 
@@ -843,7 +869,7 @@ class EventService
         // Find ended events not yet checked
         $stmt = $this->db->query("
             SELECT e.id, e.start_time, e.end_time, e.discord_channel_id, e.discord_message_id,
-                   c.allow_decline 
+                   c.allow_decline, c.allow_remove
             FROM discord_events e
             LEFT JOIN discord_events_category c ON e.category = c.id
             WHERE e.end_time < NOW() AND e.attendance_checked = 0
@@ -865,34 +891,60 @@ class EventService
 
             $min_minutes = $duration_minutes * ($thresholdPercent / 100);
 
-            // Identify users to demote
-            $stmt_to_decline = $this->db->prepare("
+            // Step 1: Promote present 'maybe' users to 'accepted'
+            $stmt_promote = $this->db->prepare("
+                UPDATE discord_event_signups
+                SET status = 'accepted'
+                WHERE event_id = :eid
+                AND status = 'maybe'
+                AND minutes_present >= :min_mins
+            ");
+            $stmt_promote->execute([
+                'eid' => $eventId,
+                'min_mins' => $min_minutes
+            ]);
+
+            // Step 2: Demote non-present users (accepted/maybe with insufficient attendance)
+            $stmt_to_demote = $this->db->prepare("
                 SELECT user_id 
                 FROM discord_event_signups 
                 WHERE event_id = :eid 
                 AND status IN ('accepted', 'maybe')
                 AND minutes_present < :min_mins
             ");
-            $stmt_to_decline->execute([
+            $stmt_to_demote->execute([
                 'eid' => $eventId,
                 'min_mins' => $min_minutes
             ]);
-            $users_to_decline = $stmt_to_decline->fetchAll(PDO::FETCH_COLUMN);
+            $users_to_demote = $stmt_to_demote->fetchAll(PDO::FETCH_COLUMN);
 
-            if (!empty($users_to_decline)) {
-                $placeholders = implode(',', array_fill(0, count($users_to_decline), '?'));
+            $users_to_delete = []; // Track physically deleted users for cleanup
+
+            if (!empty($users_to_demote)) {
+                $placeholders = implode(',', array_fill(0, count($users_to_demote), '?'));
                 $allow_decline = (bool)($event['allow_decline'] ?? true);
+                $allow_remove = (bool)($event['allow_remove'] ?? false);
 
                 if ($allow_decline) {
+                    // Set status to 'declined'
                     $stmt_upd = $this->db->prepare("UPDATE discord_event_signups SET status = 'declined' WHERE event_id = ? AND user_id IN ($placeholders)");
-                    $stmt_upd->execute(array_merge([$eventId], $users_to_decline));
+                    $stmt_upd->execute(array_merge([$eventId], $users_to_demote));
+                } elseif ($allow_remove) {
+                    // Set status to 'removed' (keep the record)
+                    $stmt_upd = $this->db->prepare("UPDATE discord_event_signups SET status = 'removed' WHERE event_id = ? AND user_id IN ($placeholders)");
+                    $stmt_upd->execute(array_merge([$eventId], $users_to_demote));
                 } else {
+                    // Extreme fallback: physically delete the record
                     $stmt_del = $this->db->prepare("DELETE FROM discord_event_signups WHERE event_id = ? AND user_id IN ($placeholders)");
-                    $stmt_del->execute(array_merge([$eventId], $users_to_decline));
+                    $stmt_del->execute(array_merge([$eventId], $users_to_demote));
+                    $users_to_delete = $users_to_demote;
                 }
 
+                // Step 3: Clean up assignments and squads for demoted users
+                // For declined/removed users, remove their assignments and squad memberships
+                // For deleted users, also remove (they no longer have signup records)
                 $stmt_del_assign = $this->db->prepare("DELETE FROM discord_event_assignments WHERE event_id = ? AND user_id IN ($placeholders)");
-                $stmt_del_assign->execute(array_merge([$eventId], $users_to_decline));
+                $stmt_del_assign->execute(array_merge([$eventId], $users_to_demote));
 
                 $stmt_del_squad = $this->db->prepare("
                     DELETE FROM discord_event_squad_members 
@@ -900,7 +952,7 @@ class EventService
                     WHERE discord_event_squad_members.squad_id = s.id 
                     AND s.event_id = ? AND discord_event_squad_members.user_id IN ($placeholders)
                 ");
-                $stmt_del_squad->execute(array_merge([$eventId], $users_to_decline));
+                $stmt_del_squad->execute(array_merge([$eventId], $users_to_demote));
 
                 $this->updatePublishedSquadsData($eventId);
                 $this->updatePublishedAssignmentsData($eventId);
@@ -956,5 +1008,63 @@ class EventService
         
         $ids = $stmt->fetchAll(\PDO::FETCH_COLUMN);
         return array_map('intval', $ids);
+    }
+    /**
+     * Check if a user can add a transaction to an EVENT operation.
+     *
+     * Rules:
+     * - Admin/Banker always allowed
+     * - If operation has linked events → user must have participated in at least one
+     * - If operation has NO linked events (generic org op) → user must have participated
+     *   in at least one sell_group event (unlinked)
+     * - If operationId is null (new operation) → user must have participated in at
+     *   least one sell_group event OR be creator/participant of unassigned events
+     *
+     * @param int $userId
+     * @param int|null $operationId Null means creating a new operation
+     * @return bool
+     */
+    public function canUserAddToEventOperation(int $userId, ?int $operationId = null): bool
+    {
+        // Admin and Banker always allowed
+        if (\user_can(\App\Enum\SystemRole::ADMIN) || \user_can(\App\Enum\SystemRole::BANKER)) {
+            return true;
+        }
+
+        $participatingEventIds = $this->getParticipatingEventIds($userId);
+
+        if ($operationId !== null && $operationId > 0) {
+            // Check against a specific existing operation
+            $linkedEvents = $this->getEventsByOperationId($operationId);
+
+            if (!empty($linkedEvents)) {
+                // Rule 1: Operation has linked events — user must have participated in at least one
+                $linkedEventIds = array_map('intval', array_column($linkedEvents, 'id'));
+                return !empty(array_intersect($participatingEventIds, $linkedEventIds));
+            } else {
+                // Rule 2: No linked events — generic org operation, check sell_group participation
+                $sellGroupEvents = $this->getEventsBySellGroup();
+                if ($sellGroupEvents === null || empty($sellGroupEvents)) {
+                    return false;
+                }
+                $sellGroupEventIds = array_map('intval', array_column($sellGroupEvents, 'id'));
+                return !empty(array_intersect($participatingEventIds, $sellGroupEventIds));
+            }
+        }
+
+        // Rule for new operation (operationId is null)
+        // User must have participated in at least one sell_group event
+        // OR be creator/participant of unassigned events
+        $sellGroupEvents = $this->getEventsBySellGroup();
+        if ($sellGroupEvents !== null && !empty($sellGroupEvents)) {
+            $sellGroupEventIds = array_map('intval', array_column($sellGroupEvents, 'id'));
+            if (!empty(array_intersect($participatingEventIds, $sellGroupEventIds))) {
+                return true;
+            }
+        }
+
+        // Also allow if user is creator/participant of unassigned events
+        $unassignedEvents = $this->getUnassignedEventsByCreatorOrParticipants($userId);
+        return !empty($unassignedEvents);
     }
 }

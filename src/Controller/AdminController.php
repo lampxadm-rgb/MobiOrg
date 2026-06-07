@@ -85,7 +85,8 @@ class AdminController extends Controller
     {
         $creditValue = $this->settingService->get('bank_credit_value', '1000');
         $taxPercentage = $this->settingService->get('bank_tax_percentage', '0');
-        $transferTaxPercentage = $this->settingService->get('bank_transfer_tax_percentage', '0.5');
+        // $transferTaxPercentage = $this->settingService->get('bank_transfer_tax_percentage', '0.5');
+        $transferTaxPercentage = $this->settingService->getTaxPercentage();
         $calculationMode = $this->settingService->get('bank_calculation_mode', '0');
 
         $this->render('admin/bank_settings', [

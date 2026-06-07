@@ -21,7 +21,8 @@ class TransactionService
 
     public function getTaxPercentage(): float
     {
-        return (float)($this->settingService->get('bank_transfer_tax_percentage', '0.5'));
+        // return (float)($this->settingService->get('bank_transfer_tax_percentage', '0.5'));
+        return (float)($this->settingService->getTaxPercentage());
     }
 
     public function getUserTransactions(int $userId): array

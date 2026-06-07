@@ -129,6 +129,57 @@ class OperationService
     }
 
     /**
+     * Get pending EVENT operations filtered by user participation.
+     *
+     * Only returns operations the user can add transactions to:
+     * - Admin/Banker sees all
+     * - For operations with linked events: user must have participated in at least one
+     * - For operations without linked events: user must have participated in at least one sell_group event
+     *
+     * @param int $userId
+     * @return array<int, array{id:int, created_at:string|null, created_by_username:string|null, tx_count:int}>
+     */
+    public function getPendingEventOperationsForUser(int $userId): array
+    {
+        $allOperations = $this->getPendingEventOperationsForSelection();
+
+        // Admin/Banker sees all
+        if (\user_can(SystemRole::ADMIN) || \user_can(SystemRole::BANKER)) {
+            return $allOperations;
+        }
+
+        $eventService = new \App\Service\EventService();
+        $participatingEventIds = $eventService->getParticipatingEventIds($userId);
+
+        // Get sell_group event IDs once for reuse
+        $sellGroupEvents = $eventService->getEventsBySellGroup();
+        $sellGroupEventIds = $sellGroupEvents
+            ? array_map('intval', array_column($sellGroupEvents, 'id'))
+            : [];
+
+        $filtered = [];
+        foreach ($allOperations as $op) {
+            $opId = (int)$op['id'];
+            $linkedEvents = $eventService->getEventsByOperationId($opId);
+
+            if (!empty($linkedEvents)) {
+                // Operation has linked events — user must have participated in at least one
+                $linkedEventIds = array_map('intval', array_column($linkedEvents, 'id'));
+                if (!empty(array_intersect($participatingEventIds, $linkedEventIds))) {
+                    $filtered[] = $op;
+                }
+            } else {
+                // No linked events — generic org operation, check sell_group participation
+                if (!empty($sellGroupEventIds) && !empty(array_intersect($participatingEventIds, $sellGroupEventIds))) {
+                    $filtered[] = $op;
+                }
+            }
+        }
+
+        return $filtered;
+    }
+
+    /**
      * @return array{id: int, operation: \App\Model\Operation, transactions: array<int, \App\Model\Transaction>}|null
      */
     public function getOperationDetailForViewer(int $operationId, int $viewerUserId, bool $canViewAll, array $viewerRoles): ?array
@@ -595,8 +646,13 @@ class OperationService
             
             $opStatus = $autoApproveBanker ? OperationStatus::COMPLETED->value : OperationStatus::PENDING->value;
             
-            $stmt = $this->pdo->prepare("INSERT INTO operations (type, status, created_by, description) VALUES (?, ?, ?, ?) RETURNING id");
-            $stmt->execute([$opType->value, $opStatus, $userId, $notes]);
+            // Bank operations destined to org always have manager_role = BANKER
+            // manager_user_id is set only when the first action identifies who the manager is
+            $managerRole = SystemRole::BANKER->value;
+            $managerUserId = $autoApproveBanker ? $userId : null;
+
+            $stmt = $this->pdo->prepare("INSERT INTO operations (type, status, created_by, description, manager_role, manager_user_id) VALUES (?, ?, ?, ?, ?, ?) RETURNING id");
+            $stmt->execute([$opType->value, $opStatus, $userId, $notes, $managerRole, $managerUserId]);
             $operationId = (int)$stmt->fetchColumn();
 
             $txStatus = $autoApproveBanker ? TransactionStatus::COMPLETED : TransactionStatus::PENDING;
@@ -662,8 +718,13 @@ class OperationService
                     throw new \RuntimeException('Selected operation is invalid or not accessible.');
                 }
             } else {
-                $stmt = $this->pdo->prepare("INSERT INTO operations (type, status, created_by, description) VALUES (?, ?, ?, ?) RETURNING id");
-                $stmt->execute([OperationType::EVENT->value, OperationStatus::PENDING->value, $userId, $notes]);
+                // EVENT operations: manager_role is always set (BANKER for generic org ops, or the acting role)
+                // manager_user_id is set only when the first action identifies who the manager is
+                $managerRole = $actingManagerRole ?? SystemRole::BANKER->value;
+                $managerUserId = ($actingManagerRole !== null) ? $userId : null;
+
+                $stmt = $this->pdo->prepare("INSERT INTO operations (type, status, created_by, description, manager_role, manager_user_id) VALUES (?, ?, ?, ?, ?, ?) RETURNING id");
+                $stmt->execute([OperationType::EVENT->value, OperationStatus::PENDING->value, $userId, $notes, $managerRole, $managerUserId]);
                 $operationId = (int)$stmt->fetchColumn();
             }
 
@@ -755,6 +816,13 @@ class OperationService
                     // For non-EVENT transactions (DONATION, PAYOUT, etc.), mark operation as COMPLETED
                     $stmtOp = $this->pdo->prepare("UPDATE operations SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?");
                     $stmtOp->execute([OperationStatus::COMPLETED->value, $operationId]);
+
+                    // Persist manager_user_id for bank operations if not already assigned
+                    // (manager_role is already set at creation time)
+                    $op = $this->getOperationById($operationId);
+                    if ($op && empty($op->manager_user_id)) {
+                        $this->updateOperationManagerInDb($operationId, $op->manager_role, $targetUserId);
+                    }
                 }
             }
 
@@ -889,6 +957,13 @@ class OperationService
                     $targetUserId,
                     $targetRole
                 );
+            }
+
+            // Persist manager_user_id for EVENT operations if not already assigned
+            // (manager_role is already set at creation time)
+            $op = $this->getOperationById($operationId);
+            if ($op && empty($op->manager_user_id)) {
+                $this->updateOperationManagerInDb($operationId, $op->manager_role, $targetUserId);
             }
 
             $this->pdo->commit();
@@ -1149,8 +1224,10 @@ class OperationService
         // 2. Fallback to dynamic legacy evaluation if columns are NULL
 
         // For asset operations, manager_role NULL means "any systemrole can handle it" — don't default to BANKER
+        // EVENT is in both bank and asset types — treat it as a bank type for manager resolution
         $assetTypes = \App\Enum\OperationType::getAssetTypes();
-        if (in_array($operation->type, $assetTypes, true)) {
+        $bankTypes = \App\Enum\OperationType::getBankTypes();
+        if (in_array($operation->type, $assetTypes, true) && !in_array($operation->type, $bankTypes, true)) {
             // Leave manager_role as NULL — no specific role manager for asset operations
             // The manager_user_id may still be set (e.g., the donor for a donation)
             if ($operation->manager_user_id !== null && empty($operation->manager_username)) {

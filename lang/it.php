@@ -302,6 +302,17 @@ return [
       'completed' => 'Completato',
       'failed' => 'Fallito',
     ],
+    'errors' => 
+    [
+      'invalid_operation' => 'Operazione selezionata non valida.',
+      'invalid_amount' => 'Importo non valido.',
+      'event_not_participant' => 'Devi essere partecipante di almeno un evento collegato per aggiungere transazioni a questa operazione.',
+      'event_movement_failed' => 'Impossibile registrare il movimento evento:',
+    ],
+    'messages' => 
+    [
+      'event_movement_success' => 'Movimento evento registrato con successo.',
+    ],
   ],
   'operations' => 
   [

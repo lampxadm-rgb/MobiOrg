@@ -19,8 +19,8 @@ if ($existingCount === 1) {
 <div class="container-fluid p-0">
     <div class="row g-4 justify-content-center">
         <div class="col-md-6">
-            <div class="card shadow-sm border-0 border-primary">
-                <div class="card-header bg-primary text-white">
+            <div class="card shadow-sm border-0 border-success" id="card_event_ui">
+                <div class="card-header bg-success text-white" id="card_header_event">
                     <h5 class="mb-0"><i class="bi bi-calendar-event me-2"></i>Register Event Movement</h5>
                 </div>
                 <div class="card-body">
@@ -81,6 +81,7 @@ if ($existingCount === 1) {
                             <div class="mb-3">
                                 <label class="form-label">Amount (aUEC)</label>
                                 <div class="input-group">
+                                    <span class="input-group-text text-success fw-bold" id="sign_display">+</span>
                                     <input type="text" inputmode="numeric" autocomplete="off" required class="form-control format-number" name="amount_visible" data-target="#amount_hidden" min="1">
                                     <input type="hidden" name="amount" id="amount_hidden">
                                     <span class="input-group-text">aUEC</span>
@@ -93,7 +94,7 @@ if ($existingCount === 1) {
                             </div>
 
                             <div class="d-grid">
-                                <button type="submit" class="btn btn-primary fw-bold">Submit Event Movement</button>
+                                <button type="submit" class="btn btn-success fw-bold" id="submit_btn_event">Submit Profit</button>
                             </div>
                         </div>
                     </form>
@@ -122,5 +123,35 @@ document.addEventListener('DOMContentLoaded', function () {
 
     selection.addEventListener('change', updateVisibility);
     updateVisibility();
+
+    // Dynamic color UI based on movement type
+    const profitRadio = document.getElementById('movement_profit');
+    const outgoRadio = document.getElementById('movement_outgo');
+    const signDisplay = document.getElementById('sign_display');
+    const cardHeader = document.getElementById('card_header_event');
+    const card = document.getElementById('card_event_ui');
+    const submitBtn = document.getElementById('submit_btn_event');
+
+    function updateMovementUI() {
+        if (profitRadio.checked) {
+            signDisplay.textContent = '+';
+            signDisplay.className = 'input-group-text text-success fw-bold';
+            cardHeader.className = 'card-header bg-success text-white';
+            card.className = 'card shadow-sm border-0 border-success';
+            submitBtn.className = 'btn btn-success fw-bold';
+            submitBtn.textContent = 'Submit Profit';
+        } else if (outgoRadio.checked) {
+            signDisplay.textContent = '-';
+            signDisplay.className = 'input-group-text text-danger fw-bold';
+            cardHeader.className = 'card-header bg-danger text-white';
+            card.className = 'card shadow-sm border-0 border-danger';
+            submitBtn.className = 'btn btn-danger fw-bold';
+            submitBtn.textContent = 'Submit Expense';
+        }
+    }
+
+    profitRadio.addEventListener('change', updateMovementUI);
+    outgoRadio.addEventListener('change', updateMovementUI);
+    updateMovementUI();
 });
 </script>

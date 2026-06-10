@@ -84,21 +84,35 @@ class RoleService
 
     /**
      * Check if a list of user roles contains a specific System Role
-     * @param array $userRoles raw roles array from User model
+     * @param array $userRoles raw roles array from User model (decoded JSON)
+     *
+     * Handles two formats of discord_roles:
+     * - Object format: [{"id": "123", "name": "Admin"}, ...]
+     * - String format: ["123", "456", ...]
      */
     public function hasSystemRole(array $userRoles, SystemRole $targetRole): bool
     {
         $this->loadMappings();
 
         foreach ($userRoles as $role) {
-            $rid = is_array($role) ? ($role['id'] ?? '') : ($role->id ?? '');
+            if (is_array($role)) {
+                // Object format: {"id": "123", "name": "Admin"} — id may be int or string in JSON
+                $rid = (string)($role['id'] ?? '');
+            } elseif (is_string($role)) {
+                // String format: "123" (plain role ID)
+                $rid = $role;
+            } elseif (is_object($role)) {
+                $rid = (string)($role->id ?? '');
+            } else {
+                continue;
+            }
             if (!$rid) continue;
 
             // Check Owner Bypass (Legacy)
-/*            if ($rid === 'DISCORD_OWNER' && $targetRole === SystemRole::ADMIN) {
+            if ($rid === 'DISCORD_OWNER' && $targetRole === SystemRole::ADMIN) {
                 return true;
             }
-RIATTIVARE DOPO TEST */
+
             if (isset($this->roleMap[$rid])) {
                 $mappedRole = SystemRole::tryFrom($this->roleMap[$rid]);
                 if ($mappedRole === $targetRole) {
@@ -167,31 +181,62 @@ RIATTIVARE DOPO TEST */
 
     public function getUsersByRole(SystemRole $role): array
     {
-        $roleId = $this->getDiscordRoleId($role);
-        
-        if (!$roleId) {
+        // A system role may map to multiple Discord role IDs (e.g. UNIT_ROLE has one per squad).
+        // Use getRolesBySystemRole() to get ALL mapped Discord role IDs.
+        $roleMappings = $this->getRolesBySystemRole($role);
+
+        if (empty($roleMappings)) {
             return [];
         }
 
-        // The discord bot often saves IDs as integers, but occasionally as strings.
-        // We match both formats against the JSONB array.
-        $sql = "
-            SELECT id, username FROM users 
-            WHERE locked = false 
-            AND (
-                discord_roles @> CAST(? AS jsonb)
-                OR 
-                discord_roles @> CAST(? AS jsonb)
-            )
-        ";
+        // The discord_roles column stores data in two possible formats:
+        // 1. Object format (from Bot sync): [{"id": "123", "name": "Admin"}, ...]
+        // 2. String format (from Discord OAuth): ["123", "456", ...]
+        //
+        // We must match BOTH formats using PostgreSQL JSONB @> operator:
+        // - Object format: discord_roles @> '[{"id": "123"}]'
+        // - String format:  discord_roles @> '"123"' (array contains the string element)
+        //
+        // Additionally, Discord role IDs are sometimes stored as integers in the
+        // object format, so we also check numeric variants.
 
-        $strJson = '[{"id": "' . $roleId . '"}]';
-        // if $roleId is strictly numeric, we generate an unquoted numeric json snippet too
-        $numJson = is_numeric($roleId) ? '[{"id": ' . $roleId . '}]' : $strJson;
+        $conditions = [];
+        $params = [];
+
+        foreach ($roleMappings as $roleMapping) {
+            $roleId = (string)($roleMapping['role_id'] ?? '');
+            if ($roleId === '') {
+                continue;
+            }
+
+            // Object format with string id
+            $conditions[] = '(discord_roles @> CAST(? AS jsonb) OR discord_roles @> CAST(? AS jsonb) OR discord_roles @> CAST(? AS jsonb))';
+            $params[] = '[{"id": "' . $roleId . '"}]';
+
+            // Object format with numeric id (if roleId is numeric)
+            if (is_numeric($roleId)) {
+                $params[] = '[{"id": ' . $roleId . '}]';
+            } else {
+                $params[] = '[{"id": "' . $roleId . '"}]'; // fallback, same as string
+            }
+
+            // String format: plain array of role ID strings
+            $params[] = '"' . $roleId . '"';
+        }
+
+        if (empty($conditions)) {
+            return [];
+        }
+
+        $whereClause = implode(' OR ', $conditions);
+
+        $sql = "SELECT id, username FROM users 
+                WHERE locked = false 
+                AND ($whereClause)";
 
         $db = Database::getInstance()->getConnection();
         $stmt = $db->prepare($sql);
-        $stmt->execute([$strJson, $numJson]);
+        $stmt->execute($params);
         
         return $stmt->fetchAll(\PDO::FETCH_ASSOC);
     }
@@ -261,11 +306,19 @@ RIATTIVARE DOPO TEST */
             return null;
         }
         $userRoleIds = [];
+        // Parse discord_roles which can be in two formats:
+        // 1. Object format: [{"id": "123", "name": "Admin"}, ...]
+        // 2. String format: ["123", "456", ...]
         $userRoles = json_decode($userRolesJson, true) ?: [];
         foreach ($userRoles as $role) {
-            $rid = $role['id'] ?? '';
+            if (is_array($role)) {
+                $rid = (string)($role['id'] ?? '');
+            } else {
+                // Plain string format — the role IS the ID
+                $rid = (string)$role;
+            }
             if ($rid !== '') {
-                $userRoleIds[] = (string)$rid;
+                $userRoleIds[] = $rid;
             }
         }
         if (empty($userRoleIds)) {
@@ -305,30 +358,44 @@ RIATTIVARE DOPO TEST */
             $unitDiscordRoleId = (string)($unitRole['role_id']);
             $unitRoleName = $unitRole['name'] ?? '';
 
-            // Build JSON snippets for matching both string and numeric ID formats
-            $strJson = '[{"id": "' . $unitDiscordRoleId . '"}]';
-            $numJson = is_numeric($unitDiscordRoleId) ? '[{"id": ' . $unitDiscordRoleId . '}]' : $strJson;
+            // Build JSON snippets for matching all discord_roles formats:
+            // - Object format with string id: [{"id": "123"}]
+            // - Object format with numeric id: [{"id": 123}]
+            // - String format: "123"
+            $unitConditions = [];
+            $unitParams = [];
+            $unitConditions[] = '(discord_roles @> CAST(? AS jsonb) OR discord_roles @> CAST(? AS jsonb) OR discord_roles @> CAST(? AS jsonb))';
+            $unitParams[] = '[{"id": "' . $unitDiscordRoleId . '"}]';
+            if (is_numeric($unitDiscordRoleId)) {
+                $unitParams[] = '[{"id": ' . $unitDiscordRoleId . '}]';
+            } else {
+                $unitParams[] = '[{"id": "' . $unitDiscordRoleId . '"}]';
+            }
+            $unitParams[] = '"' . $unitDiscordRoleId . '"';
 
-            // Build captain role matching conditions
+            // Build captain role matching conditions (same three-format approach)
             $captainConditions = [];
             $captainParams = [];
             foreach ($captainDiscordRoleIds as $capRoleId) {
-                $capStrJson = '[{"id": "' . $capRoleId . '"}]';
-                $capNumJson = is_numeric($capRoleId) ? '[{"id": ' . $capRoleId . '}]' : $capStrJson;
-                $captainConditions[] = '(discord_roles @> CAST(? AS jsonb) OR discord_roles @> CAST(? AS jsonb))';
-                $captainParams[] = $capStrJson;
-                $captainParams[] = $capNumJson;
+                $captainConditions[] = '(discord_roles @> CAST(? AS jsonb) OR discord_roles @> CAST(? AS jsonb) OR discord_roles @> CAST(? AS jsonb))';
+                $captainParams[] = '[{"id": "' . $capRoleId . '"}]';
+                if (is_numeric($capRoleId)) {
+                    $captainParams[] = '[{"id": ' . $capRoleId . '}]';
+                } else {
+                    $captainParams[] = '[{"id": "' . $capRoleId . '"}]';
+                }
+                $captainParams[] = '"' . $capRoleId . '"';
             }
             $captainWhere = implode(' OR ', $captainConditions);
 
             $sql = "SELECT id, username FROM users
                     WHERE locked = false
                     AND id != ?
-                    AND (discord_roles @> CAST(? AS jsonb) OR discord_roles @> CAST(? AS jsonb))
+                    AND (" . implode(' AND ', $unitConditions) . ")
                     AND ($captainWhere)
                     LIMIT 1";
 
-            $params = array_merge([$userId, $strJson, $numJson], $captainParams);
+            $params = array_merge([$userId], $unitParams, $captainParams);
             $stmt = $db->prepare($sql);
             $stmt->execute($params);
             $captain = $stmt->fetch(\PDO::FETCH_ASSOC);

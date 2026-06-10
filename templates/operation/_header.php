@@ -7,6 +7,7 @@
  * @var bool $isPendingOp
  * @var bool $canDelete
  * @var string $managerRole
+ * @var string|null $viewContext  Role context from URL path (null=personal, 'admin'|'banker'|'captain'|'merchant')
  */
 
 use App\Enum\OperationType;
@@ -17,6 +18,10 @@ $statusColors = [
     'COMPLETED' => 'bg-success',
     'CANCELLED' => 'bg-secondary',
 ];
+
+$viewContext = $viewContext ?? null;
+// Show delete operation button only in admin context
+$showDeleteOperation = $canDelete && ($viewContext === 'admin');
 ?>
 <div class="card shadow-sm border-0 mb-4 <?= $isPendingOp ? 'border-warning' : '' ?>">
     <div class="card-header d-flex justify-content-between align-items-center">
@@ -28,7 +33,7 @@ $statusColors = [
             <span class="badge <?= $statusColors[$operation->status] ?? 'bg-secondary' ?>">
                 <?= htmlspecialchars(OperationStatus::from($operation->status)->label()) ?>
             </span>
-            <?php if ($canDelete): ?>
+            <?php if ($showDeleteOperation): ?>
                 <button type="button" class="btn btn-sm btn-danger" data-bs-toggle="modal" data-bs-target="#deleteOperationModal">
                     <i class="bi bi-trash me-1"></i><?= trans('operations.delete') ?>
                 </button>
@@ -61,7 +66,11 @@ $statusColors = [
             <div class="col-md-3">
                 <small class="text-muted d-block"><?= trans('operations.manager') ?></small>
                 <span class="badge bg-primary">
-                    <?= htmlspecialchars(strtoupper($operation->manager_role ?? 'Personal')) ?>
+                    <?php
+                    $displayRole = $operation->manager_role ?? 'Personal';
+                    if ($displayRole === 'unit_role') $displayRole = 'Personal';
+                    ?>
+                    <?= htmlspecialchars(strtoupper($displayRole)) ?>
                     <?php if (!empty($operation->manager_username)): ?>
                         - <?= htmlspecialchars($operation->manager_username) ?>
                     <?php endif; ?>
@@ -71,6 +80,13 @@ $statusColors = [
             <div class="col-12 mt-2">
                 <small class="text-muted d-block"><?= trans('common.description') ?></small>
                 <span><?= nl2br(htmlspecialchars($operation->description)) ?></span>
+            </div>
+            <?php endif; ?>
+            <?php if (!empty($operation->source_operation_id)): ?>
+            <div class="col-12 mt-2">
+                <a href="<?= htmlspecialchars($operationPath ?? '/bank/operation') ?>?id=<?= (int)$operation->source_operation_id ?>" class="btn btn-sm btn-outline-info">
+                    <i class="bi bi-box-seam me-1"></i> <?= trans('operations.view_source_operation') ?> #<?= (int)$operation->source_operation_id ?>
+                </a>
             </div>
             <?php endif; ?>
         </div>

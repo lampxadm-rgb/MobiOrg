@@ -121,6 +121,22 @@ $hasActiveRole = $activeRoleContext !== null
     && SystemRole::tryFrom($activeRoleContext)
     && user_can(SystemRole::from($activeRoleContext));
 
+// --- Source asset location (for pre-selecting in confirm receipt forms) ---
+$sourceAsset = null;
+$sourceAssetLocationValue = null; // e.g. "CITY-5" or "STATION-12"
+$sourceAssetLocationName = null;  // e.g. "Lorville" or "Port Olisar"
+if ($firstTransferLog?->asset_id) {
+    $sourceAsset = (new \App\Service\AssetService())->getAssetById((int)$firstTransferLog->asset_id);
+} elseif ($firstDonationLog?->asset_id) {
+    $sourceAsset = (new \App\Service\AssetService())->getAssetById((int)$firstDonationLog->asset_id);
+} elseif ($firstSharedLog?->asset_id) {
+    $sourceAsset = (new \App\Service\AssetService())->getAssetById((int)$firstSharedLog->asset_id);
+}
+if ($sourceAsset && $sourceAsset->location_type && $sourceAsset->location_id) {
+    $sourceAssetLocationValue = $sourceAsset->location_type . '-' . $sourceAsset->location_id;
+    $sourceAssetLocationName = (new \App\Service\UexService())->getLocationName($sourceAsset->location_type, $sourceAsset->location_id);
+}
+
 $showActionsCol = $isPendingOp && $canManageAsset;
 
 $actionColors = [
@@ -450,10 +466,14 @@ $statusColors = [
                                         <input type="hidden" name="action" value="asset_confirm_transfer">
                                         <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
                                         <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
-                                        <select name="location" class="form-select form-select-sm" style="width:auto;" required>
+                                        <select name="location" class="form-select form-select-sm" style="width:auto;">
+                                            <?php if ($sourceAssetLocationValue): ?>
+                                            <option value=""><?= trans('assets.same_as_source') ?> (<?= htmlspecialchars($sourceAssetLocationName ?? '') ?>)</option>
+                                            <?php else: ?>
                                             <option value=""><?= trans('assets.select_location') ?>…</option>
+                                            <?php endif; ?>
                                             <?php foreach ((new \App\Service\UexService())->getLocations() as $loc): ?>
-                                                <option value="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>">
+                                                <option value="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>" <?= ($sourceAssetLocationValue === $loc['type'] . '-' . $loc['id']) ? 'selected' : '' ?>>
                                                     [<?= htmlspecialchars($loc['group_label'] ?? ucfirst($loc['type'])) ?>]
                                                     <?= htmlspecialchars($loc['name']) ?>
                                                 </option>
@@ -557,10 +577,14 @@ $statusColors = [
                                         <input type="hidden" name="action" value="asset_confirm_transfer">
                                         <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
                                         <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
-                                        <select name="location" class="form-select form-select-sm" style="width:auto;" required>
+                                        <select name="location" class="form-select form-select-sm" style="width:auto;">
+                                            <?php if ($sourceAssetLocationValue): ?>
+                                            <option value=""><?= trans('assets.same_as_source') ?> (<?= htmlspecialchars($sourceAssetLocationName ?? '') ?>)</option>
+                                            <?php else: ?>
                                             <option value=""><?= trans('assets.select_location') ?>…</option>
+                                            <?php endif; ?>
                                             <?php foreach ((new \App\Service\UexService())->getLocations() as $loc): ?>
-                                                <option value="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>">
+                                                <option value="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>" <?= ($sourceAssetLocationValue === $loc['type'] . '-' . $loc['id']) ? 'selected' : '' ?>>
                                                     [<?= htmlspecialchars($loc['group_label'] ?? ucfirst($loc['type'])) ?>]
                                                     <?= htmlspecialchars($loc['name']) ?>
                                                 </option>
@@ -654,15 +678,19 @@ $statusColors = [
                                         <input type="hidden" name="use_immediately" id="use_immediately_<?= (int)$operation->id ?>" value="0">
 
                                         <div class="form-check form-switch me-2">
-                                            <input class="form-check-input" type="checkbox" role="switch" id="use_immediately_switch_<?= (int)$operation->id ?>" onchange="document.getElementById('use_immediately_<?= (int)$operation->id ?>').value = this.checked ? '1' : '0'; document.getElementById('location_select_<?= (int)$operation->id ?>').closest('.location-group').style.display = this.checked ? 'none' : '';">
+                                            <input class="form-check-input" type="checkbox" role="switch" id="use_immediately_switch_<?= (int)$operation->id ?>" onchange="var locSelect = document.getElementById('location_select_<?= (int)$operation->id ?>'); document.getElementById('use_immediately_<?= (int)$operation->id ?>').value = this.checked ? '1' : '0'; locSelect.closest('.location-group').style.display = this.checked ? 'none' : '';">
                                             <label class="form-check-label small" for="use_immediately_switch_<?= (int)$operation->id ?>"><?= trans('assets.use_immediately') ?? 'Use Immediately' ?></label>
                                         </div>
 
                                         <div class="location-group">
-                                            <select name="location" id="location_select_<?= (int)$operation->id ?>" class="form-select form-select-sm" style="width:auto;" required>
+                                            <select name="location" id="location_select_<?= (int)$operation->id ?>" class="form-select form-select-sm" style="width:auto;">
+                                                <?php if ($sourceAssetLocationValue): ?>
+                                                <option value=""><?= trans('assets.same_as_source') ?> (<?= htmlspecialchars($sourceAssetLocationName ?? '') ?>)</option>
+                                                <?php else: ?>
                                                 <option value=""><?= trans('assets.select_location') ?>…</option>
+                                                <?php endif; ?>
                                                 <?php foreach ((new \App\Service\UexService())->getLocations() as $loc): ?>
-                                                    <option value="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>">
+                                                    <option value="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>" <?= ($sourceAssetLocationValue === $loc['type'] . '-' . $loc['id']) ? 'selected' : '' ?>>
                                                         [<?= htmlspecialchars($loc['group_label'] ?? ucfirst($loc['type'])) ?>]
                                                         <?= htmlspecialchars($loc['name']) ?>
                                                     </option>
@@ -674,22 +702,6 @@ $statusColors = [
                                             <i class="bi bi-check2-all me-1"></i><?= trans('assets.confirm_receipt') ?>
                                         </button>
                                     </form>
-                                    <script>
-                                    (function() {
-                                        const form = document.getElementById('shared-receipt-form-<?= (int)$operation->id ?>');
-                                        const switchEl = document.getElementById('use_immediately_switch_<?= (int)$operation->id ?>');
-                                        const locationSelect = document.getElementById('location_select_<?= (int)$operation->id ?>');
-                                        if (form && switchEl && locationSelect) {
-                                            form.addEventListener('submit', function(e) {
-                                                if (!switchEl.checked && !locationSelect.value) {
-                                                    e.preventDefault();
-                                                    alert('<?= trans('assets.select_location_required') ?? 'Please select a location or choose Use Immediately.' ?>');
-                                                    return false;
-                                                }
-                                            });
-                                        }
-                                    })();
-                                    </script>
                             <?php
                                     // Requester: Cancel Request (also available in AVAILABLE phase)
                                     if ($isSharedRequester):

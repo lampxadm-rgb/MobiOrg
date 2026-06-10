@@ -422,9 +422,43 @@ try {
     } elseif ($requestUri === '/bank/transfer') { // Endpoint generico per trasferimenti (usato da banker e merchant)
         $controller = new \App\Controller\BankController();
         $controller->transferFunds();
+
+    } elseif ($requestUri === '/bank/calculate-event-payment') {
+        $controller = new \App\Controller\BankController();
+        $controller->calculateEventPayment();
+
+    } elseif ($requestUri === '/bank/create-event-payment') {
+        $controller = new \App\Controller\BankController();
+        $controller->createEventPayment();
+
+    } elseif ($requestUri === '/bank/banker/salary-payment') {
+        $controller = new \App\Controller\BankController();
+        $controller->salaryPayment();
+
+    } elseif ($requestUri === '/bank/banker/salary-payment/create') {
+        $controller = new \App\Controller\BankController();
+        $controller->createSalaryPayment();
+
+    } elseif ($requestUri === '/bank/salary-payment') {
+        /** @deprecated Use /bank/banker/salary-payment instead. Remove after 2026-09. */
+        header('Location: /bank/banker/salary-payment', true, 301);
+        exit;
+
+    } elseif ($requestUri === '/bank/salary-payment/create') {
+        /** @deprecated Use /bank/banker/salary-payment/create instead. Remove after 2026-09. */
+        header('Location: /bank/banker/salary-payment/create', true, 301);
+        exit;
     
     // --- SHOW OPERATION ---
-    } elseif ($requestUri === '/operation' || preg_match('#^/bank(?:/admin|/banker|/captain|/merchant)?/operation$#', $requestUri)) {
+    } elseif ($requestUri === '/bank/operation') {
+        $controller = new \App\Controller\BankController();
+        $controller->operation();
+
+    } elseif (preg_match('#^/bank/(admin|banker|captain|merchant)/operation$#', $requestUri, $matches)) {
+        $controller = new \App\Controller\BankController();
+        $controller->operation($matches[1]);
+
+    } elseif ($requestUri === '/operation') {
         $controller = new \App\Controller\OperationController();
         $controller->show();
 

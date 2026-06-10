@@ -5,6 +5,7 @@ namespace App\Controller;
 use App\Core\Controller;
 use App\Service\AuthService;
 use App\Service\TransactionService;
+use App\Service\PaymentService;
 use App\Enum\TransactionType;
 use App\Enum\TransactionStatus;
 use App\Enum\SystemRole;
@@ -653,21 +654,36 @@ class BankController extends Controller
         }
 
         // Check acting manager role.
+        // Logic:
+        //   - Existing operation: inherit its manager_role/manager_user_id
+        //   - Event with category roles:
+        //     - UNIT_ROLE → actingManagerRole=null (Personal), managerUserId=creator
+        //     - Other roles  → actingManagerRole=role, managerUserId=creator
+        //   - Event with empty category (org event) → actingManagerRole=banker, managerUserId=null
+        //   - No specific event (sell_group) → actingManagerRole=banker, managerUserId=null
         $actingManagerRole = null;
         $managerUserId = null;
         
         if ($operationId !== null && $operationId > 0) {
             $op = $this->operationService->getOperationById($operationId);
-            if ($op && $op->manager_user_id === $user->getId() && !empty($op->manager_role) && $op->manager_role !== SystemRole::UNIT_ROLE->value) {
-                // Determine if user has the actual role they are registered as manager for
-                $roleEnum = SystemRole::tryFrom($op->manager_role);
-                if ($roleEnum && user_can($roleEnum)) {
+            if ($op) {
+                if (!empty($op->manager_role)) {
+                    // Inherit from existing operation (non-UNIT_ROLE).
+                    // Always set the manager role for the operation context (determines who manages it),
+                    // regardless of whether the current user has that role.
+                    // The initiator_role_context on the transaction will be set correctly in the service
+                    // based on whether the user actually has the role.
                     $actingManagerRole = $op->manager_role;
+                    $managerUserId = $op->manager_user_id;
+                } elseif ($op->manager_user_id !== null) {
+                    // UNIT_ROLE (Personal): manager_role is NULL, inherit manager_user_id
+                    $actingManagerRole = null;
+                    $managerUserId = $op->manager_user_id;
                 }
             }
         } elseif ($eventId !== null && $eventId > 0) {
             $ev = $eventService->getEventById($eventId);
-            if ($ev && (int)$ev['creator_id'] === $user->getId()) {
+            if ($ev) {
                 $evManagerRole = null;
                 if (!empty($ev['category_roles'])) {
                     $decoded = json_decode($ev['category_roles'], true);
@@ -675,18 +691,32 @@ class BankController extends Controller
                         $evManagerRole = strtolower(trim($decoded[0]));
                     }
                 }
-                if ($evManagerRole && $evManagerRole !== SystemRole::UNIT_ROLE->value) {
+
+                if (empty($evManagerRole)) {
+                    // Empty category → org event, manager is BANKER with no specific user
+                    $actingManagerRole = SystemRole::BANKER->value;
+                    $managerUserId = null;
+                } elseif ($evManagerRole === SystemRole::UNIT_ROLE->value) {
+                    // UNIT_ROLE → Personal, manager_role stays null in DB
+                    $actingManagerRole = null;
+                    $managerUserId = (int)$ev['creator_id'];
+                } else {
+                    // Other roles → manager_role is always set from the event category,
+                    // but the user must have the required role to act as that role's initiator.
+                    // If the user lacks the role, they can still create the transaction (as a participant)
+                    // but their initiator_role_context will be null (personal context).
                     $roleEnum = SystemRole::tryFrom($evManagerRole);
-                    if ($roleEnum && user_can($roleEnum)) {
+                    if ($roleEnum) {
+                        // Always set the manager role for the operation (determines who manages it)
                         $actingManagerRole = $evManagerRole;
+                        $managerUserId = (int)$ev['creator_id'];
                     }
                 }
             }
         } else {
-            // Generic operation with no specific event bound. 
-            if (user_can(SystemRole::BANKER)) {
-                $actingManagerRole = SystemRole::BANKER->value;
-            }
+            // Generic operation with no specific event bound (sell_group) → BANKER
+            $actingManagerRole = SystemRole::BANKER->value;
+            $managerUserId = null;
         }
 
         try {
@@ -696,7 +726,8 @@ class BankController extends Controller
                 $amount,
                 $notes,
                 $actingManagerRole,
-                $operationId
+                $operationId,
+                $managerUserId
             );
 
             if ($operationId === null && $eventId !== null && $eventId > 0) {
@@ -708,7 +739,7 @@ class BankController extends Controller
             $this->addFlash('error', trans('bank.errors.event_movement_failed') . ' ' . $e->getMessage());
         }
 
-        return $this->redirect('/bank');
+        return $this->redirect('/bank/events');
     }
 
     public function manageTransaction()
@@ -745,9 +776,6 @@ class BankController extends Controller
                     try {
                         $this->operationService->deleteTransactionAndOperation($transactionId);
                         $this->addFlash('success', $isBanker ? 'Transaction deleted.' : 'Transaction cancelled.');
-                            if ($isCreator && $isPending && !$isBanker) {
-                                $redirectAfterAction = '/bank';
-                            }
                     } catch (\Exception $e) {
                         $this->addFlash('error', 'Error: ' . $e->getMessage());
                     }
@@ -883,5 +911,265 @@ class BankController extends Controller
             $this->addFlash('error', 'Transfer failed: ' . $e->getMessage());
             return $this->redirect($errorUrl);
         }
+    }
+
+    /**
+     * GET /bank/calculate-event-payment?operation_id=X
+     * HTMX partial — calculates and previews event payment distribution.
+     */
+    public function calculateEventPayment()
+    {
+        if (!$this->authService->isAuthenticated()) {
+            return $this->redirect('/');
+        }
+        if (!user_can(SystemRole::BANKER) && !user_can(SystemRole::ADMIN)) {
+            $this->addFlash('error', trans('bank.errors.unauthorized'));
+            return $this->redirect('/bank');
+        }
+
+        $operationId = (int)($_GET['operation_id'] ?? 0);
+        if ($operationId <= 0) {
+            $this->addFlash('error', trans('bank.errors.invalid_operation'));
+            return $this->redirect('/bank');
+        }
+
+        $paymentService = new PaymentService();
+
+        // Check if a payment operation already exists for this EVENT operation
+        $existingPaymentId = $paymentService->getExistingPaymentOperationId($operationId);
+        if ($existingPaymentId !== null) {
+            $this->addFlash('info', trans('operations.payment_already_exists'));
+            // Preserve role context from referer
+            $refererPath = (string)parse_url((string)($_SERVER['HTTP_REFERER'] ?? ''), PHP_URL_PATH);
+            $operationPath = '/bank/operation';
+            if (preg_match('#^/bank/(admin|banker|captain|merchant)/operation#', $refererPath, $roleMatch)) {
+                $operationPath = '/bank/' . $roleMatch[1] . '/operation';
+            }
+            return $this->redirect($operationPath . '?id=' . $existingPaymentId);
+        }
+
+        $calculation = $paymentService->calculateEventPayment($operationId);
+
+        if (isset($calculation['error'])) {
+            $errorKey = match ($calculation['error']) {
+                'operation_not_found' => 'bank.errors.invalid_operation',
+                'no_events' => 'operations.no_events',
+                'zero_amount' => 'bank.errors.invalid_amount',
+                'insufficient_participants' => 'operations.single_participant',
+                default => 'bank.errors.invalid_operation',
+            };
+            $this->addFlash('error', trans($errorKey));
+            // Preserve role context from referer
+            $refererPath = (string)parse_url((string)($_SERVER['HTTP_REFERER'] ?? ''), PHP_URL_PATH);
+            $operationPath = '/bank/operation';
+            if (preg_match('#^/bank/(admin|banker|captain|merchant)/operation#', $refererPath, $roleMatch)) {
+                $operationPath = '/bank/' . $roleMatch[1] . '/operation';
+            }
+            return $this->redirect($operationPath . '?id=' . $operationId);
+        }
+
+        // Derive operation path from referer to preserve role context
+        $refererPath = (string)parse_url((string)($_SERVER['HTTP_REFERER'] ?? ''), PHP_URL_PATH);
+        $operationPath = '/bank/operation';
+        if (preg_match('#^/bank/(admin|banker|captain|merchant)/operation#', $refererPath, $roleMatch)) {
+            $operationPath = '/bank/' . $roleMatch[1] . '/operation';
+        }
+
+        $this->renderPartial('bank/payment_calculation', [
+            'calculation' => $calculation,
+            'operationId' => $operationId,
+            'operationPath' => $operationPath,
+        ]);
+    }
+
+    /**
+     * POST /bank/create-event-payment
+     * Creates an EVENT_PAYMENT operation from the calculation.
+     */
+    public function createEventPayment()
+    {
+        if (!$this->authService->isAuthenticated()) {
+            return $this->redirect('/');
+        }
+        if (!user_can(SystemRole::BANKER) && !user_can(SystemRole::ADMIN)) {
+            $this->addFlash('error', trans('bank.errors.unauthorized'));
+            return $this->redirect('/bank');
+        }
+
+        if (!$this->isPost()) {
+            return $this->redirect('/bank');
+        }
+
+        $operationId = (int)($_POST['operation_id'] ?? 0);
+        if ($operationId <= 0) {
+            $this->addFlash('error', trans('bank.errors.invalid_operation'));
+            return $this->redirect('/bank');
+        }
+
+        // Derive role-aware operation path from form field, falling back to referer
+        $operationPath = '/bank/operation';
+        $postedPath = trim((string)($_POST['operation_path'] ?? ''));
+        if ($postedPath !== '' && preg_match('#^/bank/(admin|banker|captain|merchant)/operation$#', $postedPath)) {
+            $operationPath = $postedPath;
+        } else {
+            $refererPath = (string)parse_url((string)($_SERVER['HTTP_REFERER'] ?? ''), PHP_URL_PATH);
+            if (preg_match('#^/bank/(admin|banker|captain|merchant)/operation#', $refererPath, $roleMatch)) {
+                $operationPath = '/bank/' . $roleMatch[1] . '/operation';
+            }
+        }
+
+        // Re-calculate (never trust stored calculations)
+        $paymentService = new PaymentService();
+        $calculation = $paymentService->calculateEventPayment($operationId);
+
+        if (isset($calculation['error'])) {
+            $errorKey = match ($calculation['error']) {
+                'operation_not_found' => 'bank.errors.invalid_operation',
+                'no_events' => 'operations.no_events',
+                'zero_amount' => 'bank.errors.invalid_amount',
+                'insufficient_participants' => 'operations.single_participant',
+                default => 'bank.errors.invalid_operation',
+            };
+            $this->addFlash('error', trans($errorKey));
+            return $this->redirect($operationPath . '?id=' . $operationId);
+        }
+
+        $user = $this->authService->getCurrentUser();
+        $newOperationId = $paymentService->createEventPaymentOperation((int)$user->getId(), $calculation, $operationId);
+
+        $this->addFlash('success', trans('operations.event_payment_created'));
+        // Preserve role context — use the already-derived operationPath
+        return $this->redirect($operationPath . '?id=' . $newOperationId);
+    }
+
+    /**
+     * GET /bank/banker/salary-payment
+     * Shows the salary payment form.
+     */
+    public function salaryPayment()
+    {
+        if (!$this->authService->isAuthenticated()) {
+            return $this->redirect('/');
+        }
+        if (!user_can(SystemRole::BANKER)) {
+            $this->addFlash('error', trans('bank.errors.unauthorized'));
+            return $this->redirect('/bank');
+        }
+
+        $user = $this->authService->getCurrentUser();
+        $bankerBalance = $this->transactionService->getUserRoleFunds($user->getId(), SystemRole::BANKER);
+
+        $paymentService = new PaymentService();
+        $salaryRolesString = $paymentService->getSalaryEligibleRolesString();
+
+        $this->render('bank/salary_payment', [
+            'bankerBalance' => $bankerBalance,
+            'salaryRolesString' => $salaryRolesString,
+        ]);
+    }
+
+    /**
+     * POST /bank/banker/salary-payment/create
+     * Creates a SALARY_PAYMENT operation.
+     */
+    public function createSalaryPayment()
+    {
+        if (!$this->authService->isAuthenticated()) {
+            return $this->redirect('/');
+        }
+        if (!user_can(SystemRole::BANKER)) {
+            $this->addFlash('error', trans('bank.errors.unauthorized'));
+            return $this->redirect('/bank');
+        }
+
+        if (!$this->isPost()) {
+            return $this->redirect('/bank/banker/salary-payment');
+        }
+
+        $amount = (float)($_POST['amount'] ?? 0);
+        if (empty($amount) && !empty($_POST['amount_visible'])) {
+            $amount = (float)str_replace('.', '', (string)$_POST['amount_visible']);
+        }
+
+        if ($amount <= 0) {
+            $this->addFlash('error', trans('bank.errors.invalid_amount'));
+            return $this->redirect('/bank/banker/salary-payment');
+        }
+
+        $user = $this->authService->getCurrentUser();
+        $bankerBalance = $this->transactionService->getUserRoleFunds($user->getId(), SystemRole::BANKER);
+
+        if ($amount > $bankerBalance) {
+            $this->addFlash('error', trans('operations.insufficient_balance'));
+            return $this->redirect('/bank/banker/salary-payment');
+        }
+
+        $paymentService = new PaymentService();
+        $calculation = $paymentService->calculateSalaryPayment($amount, (int)$user->getId());
+
+        if (isset($calculation['error'])) {
+            $errorKey = match ($calculation['error']) {
+                'zero_amount' => 'bank.errors.invalid_amount',
+                'no_eligible_users' => 'operations.no_eligible_users',
+                default => 'bank.errors.invalid_amount',
+            };
+            $this->addFlash('error', trans($errorKey));
+            return $this->redirect('/bank/banker/salary-payment');
+        }
+
+        $newOperationId = $paymentService->createSalaryPaymentOperation((int)$user->getId(), $amount, $calculation);
+
+        $this->addFlash('success', trans('operations.salary_payment_created'));
+        // Preserve role context — salary payment is always created by banker, redirect to banker operation view
+        return $this->redirect('/bank/banker/operation?id=' . $newOperationId);
+    }
+
+    /**
+     * Show operation detail in bank context.
+     * Validates role access for role-specific URLs, then forwards to OperationController::show().
+     * URL patterns:
+     *   /bank/operation?id=X          — personal context (no role validation)
+     *   /bank/admin/operation?id=X    — admin context (requires ADMIN role)
+     *   /bank/banker/operation?id=X   — banker context (requires BANKER role)
+     *   /bank/captain/operation?id=X  — captain context (requires CAPTAIN role)
+     *   /bank/merchant/operation?id=X — merchant context (requires MERCHANT role)
+     */
+    public function operation(?string $roleContext = null)
+    {
+        if (!$this->authService->isAuthenticated()) {
+            return $this->redirect('/');
+        }
+        $operationId = (int)($_GET['id'] ?? 0);
+        if ($operationId <= 0) {
+            $this->addFlash('error', 'Invalid operation id.');
+            $redirectUrl = $roleContext ? '/bank/' . $roleContext : '/bank';
+            return $this->redirect($redirectUrl);
+        }
+        // Validate role access
+        if ($roleContext !== null) {
+            $requiredRole = match($roleContext) {
+                'admin' => SystemRole::ADMIN,
+                'banker' => SystemRole::BANKER,
+                'captain' => SystemRole::CAPTAIN,
+                'merchant' => SystemRole::MERCHANT,
+                default => null
+            };
+            if ($requiredRole !== null && !user_can($requiredRole)) {
+                $this->addFlash('error', 'Unauthorized.');
+                return $this->redirect('/bank');
+            }
+        }
+        // Derive back URL from current path
+        $currentPath = rtrim(parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH), '/');
+        $backUrl = str_ends_with($currentPath, '/operation')
+            ? substr($currentPath, 0, -strlen('/operation'))
+            : ($roleContext ? '/bank/' . $roleContext : '/bank');
+        if (empty($backUrl) || $backUrl === '') {
+            $backUrl = '/bank';
+        }
+        $_GET['return_to'] = $backUrl;
+        // Forward to OperationController — keeps the browser URL at /bank/.../operation
+        $opController = new \App\Controller\OperationController();
+        $opController->show();
     }
 }

@@ -510,18 +510,9 @@ class AssetController extends Controller
         }
 
         $isAdmin = user_can(\App\Enum\SystemRole::ADMIN);
-        $isAssetOwner = false;
-        if ($asset->owner_id === $user->id) {
-            if ($asset->role_context === null) {
-                $isAssetOwner = true;
-            } else {
-                $assetRole = \App\Enum\SystemRole::tryFrom($asset->role_context);
-                $isAssetOwner = $assetRole && $this->roleService->hasSystemRole($user->getRolesArray(), $assetRole);
-            }
-        }
 
-        if (!$isAdmin && !$isAssetOwner) {
-            $this->addFlash('error', 'Unauthorized to delete this asset.');
+        if (!$isAdmin) {
+            $this->addFlash('error', 'Unauthorized to delete this asset. Only admins can delete assets.');
             return $this->redirect('/assets');
         }
 
@@ -529,8 +520,7 @@ class AssetController extends Controller
             $this->requireCsrfValid();
             $roleCtxForRedirect = $asset->role_context ?: null;
             try {
-                $actorRole = $isAssetOwner ? $asset->role_context : null;
-                $this->assetService->deleteAsset($assetId, $user->id, $actorRole);
+                $this->assetService->deleteAsset($assetId, $user->id, 'admin');
                 $this->addFlash('success', 'Asset deleted successfully.');
                 return $this->redirect($roleCtxForRedirect ? '/assets/' . $roleCtxForRedirect : '/assets');
             } catch (\Exception $e) {
@@ -608,12 +598,16 @@ class AssetController extends Controller
 
         $logs = $this->assetService->getAssetLogs($assetId);
 
+        // Delete is admin-only, and only shown in the admin path
+        $canDelete = $isAdmin && $roleContext === 'admin';
+
         $this->render('assets/history', [
             'pageTitle'   => trans('asset.history'),
             'asset'       => $asset,
             'logs'        => $logs,
             'roleContext' => $roleContext,
             'canModify'   => $canEdit,
+            'canDelete'   => $canDelete,
             'canTransfer' => $isAssetOwner && $asset->role_context !== null,
             'canShare'    => $isAssetOwner && $asset->role_context === null,
             'canDonate'   => $isAssetOwner && $asset->role_context === null,

@@ -63,10 +63,8 @@ class SystemSettingService
         return (float)$this->get('bank_transfer_tax_percentage', '0.5');
     }
 
-    public function getBankCalculationMode(): Bool
+    public function getBankCalculationMode(): bool
     {
-        $val = (bool)($this->get('bank_calculation_mode', '0'));
-        $val = $val === 0 ? false : true;
-        return $val;
+        return (bool)$this->get('bank_calculation_mode', '0');
     }
 }

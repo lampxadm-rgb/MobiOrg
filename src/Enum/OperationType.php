@@ -35,8 +35,10 @@ enum OperationType: string
             self::EXPENSE->value,
             self::DONATION->value,
             self::INCOME->value,
+            self::SALARY_PAYMENT->value,
             self::ADMIN_ADJUSTMENT->value,
             self::EVENT->value,
+            self::EVENT_PAYMENT->value,
         ];
     }
 

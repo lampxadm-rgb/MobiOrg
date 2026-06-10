@@ -25,11 +25,17 @@ $isAdmin = $permissions['is_admin'] ?? false;
 $isPendingOp = $permissions['is_pending_op'] ?? false;
 $isEventOp = $permissions['is_event_op'] ?? false;
 $isAssetOp = $permissions['is_asset_op'] ?? false;
-$managerRole = strtoupper($permissions['manager_role'] ?? 'BANKER');
+$canManageAsTargetBanker = $permissions['can_manage_as_target_banker'] ?? false;
+$canDeleteAsTargetBanker = $permissions['can_delete_as_target_banker'] ?? false;
+$isEventPaymentOp = ($operation->type ?? '') === \App\Enum\OperationType::EVENT_PAYMENT->value;
+$isSalaryPaymentOp = ($operation->type ?? '') === \App\Enum\OperationType::SALARY_PAYMENT->value;
+$managerRole = strtoupper($permissions['manager_role'] ?? 'PERSONAL');
+if ($managerRole === 'UNIT_ROLE') $managerRole = 'PERSONAL';
 
-// Back URL — derive from current path by removing /operation suffix (for asset routes)
-// or default to /bank (for bank routes)
+// Back URL and operation path — derive from current path to preserve role context
 $backUrl = '/bank';
+$operationPath = '/bank/operation'; // default for /operation?id=X URLs
+$viewContext = null; // Role context derived from URL path (null = personal, 'admin'|'banker'|'captain'|'merchant' = role-specific)
 $currentPath = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 if (str_starts_with($currentPath, '/assets')) {
     // Asset operation: back goes to the parent path (e.g. /assets/captain/operation → /assets/captain)
@@ -39,12 +45,51 @@ if (str_starts_with($currentPath, '/assets')) {
     } else {
         $backUrl = '/assets';
     }
+    // Derive view context from assets path
+    if (preg_match('#^/assets/(admin|banker|captain|merchant|storekeeper)/#', $currentPath, $assetMatch)) {
+        $viewContext = $assetMatch[1];
+    }
+} elseif (preg_match('#^/bank/(admin|banker|captain|merchant)/operation#', $currentPath, $roleMatch)) {
+    // Bank role-specific operation: back goes to the role dashboard (e.g. /bank/banker/operation → /bank/banker)
+    $backUrl = '/bank/' . $roleMatch[1];
+    $operationPath = '/bank/' . $roleMatch[1] . '/operation';
+    $viewContext = $roleMatch[1];
+} elseif (str_starts_with($currentPath, '/bank/')) {
+    // Other bank sub-pages: derive back URL from path
+    $trimmedPath = rtrim($currentPath, '/');
+    if (str_ends_with($trimmedPath, '/operation')) {
+        $backUrl = substr($trimmedPath, 0, -strlen('/operation'));
+    }
 }
 $currentUri = $_SERVER['REQUEST_URI'];
 
 $hasTransactions = !empty($transactions);
 $hasAssetLogs = !empty($assetLogs);
 $hasEvents = !empty($relatedEvents) || !empty($sellGroupEvents);
+
+$hasCompletedTransactions = false;
+foreach ($transactions as $_tx) {
+    if (in_array((string)($_tx->status ?? ''), [\App\Enum\TransactionStatus::COMPLETED->value, \App\Enum\TransactionStatus::CONFIRMED->value], true)) {
+        $hasCompletedTransactions = true;
+        break;
+    }
+}
+unset($_tx);
+
+// Payment button visibility: only in the correct view context matching the operation's manager role
+$managerRoleLower = strtolower($permissions['manager_role'] ?? 'personal');
+$isPersonalManaged = in_array($managerRoleLower, ['', 'personal', 'unit_role'], true);
+$showPaymentButton = $canManage && (
+    ($viewContext === null && $isPersonalManaged)
+    || $viewContext === $managerRoleLower
+);
+
+// Check if a payment operation already exists for this EVENT operation
+$existingPaymentOperationId = null;
+if ($isEventOp && $showPaymentButton && $hasCompletedTransactions) {
+    $paymentService = new \App\Service\PaymentService();
+    $existingPaymentOperationId = $paymentService->getExistingPaymentOperationId($operation->id);
+}
 ?>
 <div class="container-fluid p-0">
     <?php include __DIR__ . '/_header.php'; ?>
@@ -57,6 +102,26 @@ $hasEvents = !empty($relatedEvents) || !empty($sellGroupEvents);
         <?php include __DIR__ . '/_event_summary.php'; ?>
     <?php endif; ?>
     
+    <?php if ($isEventOp && $showPaymentButton && $hasCompletedTransactions): ?>
+    <div class="mb-4">
+        <?php if ($existingPaymentOperationId !== null): ?>
+        <a href="<?= htmlspecialchars($operationPath) ?>?id=<?= $existingPaymentOperationId ?>" class="btn btn-success">
+            <i class="bi bi-eye me-1"></i> <?= trans('operations.view_payment') ?>
+        </a>
+        <?php else: ?>
+        <button class="btn btn-primary" 
+                hx-get="/bank/calculate-event-payment?operation_id=<?= $operation->id ?>" 
+                hx-target="#payment-calculation"
+                hx-indicator="#payment-calculation .spinner-grow">
+            <i class="bi bi-calculator me-1"></i> <?= trans('operations.calculate_payments') ?>
+        </button>
+        <div id="payment-calculation" class="mt-3">
+            <div class="spinner-grow spinner-grow-sm text-primary d-none" role="status"></div>
+        </div>
+        <?php endif; ?>
+    </div>
+    <?php endif; ?>
+    
     <?php if ($hasTransactions): ?>
         <?php include __DIR__ . '/_transactions.php'; ?>
     <?php endif; ?>
@@ -65,7 +130,7 @@ $hasEvents = !empty($relatedEvents) || !empty($sellGroupEvents);
         <?php include __DIR__ . '/_asset_logs.php'; ?>
     <?php endif; ?>
     
-    <?php if ($canDelete): ?>
+    <?php if ($canManage || $canDelete || $canManageAsTargetBanker || $canDeleteAsTargetBanker): ?>
         <?php include __DIR__ . '/_modals.php'; ?>
     <?php endif; ?>
 </div>

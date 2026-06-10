@@ -37,7 +37,15 @@ class LoadoutFpsController extends Controller
         $user = $this->auth->getCurrentUser();
         $discordRoles = $user->getRolesArray();
         $discordRoleIds = array_filter(array_map(function($r) {
-            return is_array($r) ? ($r['id'] ?? null) : ($r->id ?? null);
+            // Handle both object format {"id": "123", "name": "..."} and string format "123"
+            if (is_array($r)) {
+                return $r['id'] ?? null;
+            } elseif (is_string($r)) {
+                return $r;
+            } elseif (is_object($r)) {
+                return $r->id ?? null;
+            }
+            return null;
         }, $discordRoles));
 
         $isAdmin = user_can(SystemRole::ADMIN);

@@ -41,7 +41,9 @@ $taxPercentage = (new \App\Service\TransactionService())->getTaxPercentage();
         </div>
     </div>
 </div>
+<?php endif; ?>
 
+<?php if ($canManage): ?>
 <!-- Approve Event Transaction Modal -->
 <div class="modal fade" id="approveEventModal" tabindex="-1" aria-labelledby="approveEventModalLabel" aria-hidden="true" data-bs-backdrop="static">
     <div class="modal-dialog">
@@ -94,7 +96,9 @@ $taxPercentage = (new \App\Service\TransactionService())->getTaxPercentage();
         </div>
     </div>
 </div>
+<?php endif; ?>
 
+<?php if ($canDelete || $canDeleteAsTargetBanker ?? false): ?>
 <!-- Delete Transaction Modal -->
 <div class="modal fade" id="deleteTransactionModal" tabindex="-1" aria-labelledby="deleteTransactionModalLabel" aria-hidden="true" data-bs-backdrop="static">
     <div class="modal-dialog">
@@ -121,7 +125,9 @@ $taxPercentage = (new \App\Service\TransactionService())->getTaxPercentage();
         </div>
     </div>
 </div>
+<?php endif; ?>
 
+<?php if ($canManage || $canDelete || ($canManageAsTargetBanker ?? false) || ($canDeleteAsTargetBanker ?? false)): ?>
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     // Approve event modal
@@ -167,13 +173,13 @@ document.addEventListener('DOMContentLoaded', function() {
 
             if (rawNetAmount < 0) {
                 netAmount = rawNetAmount - taxAmount;
-                noteText = '<?= trans('operations.note_banker_to_user') ?>';
+                noteText = <?= json_encode(trans('operations.note_banker_to_user')) ?>;
             } else if (rawNetAmount > 0) {
                 netAmount = rawNetAmount - taxAmount;
-                noteText = '<?= trans('operations.note_user_to_banker') ?>';
+                noteText = <?= json_encode(trans('operations.note_user_to_banker')) ?>;
             } else {
                 netAmount = 0;
-                noteText = '<?= trans('operations.note_zero_net') ?>';
+                noteText = <?= json_encode(trans('operations.note_zero_net')) ?>;
             }
 
             document.getElementById('approveEventTransactionId').value = transactionId;
@@ -210,7 +216,7 @@ document.addEventListener('DOMContentLoaded', function() {
         deleteOperationForm.addEventListener('submit', function() {
             const btn = document.getElementById('btnConfirmDeleteOperation');
             if (btn) {
-                btn.innerHTML = '<span class="spinner-grow spinner-grow-sm" role="status" aria-hidden="true"></span> <?= trans('operations.deleting') ?>';
+                btn.innerHTML = '<span class="spinner-grow spinner-grow-sm" role="status" aria-hidden="true"></span> ' + <?= json_encode(trans('operations.deleting')) ?>;
                 btn.disabled = true;
             }
         });
@@ -221,7 +227,7 @@ document.addEventListener('DOMContentLoaded', function() {
         deleteTransactionForm.addEventListener('submit', function() {
             const btn = document.getElementById('btnConfirmDeleteTransaction');
             if (btn) {
-                btn.innerHTML = '<span class="spinner-grow spinner-grow-sm" role="status" aria-hidden="true"></span> <?= trans('operations.deleting') ?>';
+                btn.innerHTML = '<span class="spinner-grow spinner-grow-sm" role="status" aria-hidden="true"></span> ' + <?= json_encode(trans('operations.deleting')) ?>;
                 btn.disabled = true;
             }
         });
@@ -235,7 +241,7 @@ document.addEventListener('DOMContentLoaded', function() {
             const btnText = document.getElementById('approveEventBtnText');
             if (btn && spinner && btnText) {
                 spinner.style.display = 'inline-block';
-                btnText.textContent = '<?= trans('operations.approving') ?>';
+                btnText.textContent = <?= json_encode(trans('operations.approving')) ?>;
                 btn.disabled = true;
             }
         });

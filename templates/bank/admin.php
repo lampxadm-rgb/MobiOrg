@@ -41,6 +41,7 @@
         <div class="card-body p-0">
             <?php
             $showRoles = true;
+            $linkBase = '/bank/admin/operation';
             include __DIR__ . '/partials/operation_table.php';
             ?>
         </div>

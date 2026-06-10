@@ -102,6 +102,7 @@ use App\Enum\SystemRole;
         <div class="card-body p-0">
             <?php
             $showRoles = false;
+            $linkBase = '/bank/operation';
             include __DIR__ . '/partials/operation_table.php';
             ?>
         </div>

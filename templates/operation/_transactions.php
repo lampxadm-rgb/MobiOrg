@@ -12,6 +12,7 @@
  * @var string $managerRole
  * @var int $currentUserId
  * @var float $taxPercentage
+ * @var string|null $viewContext  Role context from URL path (null=personal, 'admin'|'banker'|'captain'|'merchant')
  */
 
 use App\Enum\TransactionType;
@@ -22,7 +23,36 @@ $currentUserId = (int)($_SESSION['user_id'] ?? 0);
 $canManage = $canManage ?? false;
 $canDelete = $canDelete ?? false;
 $isAdmin = $isAdmin ?? false;
-$showActionsColumn = $canManage || $canDelete;
+$viewContext = $viewContext ?? null;
+
+// Determine which actions are visible based on view context:
+// - admin context: delete operations/transactions only (no approve — that's the role manager's job)
+// - role context (banker/captain/merchant): approve + delete for operations they manage
+// - personal context (null): approve + delete only for UNIT_ROLE/Personal operations managed by this user;
+//   role-managed operations (BANKER, CAPTAIN, etc.) require the correct role context to show actions
+$managerRoleLower = strtolower($permissions['manager_role'] ?? 'personal');
+$isPersonalManaged = in_array($managerRoleLower, ['', 'personal', SystemRole::UNIT_ROLE->value], true);
+$showAdminActions = ($viewContext === SystemRole::ADMIN->value);
+$showRoleManageActions = $canManage && (
+    ($viewContext === null && $isPersonalManaged) // personal view — only for UNIT_ROLE/Personal operations
+    || $viewContext === $managerRoleLower // role view matches operation manager — show manage
+);
+// Delete: admin can always delete; role managers can delete in their own context;
+// personal managers can delete only for UNIT_ROLE/Personal operations they manage
+$showDeleteActions = $canDelete && (
+    $viewContext === SystemRole::ADMIN->value                     // admin context — always
+    || $viewContext === $managerRoleLower                       // role context matches manager — always
+    || ($viewContext === null && $isPersonalManaged && $canManage) // personal context — only UNIT_ROLE/Personal ops
+);
+// Personal view: show cancel for own pending transactions (in addition to manage/delete if user is manager)
+$showPersonalCancelOnly = ($viewContext === null);
+// Banker-targeted transaction actions: BANKER can approve/delete PENDING transactions targeted at BANKER role
+// even when not the operation manager (e.g., org tax transactions in EVENT_PAYMENT managed by CAPTAIN).
+// Only visible in banker context (/bank/banker/operation) — not in admin or other role contexts.
+$canManageAsTargetBanker = $canManageAsTargetBanker ?? false;
+$canDeleteAsTargetBanker = $canDeleteAsTargetBanker ?? false;
+$showBankerTargetActions = $canManageAsTargetBanker && $viewContext === SystemRole::BANKER->value;
+$showActionsColumn = $showRoleManageActions || $showDeleteActions || $showPersonalCancelOnly || $showBankerTargetActions;
 
 $taxPercentage = (new \App\Service\TransactionService())->getTaxPercentage();
 ?>
@@ -100,7 +130,15 @@ $taxPercentage = (new \App\Service\TransactionService())->getTaxPercentage();
                                 <td class="small"><?= htmlspecialchars($tx->notes ?? '') ?></td>
                                 <?php if ($showActionsColumn): ?>
                                     <td class="text-end">
-                                        <?php if ($canManage && $tx->status === TransactionStatus::PENDING->value): ?>
+                                        <?php
+                                        $isCreatorPending = ((int)($tx->initiator_user_id ?? 0) === $currentUserId) && ($tx->status === TransactionStatus::PENDING->value);
+                                        $isPayoutTransaction = in_array($tx->transaction_type, [TransactionType::EVENT_PAYOUT->value, TransactionType::EVENT_WITHHOLDING->value, TransactionType::SALARY_PAYOUT->value], true);
+                                        // Banker-targeted transaction: PENDING with target_role_context=BANKER and no target_user_id yet
+                                        $isBankerTargetTx = ($tx->status === TransactionStatus::PENDING->value
+                                            && (string)($tx->target_role_context ?? '') === SystemRole::BANKER->value
+                                            && ($tx->target_user_id === null || $tx->target_user_id === 0));
+                                        ?>
+                                        <?php if ($showRoleManageActions && $tx->status === TransactionStatus::PENDING->value): ?>
                                             <?php
                                             $isEventTransaction = in_array(
                                                 $tx->transaction_type,
@@ -127,7 +165,7 @@ $taxPercentage = (new \App\Service\TransactionService())->getTaxPercentage();
                                                 >
                                                     <i class="bi bi-check"></i>
                                                 </button>
-                                            <?php else: ?>
+                                            <?php elseif (!$isPayoutTransaction): ?>
                                                 <form method="post" action="/operation/manage" class="d-inline">
                                                     <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                                                     <input type="hidden" name="action" value="approve_transaction">
@@ -142,25 +180,91 @@ $taxPercentage = (new \App\Service\TransactionService())->getTaxPercentage();
                                             <?php endif; ?>
                                         <?php endif; ?>
 
-                                        <?php $isCreatorPending = ((int)($tx->initiator_user_id ?? 0) === $currentUserId) && ($tx->status === TransactionStatus::PENDING->value); ?>
-                                        <?php if ($isCreatorPending): ?>
+                                        <?php if ($showRoleManageActions && $isPayoutTransaction && $tx->status === TransactionStatus::PENDING->value && $tx->sign === '+' && !$isBankerTargetTx): ?>
+                                            <form method="POST" action="/operation/manage" class="d-inline ms-1">
+                                                <?= csrf_field() ?>
+                                                <input type="hidden" name="action" value="confirm_payout">
+                                                <input type="hidden" name="transaction_id" value="<?= (int)$tx->id ?>">
+                                                <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                                <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                                                <button type="submit" class="btn btn-sm btn-success" title="<?= trans('operations.confirm_payout') ?>">
+                                                    <i class="bi bi-check-circle me-1"></i> <?= trans('operations.confirm_payout') ?>
+                                                </button>
+                                            </form>
+                                        <?php endif; ?>
+
+                                        <?php if (!$isPayoutTransaction && $isCreatorPending && !$showRoleManageActions && $showPersonalCancelOnly): ?>
                                             <form method="post" action="/bank/transaction/manage" class="d-inline">
                                                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                                                 <input type="hidden" name="action" value="delete">
                                                 <input type="hidden" name="transaction_id" value="<?= (int)$tx->id ?>">
-                                                <button type="submit" class="btn btn-sm btn-outline-warning <?= $canManage || $isAdmin ? 'ms-1' : '' ?>"><?= trans('operations.cancel') ?></button>
+                                                <button type="submit" class="btn btn-sm btn-outline-warning"><?= trans('operations.cancel') ?></button>
                                             </form>
-                                        <?php elseif ($isAdmin || ($canManage && $tx->status === TransactionStatus::PENDING->value)): ?>
+                                        <?php elseif (!$isPayoutTransaction && $isCreatorPending && $showRoleManageActions): ?>
+                                            <form method="post" action="/bank/transaction/manage" class="d-inline ms-1">
+                                                <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                                <input type="hidden" name="action" value="delete">
+                                                <input type="hidden" name="transaction_id" value="<?= (int)$tx->id ?>">
+                                                <button type="submit" class="btn btn-sm btn-outline-warning"><?= trans('operations.cancel') ?></button>
+                                            </form>
+                                        <?php endif; ?>
+
+                                        <?php
+                                        $canDeleteTx = $showDeleteActions && !$isPayoutTransaction && (
+                                            $showAdminActions
+                                            || $tx->status === TransactionStatus::PENDING->value
+                                        );
+                                        ?>
+                                        <?php if ($canDeleteTx): ?>
                                             <button
                                                 type="button"
-                                                class="btn btn-sm <?= $isAdmin && !$canManage ? 'btn-outline-danger' : 'btn-danger px-2 py-0 ms-1' ?>"
+                                                class="btn btn-sm <?= $showAdminActions && !$showRoleManageActions ? 'btn-outline-danger' : 'btn-danger px-2 py-0 ms-1' ?>"
                                                 data-bs-toggle="modal"
                                                 data-bs-target="#deleteTransactionModal"
                                                 data-transaction-id="<?= (int)$tx->id ?>"
                                                 title="<?= trans('operations.delete_transaction') ?>"
                                             >
-                                                <?= $isAdmin && !$canManage ? trans('operations.delete') : '<i class="bi bi-x"></i>' ?>
+                                                <?= $showAdminActions && !$showRoleManageActions ? trans('operations.delete') : '<i class="bi bi-x"></i>' ?>
                                             </button>
+                                        <?php endif; ?>
+
+                                        <?php if ($showBankerTargetActions && $isBankerTargetTx && !$showRoleManageActions): ?>
+                                            <?php if ($isPayoutTransaction && $tx->sign === '+'): ?>
+                                                <form method="POST" action="/operation/manage" class="d-inline ms-1">
+                                                    <?= csrf_field() ?>
+                                                    <input type="hidden" name="action" value="confirm_payout">
+                                                    <input type="hidden" name="transaction_id" value="<?= (int)$tx->id ?>">
+                                                    <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                                    <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                                                    <button type="submit" class="btn btn-sm btn-success" title="<?= trans('operations.confirm_payout') ?>">
+                                                        <i class="bi bi-check-circle me-1"></i> <?= trans('operations.confirm_payout') ?>
+                                                    </button>
+                                                </form>
+                                            <?php elseif (!$isPayoutTransaction): ?>
+                                                <form method="post" action="/operation/manage" class="d-inline">
+                                                    <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                                    <input type="hidden" name="action" value="approve_transaction">
+                                                    <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                                    <input type="hidden" name="transaction_id" value="<?= (int)$tx->id ?>">
+                                                    <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                                                    <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                                                    <button type="submit" class="btn btn-sm btn-success px-2 py-0" title="<?= trans('operations.approve_transaction') ?>">
+                                                        <i class="bi bi-check"></i>
+                                                    </button>
+                                                </form>
+                                            <?php endif; ?>
+                                            <?php if (!$isPayoutTransaction): ?>
+                                                <button
+                                                    type="button"
+                                                    class="btn btn-sm btn-danger px-2 py-0 ms-1"
+                                                    data-bs-toggle="modal"
+                                                    data-bs-target="#deleteTransactionModal"
+                                                    data-transaction-id="<?= (int)$tx->id ?>"
+                                                    title="<?= trans('operations.delete_transaction') ?>"
+                                                >
+                                                    <i class="bi bi-x"></i>
+                                                </button>
+                                            <?php endif; ?>
                                         <?php endif; ?>
                                     </td>
                                 <?php endif; ?>

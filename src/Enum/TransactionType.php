@@ -6,10 +6,12 @@ enum TransactionType: string
 {
     case DONATION = 'DONATION';
     case PAYOUT = 'PAYOUT';
+    case SALARY_PAYOUT = 'SALARY_PAYOUT';
     case EVENT = 'EVENT';
     case EVENT_OUTGO = 'EVENT_OUTGO';
     case EVENT_PROFIT = 'EVENT_PROFIT';
     case EVENT_PAYOUT = 'EVENT_PAYOUT';
+    case EVENT_WITHHOLDING = 'EVENT_WITHHOLDING';
     case TRANSFER = 'TRANSFER';
     case OUTGO = 'OUTGO';
     case ADJUSTMENT = 'ADJUSTMENT';

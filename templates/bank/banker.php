@@ -37,6 +37,19 @@ use App\Enum\SystemRole;
             </a>
         </div>
 
+        <!-- Salary Payment Card -->
+        <div class="col-6 col-md-4 col-lg-3">
+            <a href="/bank/banker/salary-payment" class="card h-100 text-decoration-none text-dark shadow-sm admin-card border-warning">
+                <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
+                    <div class="mb-lg-3 mb-sm-2 text-warning">
+                        <i class="bi bi-cash-coin" style="font-size: 3rem;"></i>
+                    </div>
+                    <h5 class="card-title text-warning fw-bold mb-lg-2 mb-sm-1"><?= trans('bank.salary_payment') ?></h5>
+                    <p class="card-text small text-muted"><?= trans('bank.salary_eligible_users') ?></p>
+                </div>
+            </a>
+        </div>
+
     </div>
 
     <!-- Banker Role Operations History -->
@@ -48,6 +61,7 @@ use App\Enum\SystemRole;
             <?php
             $showRoles = true;
             $pendingOperations = $pendingOperations ?? [];
+            $linkBase = '/bank/banker/operation';
             include __DIR__ . '/partials/operation_table.php';
             ?>
         </div>

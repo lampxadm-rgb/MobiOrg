@@ -40,10 +40,21 @@ class ProfileController extends Controller
         // Convert raw roles from DB/Discord to readable labels
         $roleLabels = [];
         foreach ($user->getRolesArray() as $roleData) {
-            // Extract ID and Name from role object (array or object)
-            // Structure expected: ['id' => '123', 'name' => 'Admin', ...]
-            $rid = is_array($roleData) ? ($roleData['id'] ?? '') : ($roleData->id ?? '');
-            $rname = is_array($roleData) ? ($roleData['name'] ?? 'Role') : ($roleData->name ?? 'Role');
+            // Handle both formats:
+            // - Object format: {"id": "123", "name": "Admin"}
+            // - String format: "123" (plain role ID from Discord OAuth)
+            if (is_array($roleData)) {
+                $rid = $roleData['id'] ?? '';
+                $rname = $roleData['name'] ?? 'Role';
+            } elseif (is_string($roleData)) {
+                $rid = $roleData;
+                $rname = 'Role';
+            } elseif (is_object($roleData)) {
+                $rid = $roleData->id ?? '';
+                $rname = $roleData->name ?? 'Role';
+            } else {
+                continue;
+            }
             
             if (!$rid) continue;
 

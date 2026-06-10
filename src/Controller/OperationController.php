@@ -48,7 +48,7 @@ class OperationController extends Controller
             'is_banker' => user_can(SystemRole::BANKER),
             'can_manage' => false,
             'can_delete' => false,
-            'manager_role' => $operation->manager_role ?? SystemRole::BANKER->value,
+            'manager_role' => $operation->manager_role,
             'manager_username' => $operation->manager_username,
             'manager_user_id' => $operation->manager_user_id,
             'is_pending_op' => ($operation->status === 'PENDING'),
@@ -75,14 +75,17 @@ class OperationController extends Controller
         }
 
         if ($permissions['manager_role'] !== SystemRole::BANKER->value) {
-            // DEPT EVENT RULE: Managed by the Event Creator using the role dictated by EventCategory
-            $reqRole = \App\Enum\SystemRole::tryFrom($permissions['manager_role']);
+            // DEPT EVENT RULE or PERSONAL (UNIT_ROLE): Managed by the Event Creator
+            // using the role dictated by EventCategory. NULL manager_role = UNIT_ROLE/Personal.
+            $effectiveRole = $permissions['manager_role'] ?? SystemRole::UNIT_ROLE->value;
+            $reqRole = \App\Enum\SystemRole::tryFrom($effectiveRole);
             if ($viewer->id === $permissions['manager_user_id'] && $reqRole && user_can($reqRole)) {
                 $permissions['can_manage'] = true;
                 if ($permissions['is_pending_op']) {
                     $permissions['can_delete'] = true; // Manager can delete pending operations
                 }
-            }        } else {
+            }
+        } else {
             // ORG OR NON-EVENT RULE: Managed by Bankers
             if ($permissions['is_banker']) {
                 if ($permissions['manager_user_id']) {
@@ -114,6 +117,26 @@ class OperationController extends Controller
                 if (!$permissions['can_manage_asset']
                     && (int)($operation->created_by ?? 0) === (int)$viewer->id) {
                     $permissions['can_manage_asset'] = true;
+                }
+            }
+        }
+
+        // Banker-targeted transaction permissions:
+        // A BANKER can approve/delete PENDING transactions targeted at the BANKER role
+        // (e.g., org tax incoming transactions in EVENT_PAYMENT/SALARY_PAYMENT operations
+        // managed by a non-banker role like CAPTAIN).
+        $permissions['can_manage_as_target_banker'] = false;
+        $permissions['can_delete_as_target_banker'] = false;
+        if ($permissions['is_banker'] && $permissions['is_pending_op']) {
+            foreach (($detail['transactions'] ?? []) as $tx) {
+                if (
+                    (string)($tx->status ?? '') === 'PENDING'
+                    && (string)($tx->target_role_context ?? '') === SystemRole::BANKER->value
+                    && ($tx->target_user_id === null || $tx->target_user_id === 0)
+                ) {
+                    $permissions['can_manage_as_target_banker'] = true;
+                    $permissions['can_delete_as_target_banker'] = true;
+                    break;
                 }
             }
         }
@@ -213,7 +236,21 @@ class OperationController extends Controller
             }
 
             if ($action === 'delete_transaction') {
-                if (!$permissions['can_delete']) {
+                // Check if this is a BANKER deleting a banker-targeted transaction
+                $isBankerTargetDelete = false;
+                if ($permissions['can_delete_as_target_banker'] && !$permissions['can_delete'] && $transactionId > 0) {
+                    $txService = new \App\Service\TransactionService();
+                    $tx = $txService->getTransactionById($transactionId);
+                    if ($tx
+                        && (string)($tx->status ?? '') === 'PENDING'
+                        && (string)($tx->target_role_context ?? '') === SystemRole::BANKER->value
+                        && ($tx->target_user_id === null || $tx->target_user_id === 0)
+                    ) {
+                        $isBankerTargetDelete = true;
+                    }
+                }
+
+                if (!$permissions['can_delete'] && !$isBankerTargetDelete) {
                     throw new \RuntimeException('Unauthorized.');
                 }
                 
@@ -239,7 +276,23 @@ class OperationController extends Controller
             }
 
             if ($action === 'approve_transaction') {
-                if (!$permissions['can_manage']) {
+                // Check if this is a BANKER approving a banker-targeted transaction
+                // (e.g., org tax incoming transaction in EVENT_PAYMENT managed by CAPTAIN)
+                $isBankerTargetApproval = false;
+                if ($permissions['can_manage_as_target_banker'] && !$permissions['can_manage'] && $transactionId > 0) {
+                    // Verify the specific transaction is indeed banker-targeted
+                    $txService = new \App\Service\TransactionService();
+                    $tx = $txService->getTransactionById($transactionId);
+                    if ($tx
+                        && (string)($tx->status ?? '') === 'PENDING'
+                        && (string)($tx->target_role_context ?? '') === SystemRole::BANKER->value
+                        && ($tx->target_user_id === null || $tx->target_user_id === 0)
+                    ) {
+                        $isBankerTargetApproval = true;
+                    }
+                }
+
+                if (!$permissions['can_manage'] && !$isBankerTargetApproval) {
                     throw new \RuntimeException('Unauthorized to approve transactions for this operation.');
                 }
                 
@@ -248,9 +301,14 @@ class OperationController extends Controller
                     return $this->redirect($currentUrl);
                 }
 
-                if ($permissions['is_event_op']) {
+                // BANKER approving a banker-targeted transaction: set target_user_id to the banker
+                if ($isBankerTargetApproval) {
+                    $targetRole = SystemRole::BANKER;
+                    $targetUserId = $adminId;
+                } elseif ($permissions['is_event_op']) {
                     $targetRoleStr = $permissions['manager_role'];
-                    $targetRole = ($targetRoleStr === 'PERSONAL') ? null : SystemRole::tryFrom($targetRoleStr);
+                    // NULL manager_role means UNIT_ROLE/Personal — no target role for approval
+                    $targetRole = ($targetRoleStr === null) ? null : SystemRole::tryFrom($targetRoleStr);
                     $targetUserId = $permissions['manager_user_id'] ?: $adminId;
                 } else {
                     // Default: target_role is BANKER (enum value is lowercase 'banker')
@@ -513,6 +571,42 @@ class OperationController extends Controller
                 ], $adminId ?: null);
 
                 $this->addFlash('success', trans('assets.action_success'));
+                return $this->redirect($currentUrl);
+            }
+
+            if ($action === 'confirm_payout') {
+                // Check if this is a BANKER confirming a banker-targeted payout transaction
+                $isBankerTargetPayout = false;
+                if ($permissions['can_manage_as_target_banker'] && !$permissions['can_manage'] && $transactionId > 0) {
+                    $txService = new \App\Service\TransactionService();
+                    $tx = $txService->getTransactionById($transactionId);
+                    if ($tx
+                        && (string)($tx->status ?? '') === 'PENDING'
+                        && (string)($tx->target_role_context ?? '') === SystemRole::BANKER->value
+                        && ($tx->target_user_id === null || $tx->target_user_id === 0)
+                    ) {
+                        $isBankerTargetPayout = true;
+                    }
+                }
+
+                if (!$permissions['can_manage'] && !$isBankerTargetPayout) {
+                    throw new \RuntimeException('Unauthorized to confirm payouts.');
+                }
+
+                $payoutTransactionId = (int)($_POST['transaction_id'] ?? 0);
+                if ($payoutTransactionId <= 0) {
+                    $this->addFlash('error', trans('operations.invalid_transaction'));
+                    return $this->redirect($currentUrl);
+                }
+
+                try {
+                    $paymentService = new \App\Service\PaymentService();
+                    $paymentService->confirmPayout($payoutTransactionId, $adminId);
+                    $this->addFlash('success', trans('operations.payout_confirmed'));
+                } catch (\RuntimeException $e) {
+                    $this->addFlash('error', $e->getMessage());
+                }
+
                 return $this->redirect($currentUrl);
             }
 

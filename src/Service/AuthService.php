@@ -45,8 +45,18 @@ class AuthService
         $verifRoleIdsString = array_map('strval', $verifRoleIds);
 
         foreach ($roles as $role) {
-            // Gestiamo sia array ['id' => '...'] che oggetto (se misto)
-            $rid = is_array($role) ? ($role['id'] ?? '') : ($role->id ?? '');
+            // Handle both formats:
+            // - Object format: {"id": "123", "name": "Admin"}
+            // - String format: "123" (plain role ID from Discord OAuth)
+            if (is_array($role)) {
+                $rid = $role['id'] ?? '';
+            } elseif (is_string($role)) {
+                $rid = $role;
+            } elseif (is_object($role)) {
+                $rid = $role->id ?? '';
+            } else {
+                continue;
+            }
             
             // Bypass Owner (sys_lib logic)
             if ((string)$rid === 'DISCORD_OWNER') {

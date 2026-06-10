@@ -365,10 +365,10 @@ class EventService
     public function getFinalizedEventParticipants(int $eventId): array
     {
         $stmt = $this->db->prepare("
-            SELECT s.status, u.username, u.discord_nick, u.display_name, u.discord_name 
+            SELECT s.user_id, u.username, u.discord_nick, u.display_name, u.discord_name, s.minutes_present
             FROM discord_event_signups s 
             JOIN users u ON s.user_id = u.id 
-            WHERE s.event_id = :eid AND s.status = :status
+            WHERE s.event_id = :eid AND s.status = :status AND s.minutes_present > 0
             ORDER BY s.updated_at
         ");
         $stmt->execute(['eid' => $eventId, 'status' => \App\Enum\EventSubscriptionStatus::ACCEPTED->value]);
@@ -377,11 +377,51 @@ class EventService
         
         foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $p) {
             $name = $p['username'] ?: ($p['discord_nick'] ?: ($p['display_name'] ?: $p['discord_name']));
-            $participants[] = $name;
+            $participants[] = [
+                'user_id' => (int) $p['user_id'],
+                'username' => $name,
+                'minutes_present' => (int) $p['minutes_present'],
+            ];
         }
         return $participants;
     }
-    
+
+    public function getFinalizedEventParticipantsForEvents(array $eventIds): array
+    {
+        if (empty($eventIds)) {
+            return [];
+        }
+
+        $placeholders = implode(',', array_map(fn(int $i): string => ":eid{$i}", range(0, count($eventIds) - 1)));
+        $params = [];
+        foreach ($eventIds as $i => $eid) {
+            $params["eid{$i}"] = (int) $eid;
+        }
+        $params['status'] = \App\Enum\EventSubscriptionStatus::ACCEPTED->value;
+
+        $stmt = $this->db->prepare("
+            SELECT s.user_id, u.username, u.discord_nick, u.display_name, u.discord_name, SUM(s.minutes_present) AS minutes_present
+            FROM discord_event_signups s 
+            JOIN users u ON s.user_id = u.id 
+            WHERE s.event_id IN ({$placeholders}) AND s.status = :status
+            GROUP BY s.user_id, u.username, u.discord_nick, u.display_name, u.discord_name
+            ORDER BY minutes_present DESC
+        ");
+        $stmt->execute($params);
+        
+        $participants = [];
+        
+        foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $p) {
+            $name = $p['username'] ?: ($p['discord_nick'] ?: ($p['display_name'] ?: $p['discord_name']));
+            $participants[] = [
+                'user_id' => (int) $p['user_id'],
+                'username' => $name,
+                'minutes_present' => (int) $p['minutes_present'],
+            ];
+        }
+        return $participants;
+    }
+
     public function getGeneratedSquadsData(int $eventId): array
     {
         $stmtSq = $this->db->prepare("SELECT id, name FROM discord_event_squads WHERE event_id = ? ORDER BY id ASC");
@@ -751,16 +791,34 @@ class EventService
         $stmt = $this->db->prepare("UPDATE discord_events SET operation_id = ? WHERE id = ?");
         $stmt->execute([$operationId, $eventId]);
 
-        // Attempt to backpropagate manager to the operation
+        // Attempt to backpropagate manager to the operation.
+        // - Empty category (org event): manager_role=BANKER, manager_user_id=NULL
+        // - UNIT_ROLE (Personal): manager_role=NULL, manager_user_id=creator_id
+        // - Other roles: manager_role=role, manager_user_id=creator_id
         $event = $this->getEventById($eventId);
-        if ($event && !empty($event['category_roles'])) {
-            $decoded = json_decode($event['category_roles'], true);
-            if (is_array($decoded) && !empty($decoded)) {
-                $managerRole = strtolower(trim($decoded[0]));
-                $managerUserId = (int)$event['creator_id'];
+        if ($event) {
+            $evManagerRole = null;
+            if (!empty($event['category_roles'])) {
+                $decoded = json_decode($event['category_roles'], true);
+                if (is_array($decoded) && !empty($decoded)) {
+                    $evManagerRole = strtolower(trim($decoded[0]));
+                }
+            }
 
+            if (empty($evManagerRole)) {
+                // Empty category → org event, manager is BANKER with no specific user
                 $stmtUpdate = $this->db->prepare("UPDATE operations SET manager_role = ?, manager_user_id = ? WHERE id = ? AND manager_role IS NULL");
-                $stmtUpdate->execute([$managerRole, $managerUserId, $operationId]);
+                $stmtUpdate->execute([\App\Enum\SystemRole::BANKER->value, null, $operationId]);
+            } elseif ($evManagerRole === \App\Enum\SystemRole::UNIT_ROLE->value) {
+                // UNIT_ROLE: only persist manager_user_id, keep manager_role as NULL
+                $managerUserId = (int)$event['creator_id'];
+                $stmtUpdate = $this->db->prepare("UPDATE operations SET manager_user_id = ? WHERE id = ? AND manager_role IS NULL");
+                $stmtUpdate->execute([$managerUserId, $operationId]);
+            } else {
+                // Other roles: persist both manager_role and manager_user_id
+                $managerUserId = (int)$event['creator_id'];
+                $stmtUpdate = $this->db->prepare("UPDATE operations SET manager_role = ?, manager_user_id = ? WHERE id = ? AND manager_role IS NULL");
+                $stmtUpdate->execute([$evManagerRole, $managerUserId, $operationId]);
             }
         }
     }

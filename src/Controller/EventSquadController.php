@@ -139,7 +139,16 @@ class EventSquadController extends Controller
 
             if (is_array($rolesArr)) {
                 foreach ($rolesArr as $r) {
-                    $rid = is_array($r) ? ($r['id'] ?? '') : ($r->id ?? '');
+                    // Handle both object format {"id": "123", "name": "..."} and string format "123"
+                    if (is_array($r)) {
+                        $rid = $r['id'] ?? '';
+                    } elseif (is_string($r)) {
+                        $rid = $r;
+                    } elseif (is_object($r)) {
+                        $rid = $r->id ?? '';
+                    } else {
+                        continue;
+                    }
                     if (!$rid) continue;
 
                     if (in_array($rid, $captainIds)) {

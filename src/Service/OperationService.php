@@ -35,7 +35,7 @@ class OperationService
     public function getPersonalHistoryOperations(int $userId): array
     {
         return $this->getHistoryOperationsByMatch(
-            'bt.initiator_user_id = :user_id AND bt.initiator_role_context IS NULL',
+            '(bt.initiator_user_id = :user_id AND bt.initiator_role_context IS NULL) OR (bt.target_user_id = :user_id AND bt.target_role_context IS NULL)',
             [':user_id' => $userId, ':viewer_user_id' => $userId],
             true,
             "o.manager_user_id = :user_id AND (o.manager_role = '" . \App\Enum\SystemRole::UNIT_ROLE->value . "' OR o.manager_role IS NULL)"
@@ -686,7 +686,8 @@ class OperationService
         int $amount,
         string $notes = '',
         ?string $actingManagerRole = null,
-        ?int $operationId = null
+        ?int $operationId = null,
+        ?int $managerUserId = null
     ): int
     {
         if (!in_array($type, [TransactionType::EVENT_PROFIT, TransactionType::EVENT_OUTGO], true)) {
@@ -718,13 +719,21 @@ class OperationService
                     throw new \RuntimeException('Selected operation is invalid or not accessible.');
                 }
             } else {
-                // EVENT operations: manager_role is always set (BANKER for generic org ops, or the acting role)
-                // manager_user_id is set only when the first action identifies who the manager is
-                $managerRole = $actingManagerRole ?? SystemRole::BANKER->value;
-                $managerUserId = ($actingManagerRole !== null) ? $userId : null;
+                // EVENT operations: manager_role/manager_user_id assignment depends on the acting role.
+                // - Org roles (BANKER, CAPTAIN, etc.): manager_role=role, manager_user_id from caller.
+                // - UNIT_ROLE (Personal): manager_role=NULL, manager_user_id=creator_id.
+                // - No acting role (org event / sell_group): manager_role=BANKER, manager_user_id=NULL.
+                if ($actingManagerRole !== null) {
+                    $dbManagerRole = $actingManagerRole;
+                    $dbManagerUserId = $managerUserId;
+                } else {
+                    // UNIT_ROLE: manager_role stays NULL in DB, manager_user_id from caller.
+                    $dbManagerRole = null;
+                    $dbManagerUserId = $managerUserId;
+                }
 
                 $stmt = $this->pdo->prepare("INSERT INTO operations (type, status, created_by, description, manager_role, manager_user_id) VALUES (?, ?, ?, ?, ?, ?) RETURNING id");
-                $stmt->execute([OperationType::EVENT->value, OperationStatus::PENDING->value, $userId, $notes, $managerRole, $managerUserId]);
+                $stmt->execute([OperationType::EVENT->value, OperationStatus::PENDING->value, $userId, $notes, $dbManagerRole, $dbManagerUserId]);
                 $operationId = (int)$stmt->fetchColumn();
             }
 
@@ -734,26 +743,89 @@ class OperationService
             $targetUserId = null;
             $targetRole = null;
             $initiatorRole = null;
+            $bankerClaimedManager = false;
 
-            if ($actingManagerRole !== null) {
-                // Determine if we have funds for auto-confirm
-                $hasFunds = true;
-                if ($sign === '-') {
-                    $actingRoleEnum = SystemRole::tryFrom($actingManagerRole);
-                    $currentFunds = $this->transactionService->getUserRoleFunds($userId, $actingRoleEnum);
-                    if ($amount > $currentFunds) {
-                        $hasFunds = false;
+            if ($actingManagerRole === SystemRole::BANKER->value) {
+                // BANKER-managed event (sell_group / org event with empty category):
+                // If the user IS a banker, auto-confirm with banker context.
+                // Otherwise, PENDING — needs banker approval.
+                // For org events (managerUserId=null), any banker can auto-confirm.
+                // For banker-managed events with a specific manager, only that manager can auto-confirm.
+                // BUG FIX: initiator_role_context must reflect the user's ACTUAL role, not the fallback manager role.
+                // A non-banker creating an org event should have initiator_role_context=NULL (personal),
+                // not BANKER — they don't have the banker role.
+                $isBanker = user_can(SystemRole::BANKER);
+                $initiatorRole = $isBanker ? SystemRole::BANKER : null;
+                $isManager = ($managerUserId === null) ? $isBanker : ($userId === $managerUserId);
+
+                if ($isManager) {
+                    // Manager (banker) is creating the transaction — auto-confirm if sufficient banker funds
+                    $hasFunds = true;
+                    if ($sign === '-') {
+                        $currentFunds = $this->transactionService->getUserRoleFunds($userId, SystemRole::BANKER);
+                        if ($amount > $currentFunds) {
+                            $hasFunds = false;
+                        }
+                    }
+
+                    if ($hasFunds) {
+                        $status = TransactionStatus::CONFIRMED;
+                        $targetUserId = $userId;
+                        $targetRole = SystemRole::BANKER;
+                    }
+
+                    // For org events (manager_user_id=null), the first banker to act becomes the manager
+                    if ($managerUserId === null) {
+                        $bankerClaimedManager = true;
                     }
                 }
+                // When PENDING (not manager or insufficient funds), target is not yet determined
+            } elseif ($actingManagerRole !== null) {
+                // Other roles (captain, merchant, etc.): user acts in their role context.
+                // Only the manager (event creator) can auto-confirm. Others must wait for approval.
+                // BUG FIX: initiator_role_context must reflect the user's ACTUAL role.
+                // If the user doesn't have the actingManagerRole, their initiator context is personal (null).
+                $actingRoleEnum = SystemRole::tryFrom($actingManagerRole);
+                $userHasRole = ($actingRoleEnum && user_can($actingRoleEnum));
+                $initiatorRole = $userHasRole ? $actingRoleEnum : null;
 
-                if ($hasFunds) {
-                    $status = ($actingManagerRole === SystemRole::BANKER->value) ? TransactionStatus::COMPLETED : TransactionStatus::CONFIRMED;
+                if ($userHasRole && $managerUserId !== null && $userId === $managerUserId) {
+                    // Manager with the required role is creating the transaction — auto-confirm if sufficient role funds
+                    $hasFunds = true;
+                    if ($sign === '-') {
+                        $currentFunds = $this->transactionService->getUserRoleFunds($userId, $actingRoleEnum);
+                        if ($amount > $currentFunds) {
+                            $hasFunds = false;
+                        }
+                    }
+
+                    if ($hasFunds) {
+                        $status = TransactionStatus::CONFIRMED;
+                        $targetUserId = $userId;
+                        $targetRole = $actingRoleEnum;
+                    }
                 }
+                // When PENDING (not manager, insufficient funds, or user lacks role), target is not yet determined
+            } else {
+                // UNIT_ROLE (Personal): user acts in personal context.
+                // Only the manager (event creator) can auto-confirm. Others must wait for approval.
+                if ($managerUserId !== null && $userId === $managerUserId) {
+                    $hasFunds = true;
+                    if ($sign === '-') {
+                        $currentFunds = $this->transactionService->getUserRoleFunds($userId, null);
+                        if ($amount > $currentFunds) {
+                            $hasFunds = false;
+                        }
+                    }
 
-                // If user is acting as manager for their OWN event, they are both initiator and target context
-                $targetUserId = $userId;
-                $targetRole = SystemRole::tryFrom($actingManagerRole);
-                $initiatorRole = SystemRole::tryFrom($actingManagerRole);
+                    if ($hasFunds) {
+                        $status = TransactionStatus::CONFIRMED;
+                        $targetUserId = $userId;
+                    }
+                }
+                // When PENDING, target is not yet determined — will be set on approval
+                $targetRole = null;
+                $initiatorRole = null;
             }
 
             $this->transactionService->createTransaction(
@@ -769,6 +841,11 @@ class OperationService
                 (int)$operationId
             );
 
+            // For BANKER-managed org events (manager_user_id=null), the first banker to act becomes the manager.
+            if ($bankerClaimedManager) {
+                $this->updateOperationManagerInDb($operationId, SystemRole::BANKER->value, $userId);
+            }
+
             $this->pdo->commit();
             return $operationId;
         } catch (\Exception $e) {
@@ -780,7 +857,7 @@ class OperationService
     /**
      * Approva un'operazione in pending
      */
-    public function approveOperationAndTransactions(int $transactionId, ?int $targetUserId, SystemRole $targetRole, int $calculatedAmount = 0): void
+    public function approveOperationAndTransactions(int $transactionId, ?int $targetUserId, ?SystemRole $targetRole, int $calculatedAmount = 0): void
     {
         $this->pdo->beginTransaction();
         try {
@@ -807,7 +884,9 @@ class OperationService
             }
 
             // Update transaction status to COMPLETED with target user/role
-            $this->transactionService->updateTransactionStatus($transactionId, TransactionStatus::COMPLETED, $targetUserId, $targetRole);
+            // Force nullifying target_role_context when target is personal (UNIT_ROLE / sell_group)
+            $forceNullRole = ($targetRole === null);
+            $this->transactionService->updateTransactionStatus($transactionId, TransactionStatus::COMPLETED, $targetUserId, $targetRole, $forceNullRole);
 
             // Only update operation status to COMPLETED for non-EVENT transactions
             // EVENT transactions keep the operation in PENDING state for banker review
@@ -843,7 +922,7 @@ class OperationService
         int $operationId,
         array $transactionIds,
         ?int $targetUserId,
-        SystemRole $targetRole
+        ?SystemRole $targetRole
     ): int {
         $ids = array_values(array_unique(array_filter(array_map('intval', $transactionIds), static fn(int $v): bool => $v > 0)));
         if (empty($ids)) {
@@ -950,12 +1029,15 @@ class OperationService
                 }
             }
 
+            // Force nullifying target_role_context when target is personal (UNIT_ROLE / sell_group)
+            $forceNullRole = ($targetRole === null);
             foreach ($rows as $row) {
                 $this->transactionService->updateTransactionStatus(
                     (int)$row['id'],
                     TransactionStatus::COMPLETED,
                     $targetUserId,
-                    $targetRole
+                    $targetRole,
+                    $forceNullRole
                 );
             }
 
@@ -1238,8 +1320,7 @@ class OperationService
             return;
         }
 
-        $operation->manager_role = \App\Enum\SystemRole::BANKER->value;
-
+        // For EVENT operations with NULL manager_role, resolve from linked event
         if ($operation->type === \App\Enum\OperationType::EVENT->value) {
             $eventService = new \App\Service\EventService();
             $relatedEvents = $eventService->getEventsByOperationId($operation->id);
@@ -1247,23 +1328,62 @@ class OperationService
 
             $primaryEvent = !empty($relatedEvents) ? reset($relatedEvents) : (!empty($sellGroupEvents) ? reset($sellGroupEvents) : null);
 
-            if ($primaryEvent && !empty($primaryEvent['category_roles'])) {
-                $decoded = json_decode($primaryEvent['category_roles'], true);
-                if (is_array($decoded) && !empty($decoded)) {
-                    $operation->manager_role = strtolower(trim($decoded[0]));
-                    $operation->manager_user_id = (int)$primaryEvent['creator_id'];
-                    
-                    if ($operation->manager_user_id > 0) {
-                        $stmtU = $this->pdo->prepare("SELECT username FROM users WHERE id = :id");
-                        $stmtU->execute([':id' => $operation->manager_user_id]);
-                        $operation->manager_username = $stmtU->fetchColumn() ?: null;
+            if ($primaryEvent) {
+                $evManagerRole = null;
+                if (!empty($primaryEvent['category_roles'])) {
+                    $decoded = json_decode($primaryEvent['category_roles'], true);
+                    if (is_array($decoded) && !empty($decoded)) {
+                        $evManagerRole = strtolower(trim($decoded[0]));
                     }
+                }
 
-                    $this->updateOperationManagerInDb($operation->id, $operation->manager_role, $operation->manager_user_id);
+                if (empty($evManagerRole)) {
+                    // Empty category → org event, manager is BANKER with no specific user
+                    $operation->manager_role = \App\Enum\SystemRole::BANKER->value;
+                    $operation->manager_user_id = null;
+                    $this->updateOperationManagerInDb($operation->id, $operation->manager_role, null);
                     return;
                 }
+
+                // Category has a role
+                $resolvedRole = $evManagerRole;
+                $operation->manager_user_id = (int)$primaryEvent['creator_id'];
+                
+                if ($operation->manager_user_id > 0) {
+                    $stmtU = $this->pdo->prepare("SELECT username FROM users WHERE id = :id");
+                    $stmtU->execute([':id' => $operation->manager_user_id]);
+                    $operation->manager_username = $stmtU->fetchColumn() ?: null;
+                }
+
+                if ($resolvedRole === \App\Enum\SystemRole::UNIT_ROLE->value) {
+                    // UNIT_ROLE (Personal): keep manager_role NULL in both DB and memory.
+                    // Only persist manager_user_id. The NULL manager_role signals "Personal"
+                    // to templates and permission logic.
+                    $this->updateOperationManagerInDb($operation->id, null, $operation->manager_user_id);
+                } else {
+                    // Other roles: set manager_role in memory and persist both to DB
+                    $operation->manager_role = $resolvedRole;
+                    $this->updateOperationManagerInDb($operation->id, $operation->manager_role, $operation->manager_user_id);
+                }
+                return;
             }
         }
+
+        // For EVENT_PAYMENT and SALARY_PAYMENT with NULL manager_role, NULL means UNIT_ROLE (Personal).
+        // These types inherit their manager from a source EVENT operation — NULL is intentional.
+        // Do NOT fall through to the BANKER default. Just populate the username if needed.
+        $paymentTypes = [\App\Enum\OperationType::EVENT_PAYMENT->value, \App\Enum\OperationType::SALARY_PAYMENT->value];
+        if (in_array($operation->type, $paymentTypes, true)) {
+            if ($operation->manager_user_id !== null && empty($operation->manager_username)) {
+                $stmtU = $this->pdo->prepare("SELECT username FROM users WHERE id = :id");
+                $stmtU->execute([':id' => $operation->manager_user_id]);
+                $operation->manager_username = $stmtU->fetchColumn() ?: null;
+            }
+            return;
+        }
+
+        // Default fallback for non-event or unlinked operations: BANKER
+        $operation->manager_role = \App\Enum\SystemRole::BANKER->value;
         
         // If not a department event, or no event linked, Manager is the structured role who APPROVED or INITIATED the transaction.
         $structuredRoles = [

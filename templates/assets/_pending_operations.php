@@ -50,6 +50,7 @@ $linkBase = $linkBase ?? '/assets/operation';
                         $displayQty = ($assetType === 'ITEM') ? (string)(int)$rawQty : (rtrim(rtrim(number_format($rawQty, 3, '.', ''), '0'), '.'));
                         $managerRole = $pending['manager_role'] ?? null;
                         $managerLabel = strtoupper($managerRole ?? 'Personal');
+                        if ($managerLabel === 'UNIT_ROLE') $managerLabel = 'PERSONAL';
                         $managerUsername = $pending['manager_username'] ?? null;
                     ?>
                     <tr>

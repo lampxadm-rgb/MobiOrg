@@ -40,6 +40,8 @@ $opBasePath   = $roleContext
             <button class="btn btn-sm btn-primary" hx-get="/assets/edit?id=<?= $asset->id ?>" hx-target="#modal-container" title="Edit">
                 <i class="bi bi-pencil me-1"></i> Edit
             </button>
+            <?php endif; ?>
+            <?php if ($canDelete ?? false): ?>
             <button class="btn btn-sm btn-danger ms-auto" hx-get="/assets/delete?id=<?= $asset->id ?>" hx-target="#modal-container" title="Delete">
                 <i class="bi bi-trash me-1"></i> Delete
             </button>

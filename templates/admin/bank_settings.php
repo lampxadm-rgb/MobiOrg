@@ -45,6 +45,25 @@
                         </div>
                     </div>
 
+                    <div class="mb-4">
+                        <label class="form-label fw-bold"><?= trans('admin_settings.salary_eligible_roles') ?></label>
+                        <div class="form-text mb-2">
+                            <?= trans('admin_settings.salary_eligible_roles_help') ?>
+                        </div>
+                        <?php foreach ($availableRoles as $role): ?>
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" name="salary_roles[]"
+                                   value="<?= htmlspecialchars($role['system_role'] ?? '') ?>"
+                                   id="salary_role_<?= htmlspecialchars($role['system_role'] ?? '') ?>"
+                                   <?= in_array($role['system_role'] ?? '', $salaryRoles) ? 'checked' : '' ?>>
+                            <label class="form-check-label" for="salary_role_<?= htmlspecialchars($role['system_role'] ?? '') ?>">
+                                <?= htmlspecialchars($role['discord_role_name'] ?? ($role['system_role'] ?? 'Unknown')) ?>
+                                <small class="text-muted">(<?= htmlspecialchars($role['system_role'] ?? '') ?>)</small>
+                            </label>
+                        </div>
+                        <?php endforeach; ?>
+                    </div>
+
                     <button type="submit" class="btn btn-primary d-flex align-items-center gap-2">
                         <span><i class="bi bi-save"></i> <?= trans('admin_settings.bank_save') ?></span>
                     </button>

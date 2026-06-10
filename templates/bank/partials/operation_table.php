@@ -14,6 +14,7 @@ use App\Enum\SystemRole;
 $showRoles = $showRoles ?? true; // rimuovere se non vogliamo più mostrare le colonne dei ruoli
 $pendingOperations = $pendingOperations ?? [];
 $isBanker = $isBanker ?? false;
+$linkBase = $linkBase ?? '/bank/operation';
 
 // Merge regular and pending operations
 $allOperations = array_merge($pendingOperations, $operations);
@@ -105,7 +106,7 @@ $allOperations = array_values($dedupedOperations);
                         </td>
                         <td class="small"><?= htmlspecialchars($op->display_transaction_notes ?? $op->description ?? '') ?></td>
                         <td class="text-end">
-                            <a href="<?= htmlspecialchars(rtrim((string)parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH), '/')) ?>/operation?id=<?= (int)$op->id ?>" class="btn btn-sm btn-outline-primary">Details</a>
+                            <a href="<?= htmlspecialchars($linkBase) ?>?id=<?= (int)$op->id ?>" class="btn btn-sm btn-outline-primary">Details</a>
                         </td>
                     </tr>
                 <?php endforeach; ?>

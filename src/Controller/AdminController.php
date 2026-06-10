@@ -89,19 +89,25 @@ class AdminController extends Controller
         $transferTaxPercentage = $this->settingService->getTaxPercentage();
         $calculationMode = $this->settingService->get('bank_calculation_mode', '0');
 
+        $salaryRolesString = $this->settingService->get('salary_eligible_roles', 'unit_role');
+        $salaryRoles = array_filter(array_map('trim', explode(',', $salaryRolesString)));
+        $availableRoles = $this->roleService->getAllRoleConfigurations();
+
         $this->render('admin/bank_settings', [
             'pageTitle' => trans('admin_settings.bank_title'),
             'credit_value' => $creditValue,
             'tax_percentage' => $taxPercentage,
             'transfer_tax_percentage' => $transferTaxPercentage,
-            'calculation_mode' => $calculationMode
+            'calculation_mode' => $calculationMode,
+            'salaryRoles' => $salaryRoles,
+            'availableRoles' => $availableRoles
         ]);
     }
 
     public function updateBankSettings()
     {
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-            global $logger;
+            $logger = new \App\Service\LoggerService();
 
             $creditValue = trim($_POST['credit_value'] ?? '');
             if (empty($creditValue) && !empty($_POST['credit_value_visible'])) {
@@ -123,8 +129,11 @@ class AdminController extends Controller
                 $this->settingService->set('bank_tax_percentage', (string)$taxPercentage);
                 $this->settingService->set('bank_transfer_tax_percentage', (string)$transferTaxPercentage);
                 $this->settingService->set('bank_calculation_mode', $calculationMode ? '1' : '0');
-                
-                $logger->info('ADMIN', 'Updated Bank Settings', ['credit_value' => $creditValue, 'tax_percentage' => $taxPercentage, 'transfer_tax_percentage' => $transferTaxPercentage, 'calculation_mode' => $calculationMode]);
+
+                $salaryRoles = $_POST['salary_roles'] ?? [];
+                $this->settingService->set('salary_eligible_roles', implode(',', $salaryRoles));
+
+                $logger->info('ADMIN', 'Updated Bank Settings', ['credit_value' => $creditValue, 'tax_percentage' => $taxPercentage, 'transfer_tax_percentage' => $transferTaxPercentage, 'calculation_mode' => $calculationMode, 'salary_eligible_roles' => implode(',', $salaryRoles)]);
                 $this->addFlash('success', trans('admin_settings.bank_settings_updated'));
             }
 

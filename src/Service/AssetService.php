@@ -1174,12 +1174,13 @@ class AssetService
                 );
 
                 // 2. Add asset to receiver hangar (creates ADD log with COMPLETED)
+                // is_shared is NOT inherited during transfer — receiver gets DB default (false)
                 $this->addAsset(
                     $receiverId, $receiverRole,
                     $asset->reference_id, $asset->asset_type,
                     (float)$first['quantity'], $asset->quality,
                     'Transfer Receipt Confirmed', $locationType, $locationId, $operationId,
-                    $asset->is_shared,
+                    null,
                     (int)$first['asset_id']
                 );
 
@@ -1204,12 +1205,13 @@ class AssetService
                 );
 
                 // 2. Add asset to claimer hangar (creates ADD log with COMPLETED)
+                // is_shared is NOT inherited during donation — receiver gets DB default (false)
                 $this->addAsset(
                     $claimerId, $claimerRole,
                     $asset->reference_id, $asset->asset_type,
                     (float)$first['quantity'], $asset->quality,
                     'Donation received', $locationType, $locationId, $operationId,
-                    $asset->is_shared,
+                    null,
                     (int)$first['asset_id']
                 );
 

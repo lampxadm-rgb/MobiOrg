@@ -2,6 +2,7 @@
 namespace App\Service;
 
 use App\Core\Database;
+use App\Service\RoleService;
 use Minishlink\WebPush\WebPush;
 use Minishlink\WebPush\Subscription;
 
@@ -96,7 +97,7 @@ class NotificationService {
         if (empty($subscriptions)) return;
 
         $payload = json_encode([
-            'title' => config('app.tag'),
+            'title' => config('app.tag', 'DSC'),
             'body' => $message,
             'url' => $link,
             'icon' => '/favicon.ico'

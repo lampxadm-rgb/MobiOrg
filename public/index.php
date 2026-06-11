@@ -128,6 +128,10 @@ try {
         $controller = new \App\Controller\AdminEventController();
         $controller->delete(); // Delete Category
 
+    } elseif ($requestUri === '/admin/events/save-voice-channels') {
+        $controller = new \App\Controller\AdminEventController();
+        $controller->saveVoiceChannels(); // Save Voice Channels for Presence
+
     } elseif ($requestUri === '/api/bot/sync-roles') {
         $controller = new \App\Controller\Api\BotController();
         $controller->syncRoles();
@@ -179,6 +183,10 @@ try {
     } elseif ($requestUri === '/api/notifications/mark-all-read') {
         $controller = new \App\Controller\Api\NotificationController();
         $controller->markAllRead();
+
+    } elseif ($requestUri === '/api/channels') {
+        $controller = new \App\Controller\Api\EventApiController();
+        $controller->getDiscordChannels();
 
     // --- EVENTS ROUTES ---
     } elseif ($requestUri === '/events') {

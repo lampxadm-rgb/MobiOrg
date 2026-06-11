@@ -136,6 +136,34 @@ class DiscordService
     }
 
     /**
+     * Fetches the list of Discord channels from the bot.
+     *
+     * @return array List of channels [{id, name, type}, ...]. Empty array on failure.
+     */
+    public function getChannels(): array
+    {
+        $url = rtrim($this->botUrl, '/') . '/channels';
+
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 5);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 3);
+
+        $response = curl_exec($ch);
+        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+
+        if ($httpCode === 200 && $response) {
+            $data = json_decode($response, true);
+            if (is_array($data)) {
+                return $data;
+            }
+        }
+
+        return [];
+    }
+
+    /**
      * Checks if the Discord Bot is reachable.
      */
     public function isBotReachable(int $timeout = 1, int $connectTimeout = 1): bool

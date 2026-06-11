@@ -16,7 +16,11 @@
                         </div>
                         <div class="mb-3">
                             <label class="form-label fw-bold"><?= trans('admin_events.channel_id'); ?></label>
-                            <input type="text" name="channel_id" id="channelId" required class="form-control" placeholder="Es. 123456789012345678" maxlength="20">
+                            <select name="channel_id" id="channelId" required class="form-select">
+                                <option value="" disabled selected><?= trans('admin_events.channel_loading'); ?></option>
+                            </select>
+                            <input type="text" id="channelIdFallback" class="form-control mt-2 d-none" placeholder="Es. 123456789012345678" maxlength="20">
+                            <div id="channelIdError" class="form-text text-danger d-none"><?= trans('admin_events.channel_fetch_error'); ?></div>
                         </div>
                         <div class="row mb-3">
                             <div class="col-md-4">
@@ -107,15 +111,15 @@
                                     <span class="text-muted small"><?= trans('admin_events.category'); ?></span><br>
                                     <strong><?= htmlspecialchars($cat->category ?? ''); ?></strong>
                                 </div>
-                                <div class="col-6 col-md-2 text-truncate" title="<?= htmlspecialchars($cat->channel_id ?? ''); ?>">
+                                <div class="col-6 col-md-1 text-truncate" title="<?= htmlspecialchars($cat->channel_id ?? ''); ?>">
                                     <span class="text-muted small"><?= trans('admin_events.channel_id'); ?></span><br>
-                                    <span><?= htmlspecialchars($cat->channel_id ?? ''); ?></span>
+                                    <span class="channel-name-display" data-channel-id="<?= htmlspecialchars($cat->channel_id ?? ''); ?>"><?= htmlspecialchars($cat->channel_id ?? ''); ?></span>
                                 </div>
                                 <div class="col-6 col-md-1">
                                     <span class="text-muted small"><?= trans('admin_events.credits'); ?></span><br>
                                     <?= htmlspecialchars((string)($cat->credits ?? '0')); ?>
                                 </div>
-                                <div class="col-6 col-md-2">
+                                <div class="col-6 col-md-1">
                                     <span class="text-muted small"><?= trans('admin_events.sell_group'); ?></span><br>
                                     <?php if ($cat->sell_group == 1): ?>
                                         <span class="badge bg-success"><?= trans('admin_events.yes'); ?></span>
@@ -126,6 +130,31 @@
                                 <div class="col-6 col-md-1">
                                     <span class="text-muted small">%</span><br>
                                     <?= htmlspecialchars((string)($cat->percentage ?? '0')); ?>%
+                                </div>
+                                <div class="col-12 col-md-2">
+                                    <span class="text-muted small"><?= trans('admin_events.enabled_participation_buttons'); ?></span><br>
+                                    <?php
+                                    $hasBtn = false;
+                                    if (!empty($cat->allow_join)) {
+                                        echo '<span class="badge bg-success me-1 mb-1"><i class="bi bi-check-circle me-1"></i>' . trans('admin_events.join') . '</span>';
+                                        $hasBtn = true;
+                                    }
+                                    if (!empty($cat->allow_maybe)) {
+                                        echo '<span class="badge bg-warning me-1 mb-1"><i class="bi bi-question-circle me-1"></i>' . trans('admin_events.maybe') . '</span>';
+                                        $hasBtn = true;
+                                    }
+                                    if (!empty($cat->allow_decline)) {
+                                        echo '<span class="badge bg-danger me-1 mb-1"><i class="bi bi-x-circle me-1"></i>' . trans('admin_events.decline') . '</span>';
+                                        $hasBtn = true;
+                                    }
+                                    if (!empty($cat->allow_remove)) {
+                                        echo '<span class="badge bg-secondary me-1 mb-1"><i class="bi bi-trash me-1"></i>' . trans('admin_events.cancel') . '</span>';
+                                        $hasBtn = true;
+                                    }
+                                    if (!$hasBtn) {
+                                        echo '<span class="badge bg-secondary">' . trans('admin_events.none') . '</span>';
+                                    }
+                                    ?>
                                 </div>
                                 <div class="col-12 col-md-2">
                                     <span class="text-muted small"><?= trans('admin_events.roles'); ?></span><br>
@@ -178,11 +207,179 @@
                 <?php endif; ?>
             </div>
         </div>
+
+        <!-- Voice Channels for Presence Monitoring -->
+        <div class="card shadow-sm mt-4">
+            <div class="card-header">
+                <h3 class="card-title h5 mb-0"><i class="bi bi-mic"></i> <?= trans('admin_events.voice_channels_title'); ?></h3>
+            </div>
+            <div class="card-body">
+                <p class="text-muted small"><?= trans('admin_events.voice_channels_desc'); ?></p>
+                <form method="post" action="/admin/events/save-voice-channels" id="voiceChannelsForm">
+                    <?= csrf_field() ?>
+                    <div id="voiceChannelsList" class="border rounded p-3 mb-3" style="max-height: 300px; overflow-y: auto;">
+                        <div class="text-center py-3">
+                            <span class="spinner-grow spinner-grow-sm" role="status"></span>
+                            <span class="ms-2"><?= trans('admin_events.channel_loading'); ?></span>
+                        </div>
+                    </div>
+                    <div id="voiceChannelsFallback" class="d-none border rounded p-3 mb-3 text-danger">
+                        <?= trans('admin_events.channel_fetch_error'); ?>
+                    </div>
+                    <button type="submit" class="btn btn-primary d-flex align-items-center gap-2">
+                        <i class="bi bi-save"></i> <?= trans('admin_events.voice_channels_save'); ?>
+                    </button>
+                </form>
+            </div>
+        </div>
     </div>
 </div>
 
 <script>
 document.addEventListener('DOMContentLoaded', function() {
+    // --- Discord Channel Dropdown ---
+    const channelSelect = document.getElementById('channelId');
+    const channelFallback = document.getElementById('channelIdFallback');
+    const channelError = document.getElementById('channelIdError');
+    let channelsLoaded = false;
+
+    async function loadChannels() {
+        try {
+            const response = await fetch('/api/channels', {
+                headers: { 'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]')?.content || '' }
+            });
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            const data = await response.json();
+            const channels = data.channels || [];
+
+            // Clear placeholder
+            channelSelect.innerHTML = '';
+
+            if (channels.length === 0) {
+                // Bot offline or no channels — show fallback text input
+                channelSelect.classList.add('d-none');
+                channelSelect.removeAttribute('required');
+                channelFallback.classList.remove('d-none');
+                channelFallback.setAttribute('required', '');
+                channelFallback.name = 'channel_id';
+                channelSelect.removeAttribute('name');
+                channelError.classList.remove('d-none');
+                return;
+            }
+
+            channelSelect.name = 'channel_id';
+            channelSelect.setAttribute('required', '');
+
+            // Add default placeholder option
+            const defaultOpt = document.createElement('option');
+            defaultOpt.value = '';
+            defaultOpt.disabled = true;
+            defaultOpt.selected = true;
+            defaultOpt.textContent = '<?= trans('admin_events.channel_select'); ?>';
+            channelSelect.appendChild(defaultOpt);
+
+            // Only show text channels for event category configuration
+            // (voice/stage channels will be used for a different configuration)
+            const textChannels = channels.filter(c => c.type === 'text' || c.type === '0').sort((a, b) => a.name.localeCompare(b.name));
+
+            textChannels.forEach(ch => {
+                const opt = document.createElement('option');
+                opt.value = ch.id;
+                opt.textContent = '#' + ch.name;
+                channelSelect.appendChild(opt);
+            });
+
+            channelsLoaded = true;
+
+            // Resolve channel names in the category list
+            const channelMap = {};
+            channels.forEach(ch => { channelMap[ch.id] = ch.name; });
+            document.querySelectorAll('.channel-name-display').forEach(el => {
+                const cid = el.dataset.channelId;
+                if (cid && channelMap[cid]) {
+                    el.textContent = channelMap[cid];
+                    el.closest('.text-truncate, [class*="text-truncate"]')?.setAttribute('title', cid);
+                }
+            });
+        } catch (e) {
+            // Bot unreachable — show fallback text input
+            channelSelect.classList.add('d-none');
+            channelSelect.removeAttribute('required');
+            channelFallback.classList.remove('d-none');
+            channelFallback.setAttribute('required', '');
+            channelFallback.name = 'channel_id';
+            channelSelect.removeAttribute('name');
+            channelError.classList.remove('d-none');
+        }
+    }
+
+    loadChannels();
+
+    // --- Voice Channels Presence Checklist ---
+    const voiceChannelsList = document.getElementById('voiceChannelsList');
+    const voiceChannelsFallback = document.getElementById('voiceChannelsFallback');
+    // Saved channel IDs passed from PHP
+    const savedVoiceChannels = <?= json_encode($voice_channels ?? []); ?>;
+
+    async function loadVoiceChannels() {
+        try {
+            const response = await fetch('/api/channels', {
+                headers: { 'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]')?.content || '' }
+            });
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            const data = await response.json();
+            const channels = data.channels || [];
+
+            const voiceChannels = channels.filter(c => c.type === 'voice' || c.type === '2').sort((a, b) => a.name.localeCompare(b.name));
+            const stageChannels = channels.filter(c => c.type === 'stage' || c.type === '13').sort((a, b) => a.name.localeCompare(b.name));
+
+            if (voiceChannels.length === 0 && stageChannels.length === 0) {
+                voiceChannelsList.innerHTML = '<div class="text-muted text-center py-2">' + '<?= trans('admin_events.voice_channels_none'); ?>' + '</div>';
+                return;
+            }
+
+            let html = '';
+
+            if (voiceChannels.length > 0) {
+                html += '<div class="fw-bold small text-muted mb-1"><i class="bi bi-mic"></i> <?= trans('admin_events.channel_type_voice'); ?></div>';
+                html += '<div class="row g-2 mb-3">';
+                voiceChannels.forEach(ch => {
+                    const checked = savedVoiceChannels.includes(ch.id) ? 'checked' : '';
+                    html += '<div class="col-12 col-sm-6 col-md-4">';
+                    html += '  <div class="form-check">';
+                    html += '    <input class="form-check-input voice-channel-check" type="checkbox" name="voice_channels[]" value="' + ch.id + '" id="vc_' + ch.id + '" ' + checked + '>';
+                    html += '    <label class="form-check-label" for="vc_' + ch.id + '"><i class="bi bi-mic me-1"></i>' + ch.name + '</label>';
+                    html += '  </div>';
+                    html += '</div>';
+                });
+                html += '</div>';
+            }
+
+            if (stageChannels.length > 0) {
+                html += '<div class="fw-bold small text-muted mb-1"><i class="bi bi-broadcast"></i> <?= trans('admin_events.channel_type_stage'); ?></div>';
+                html += '<div class="row g-2">';
+                stageChannels.forEach(ch => {
+                    const checked = savedVoiceChannels.includes(ch.id) ? 'checked' : '';
+                    html += '<div class="col-12 col-sm-6 col-md-4">';
+                    html += '  <div class="form-check">';
+                    html += '    <input class="form-check-input voice-channel-check" type="checkbox" name="voice_channels[]" value="' + ch.id + '" id="vc_' + ch.id + '" ' + checked + '>';
+                    html += '    <label class="form-check-label" for="vc_' + ch.id + '"><i class="bi bi-broadcast me-1"></i>' + ch.name + '</label>';
+                    html += '  </div>';
+                    html += '</div>';
+                });
+                html += '</div>';
+            }
+
+            voiceChannelsList.innerHTML = html;
+        } catch (e) {
+            voiceChannelsList.classList.add('d-none');
+            voiceChannelsFallback.classList.remove('d-none');
+        }
+    }
+
+    loadVoiceChannels();
+
+    // --- Edit / Add Form Logic ---
     const editBtns = document.querySelectorAll('.btn-edit');
     const cancelBtn = document.getElementById('cancelEditBtn');
     const submitBtn = document.getElementById('submitBtn');
@@ -194,7 +391,6 @@ document.addEventListener('DOMContentLoaded', function() {
     const showAddFormBtn = document.getElementById('showAddFormBtn');
     
     const categoryName = document.getElementById('categoryName');
-    const channelId = document.getElementById('channelId');
     const credits = document.getElementById('credits');
     const sellGroupSwitch = document.getElementById('sellGroupSwitch');
     const percentage = document.getElementById('percentage');
@@ -220,13 +416,32 @@ document.addEventListener('DOMContentLoaded', function() {
         formTitle.textContent = '<?= trans('admin_events.add_category'); ?>';
         roleRadios.forEach(rb => rb.checked = false);
         lastCheckedRole = null;
+        // Reset channel dropdown
+        if (channelsLoaded) {
+            channelSelect.selectedIndex = 0;
+        } else {
+            channelFallback.value = '';
+        }
     });
 
     editBtns.forEach(btn => {
         btn.addEventListener('click', function() {
             categoryId.value = this.dataset.id;
             categoryName.value = this.dataset.category;
-            channelId.value = this.dataset.channel;
+            // Set channel value (dropdown or fallback)
+            if (channelsLoaded) {
+                channelSelect.value = this.dataset.channel;
+                if (!channelSelect.value) {
+                    // Channel not in list — add a custom option
+                    const customOpt = document.createElement('option');
+                    customOpt.value = this.dataset.channel;
+                    customOpt.textContent = this.dataset.channel;
+                    channelSelect.insertBefore(customOpt, channelSelect.firstChild);
+                    channelSelect.value = this.dataset.channel;
+                }
+            } else {
+                channelFallback.value = this.dataset.channel;
+            }
             credits.value = this.dataset.credits;
             percentage.value = this.dataset.percentage;
             sellGroupSwitch.checked = (String(this.dataset.sellGroup) === '1');
@@ -269,6 +484,12 @@ document.addEventListener('DOMContentLoaded', function() {
         formTitle.textContent = '<?= trans('admin_events.add_category'); ?>';
         roleRadios.forEach(rb => rb.checked = false);
         lastCheckedRole = null;
+        // Reset channel dropdown
+        if (channelsLoaded) {
+            channelSelect.selectedIndex = 0;
+        } else {
+            channelFallback.value = '';
+        }
         
         var collapse = bootstrap.Collapse.getInstance(collapseForm);
         if (collapse) {

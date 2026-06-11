@@ -61,10 +61,18 @@ class BotController extends Controller
         try {
             // Get Verification Role ID (mapped to SystemRole::ACCESS)
             $verificationRoleId = $this->roleService->getDiscordRoleId(\App\Enum\SystemRole::ACCESS);
+
+            // Get configured voice channels for presence monitoring
+            $settingService = new \App\Service\SystemSettingService();
+            $voiceChannelsStr = $settingService->get('presence_voice_channels', '');
+            $voiceChannels = $voiceChannelsStr ? json_decode($voiceChannelsStr, true) : [];
+            if (!is_array($voiceChannels)) {
+                $voiceChannels = [];
+            }
             
             return $this->jsonResponse([
                 'verification_role_id' => $verificationRoleId,
-                // Add other configs here if needed in future
+                'presence_voice_channels' => $voiceChannels,
             ]);
         } catch (\Exception $e) {
             return $this->jsonResponse(['error' => $e->getMessage()], 500);
@@ -154,10 +162,10 @@ class BotController extends Controller
         }
 
         // 1. Check User
-        $user = $this->userService->findByDiscordId($data['discord_id']);
+        $user = $this->userService->findByDiscordId((string)$data['discord_id']);
         if (!$user) {
             $user = new \App\Model\User();
-            $user->discord_id = $data['discord_id'];
+            $user->discord_id = (string)$data['discord_id'];
         }
 
         // 2. Map Payload
@@ -201,7 +209,7 @@ class BotController extends Controller
             $this->jsonResponse(['error' => 'Missing Discord ID'], 400);
         }
 
-        $user = $this->userService->findByDiscordId($data['discord_id']);
+        $user = $this->userService->findByDiscordId((string)$data['discord_id']);
         if (!$user) {
              return $this->jsonResponse(['error' => 'User not found'], 404);
         }

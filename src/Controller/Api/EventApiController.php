@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Controller\Api;
 
 use App\Core\Controller;
+use App\Enum\SystemRole;
+use App\Service\DiscordService;
 use App\Service\EventCategoryService;
 use App\Service\EventService;
 use App\Service\UserService;
@@ -13,6 +15,23 @@ class EventApiController extends Controller
 {
     public function __construct()
     {
+    }
+
+    /**
+     * Get Discord channels from the bot for admin UI dropdowns.
+     * Requires authenticated admin user (session-based).
+     */
+    public function getDiscordChannels(): void
+    {
+        if (!isset($_SESSION['user_id']) || !user_can(SystemRole::ADMIN)) {
+            $this->jsonResponse(['error' => trans('api.errors.unauthorized')], 403);
+            return;
+        }
+
+        $discordService = new DiscordService();
+        $channels = $discordService->getChannels();
+
+        $this->jsonResponse(['channels' => $channels]);
     }
 
     /**
@@ -40,6 +59,14 @@ class EventApiController extends Controller
         $discord_id = $data['discord_id'] ?? null;
         $status = $data['status'] ?? null; // accepted, declined, maybe
         $force_expired = $data['force_expired'] ?? false;
+
+        // Ensure string types — bot may send these as integers in JSON
+        if ($discord_id !== null) {
+            $discord_id = (string)$discord_id;
+        }
+        if ($discord_message_id !== null) {
+            $discord_message_id = (string)$discord_message_id;
+        }
 
         if (!$discord_message_id || !$discord_id || !$status) {
             $this->jsonResponse(['error' => trans('api.errors.missing_parameters')], 400);

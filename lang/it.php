@@ -683,6 +683,19 @@ return [
     'none' => 'Nessuno',
     'no_categories' => 'Nessuna categoria configurata.',
     'confirm_delete' => 'Sei sicuro di voler eliminare questa categoria?',
+    'channel_loading' => 'Caricamento canali...',
+    'channel_select' => '— Seleziona un canale —',
+    'channel_fetch_error' => 'Impossibile caricare i canali Discord. Inserisci il Channel ID manualmente.',
+    'channel_type_text' => 'Canali Testo',
+    'channel_type_voice' => 'Canali Vocali',
+    'channel_type_other' => 'Altri Canali',
+    'choose_channel' => 'Scegli un canale...',
+    'channel_type_stage' => 'Canali Palco',
+    'voice_channels_title' => 'Canali Vocali — Monitoraggio Presenze',
+    'voice_channels_desc' => 'Seleziona i canali vocali dove il bot deve monitorare la presenza degli utenti per la partecipazione agli eventi. Se nessun canale è selezionato, il bot monitorerà tutti i canali vocali.',
+    'voice_channels_save' => 'Salva Canali Vocali',
+    'voice_channels_saved_success' => 'Canali vocali per il monitoraggio presenze salvati con successo.',
+    'voice_channels_none' => 'Nessun canale vocale o palco trovato sul server Discord.',
   ],
   'messages' => 
   [
@@ -709,6 +722,7 @@ return [
       'user_not_registered' => 'Utente non registrato e dati in input insufficienti.',
       'invalid_threshold' => 'Soglia non valida.',
       'invalid_action' => 'Azione non valida.',
+      'unauthorized' => 'Non autorizzato.',
     ],
   ],
 ];

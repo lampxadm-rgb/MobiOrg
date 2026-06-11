@@ -10,6 +10,7 @@ use PDO;
 class AdminEventController extends Controller
 {
     private \App\Service\EventCategoryService $eventCategoryService;
+    private \App\Service\SystemSettingService $settingService;
 
     public function __construct()
     {
@@ -18,6 +19,7 @@ class AdminEventController extends Controller
         }
         
         $this->eventCategoryService = new \App\Service\EventCategoryService();
+        $this->settingService = new \App\Service\SystemSettingService();
 
         // We do not enforce strictly ADMIN here, because users who have
         // discord roles matching a category can also access event management.
@@ -93,10 +95,18 @@ class AdminEventController extends Controller
         // Fetch Roles for the selection list
         $available_roles = $this->eventCategoryService->getAvailableRolesForConfig();
 
+        // Fetch saved voice channels for presence monitoring
+        $voiceChannelsStr = $this->settingService->get('presence_voice_channels', '');
+        $voiceChannels = $voiceChannelsStr ? json_decode($voiceChannelsStr, true) : [];
+        if (!is_array($voiceChannels)) {
+            $voiceChannels = [];
+        }
+
         $this->render('admin/events_config', [
             'pageTitle' => trans('admin_events.title'),
             'categories' => $categories,
-            'available_roles' => $available_roles
+            'available_roles' => $available_roles,
+            'voice_channels' => $voiceChannels
         ]);
     }
 
@@ -170,6 +180,31 @@ class AdminEventController extends Controller
                     $this->addFlash('danger', 'Error removing category: ' . $e->getMessage());
                 }
             }
+            $this->redirect('/admin/events');
+        }
+    }
+
+    // --- VOICE CHANNELS CONFIG (ADMIN ONLY) ---
+
+    public function saveVoiceChannels()
+    {
+        $this->enforceAdmin();
+
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $voiceChannels = $_POST['voice_channels'] ?? [];
+            if (!is_array($voiceChannels)) {
+                $voiceChannels = [];
+            }
+
+            // Sanitize: ensure all values are strings of numeric IDs
+            $voiceChannels = array_values(array_filter($voiceChannels, fn($id) => is_string($id) && ctype_digit($id)));
+
+            $this->settingService->set('presence_voice_channels', json_encode($voiceChannels));
+
+            $logger = new \App\Service\LoggerService();
+            $logger->info('ADMIN', 'Updated voice channels for presence monitoring', ['count' => count($voiceChannels)]);
+
+            $this->addFlash('success', trans('admin_events.voice_channels_saved_success'));
             $this->redirect('/admin/events');
         }
     }

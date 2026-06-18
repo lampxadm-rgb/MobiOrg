@@ -406,6 +406,7 @@ return [
     'view_payment' => 'Vedi Pagamento',
     'view_source_operation' => 'Vedi Operazione Evento',
     'payment_already_exists' => 'Esiste già un pagamento per questa operazione evento.',
+    'payment_pending_transactions' => 'Impossibile creare il pagamento: ci sono transazioni in sospeso. Tutte le transazioni devono essere completate o confermate.',
     'operation_total' => 'Totale Operazione',
     'distributable' => 'Distribuibile',
     'mode_time' => 'Modalità: Calcolo basato sul tempo',

@@ -488,8 +488,30 @@ class PaymentService
             // 4. Mark source events as paid
             $sourceEvents = $this->eventService->getEventsByOperationId($sourceOperationId);
             if (!empty($sourceEvents)) {
+                // Regular EVENT operation: events are already linked to the operation
                 $sourceEventIds = array_map(fn($e) => (int)$e['id'], $sourceEvents);
                 $this->markEventsAsPaid($sourceEventIds);
+            } else {
+                // Org EVENT operation: no linked events, use sell_group events instead.
+                // Link them to the source operation and mark them as paid.
+                $sellGroupEvents = $this->eventService->getEventsBySellGroup();
+                if (!empty($sellGroupEvents)) {
+                    $stmtLink = $this->pdo->prepare("
+                        UPDATE discord_events
+                        SET operation_id = :source_op_id
+                        WHERE id = :event_id
+                    ");
+                    $sourceEventIds = [];
+                    foreach ($sellGroupEvents as $event) {
+                        $eventId = (int)$event['id'];
+                        $stmtLink->execute([
+                            ':source_op_id' => $sourceOperationId,
+                            ':event_id' => $eventId,
+                        ]);
+                        $sourceEventIds[] = $eventId;
+                    }
+                    $this->markEventsAsPaid($sourceEventIds);
+                }
             }
 
             $this->pdo->commit();
@@ -723,6 +745,7 @@ class PaymentService
             $result = $stmtCheck->fetch(PDO::FETCH_ASSOC);
 
             if ($result && (int)$result['total'] > 0 && (int)$result['total'] === (int)$result['done_count']) {
+                // Complete the payment operation itself
                 $stmtOp = $this->pdo->prepare("
                     UPDATE operations
                     SET status = :status, updated_at = CURRENT_TIMESTAMP
@@ -732,6 +755,23 @@ class PaymentService
                     ':status' => OperationStatus::COMPLETED->value,
                     ':id' => $operationId,
                 ]);
+
+                // If this is an EVENT_PAYMENT, also complete the source EVENT operation
+                if ($operation->type === OperationType::EVENT_PAYMENT->value) {
+                    $sourceOperationId = $this->getSourceOperationId($operationId);
+                    if ($sourceOperationId !== null) {
+                        $stmtSourceOp = $this->pdo->prepare("
+                            UPDATE operations
+                            SET status = :status, updated_at = CURRENT_TIMESTAMP
+                            WHERE id = :id AND status = :pending_status
+                        ");
+                        $stmtSourceOp->execute([
+                            ':status' => OperationStatus::COMPLETED->value,
+                            ':id' => $sourceOperationId,
+                            ':pending_status' => OperationStatus::PENDING->value,
+                        ]);
+                    }
+                }
             }
 
             $this->pdo->commit();
@@ -739,6 +779,23 @@ class PaymentService
             $this->pdo->rollBack();
             throw $e;
         }
+    }
+
+    /**
+     * Check if an operation has any PENDING transactions.
+     * Payment creation should be blocked until all transactions are COMPLETED/CONFIRMED.
+     */
+    public function hasPendingTransactions(int $operationId): bool
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT COUNT(*) FROM bank_transactions
+            WHERE operation_id = :op_id AND status = :pending
+        ");
+        $stmt->execute([
+            ':op_id' => $operationId,
+            ':pending' => TransactionStatus::PENDING->value,
+        ]);
+        return (int)$stmt->fetchColumn() > 0;
     }
 
     /**

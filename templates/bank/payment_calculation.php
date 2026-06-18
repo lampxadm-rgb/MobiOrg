@@ -5,6 +5,7 @@
  * @var string $operationPath  Role-aware operation path (e.g. /bank/banker/operation)
  */
 $operationPath = $operationPath ?? '/bank/operation';
+$hasPendingTransactions = $hasPendingTransactions ?? false;
 ?>
 <div class="container-fluid p-0">
     <div class="card shadow-sm border-0 border-primary">
@@ -89,12 +90,18 @@ $operationPath = $operationPath ?? '/bank/operation';
             </div>
 
             <!-- Create payment form -->
+            <?php if ($hasPendingTransactions): ?>
+                <div class="alert alert-warning d-flex align-items-center" role="alert">
+                    <i class="bi bi-exclamation-triangle-fill me-2"></i>
+                    <div><?= trans('operations.payment_pending_transactions') ?></div>
+                </div>
+            <?php endif; ?>
             <form method="post" action="/bank/create-event-payment">
                 <?= csrf_field() ?>
                 <input type="hidden" name="operation_id" value="<?= $operationId ?>">
                 <input type="hidden" name="operation_path" value="<?= htmlspecialchars($operationPath) ?>">
                 <div class="d-grid mt-3">
-                    <button type="submit" class="btn btn-primary fw-bold">
+                    <button type="submit" class="btn <?= $hasPendingTransactions ? 'btn-secondary' : 'btn-primary' ?> fw-bold" <?= $hasPendingTransactions ? 'disabled' : '' ?>>
                         <i class="bi bi-check-circle me-2"></i><?= trans('operations.create_payment') ?>
                     </button>
                 </div>

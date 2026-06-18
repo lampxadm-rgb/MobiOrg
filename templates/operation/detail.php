@@ -86,8 +86,9 @@ $showPaymentButton = $canManage && (
 );
 
 // Check if a payment operation already exists for this EVENT operation
+// Fetched for ALL users with access, so anyone can see the "view payment" button if it exists
 $existingPaymentOperationId = null;
-if ($isEventOp && $showPaymentButton && $hasCompletedTransactions) {
+if ($isEventOp && $hasCompletedTransactions) {
     $paymentService = new \App\Service\PaymentService();
     $existingPaymentOperationId = $paymentService->getExistingPaymentOperationId($operation->id);
 }
@@ -103,13 +104,16 @@ if ($isEventOp && $showPaymentButton && $hasCompletedTransactions) {
         <?php include __DIR__ . '/_event_summary.php'; ?>
     <?php endif; ?>
     
-    <?php if ($isEventOp && $showPaymentButton && $hasCompletedTransactions): ?>
+    <?php if ($isEventOp && $hasCompletedTransactions && $existingPaymentOperationId !== null): ?>
     <div class="mb-4">
-        <?php if ($existingPaymentOperationId !== null): ?>
         <a href="<?= htmlspecialchars($operationPath) ?>?id=<?= $existingPaymentOperationId ?>" class="btn btn-success">
             <i class="bi bi-eye me-1"></i> <?= trans('operations.view_payment') ?>
         </a>
-        <?php else: ?>
+    </div>
+    <?php endif; ?>
+    
+    <?php if ($isEventOp && $showPaymentButton && $hasCompletedTransactions && $existingPaymentOperationId === null): ?>
+    <div class="mb-4">
         <button class="btn btn-primary" 
                 hx-get="/bank/calculate-event-payment?operation_id=<?= $operation->id ?>" 
                 hx-target="#payment-calculation"
@@ -119,7 +123,6 @@ if ($isEventOp && $showPaymentButton && $hasCompletedTransactions) {
         <div id="payment-calculation" class="mt-3">
             <div class="spinner-grow spinner-grow-sm text-primary d-none" role="status"></div>
         </div>
-        <?php endif; ?>
     </div>
     <?php endif; ?>
     

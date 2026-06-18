@@ -984,6 +984,7 @@ class BankController extends Controller
             'calculation' => $calculation,
             'operationId' => $operationId,
             'operationPath' => $operationPath,
+            'hasPendingTransactions' => $paymentService->hasPendingTransactions($operationId),
         ]);
     }
 
@@ -1036,6 +1037,12 @@ class BankController extends Controller
                 default => 'bank.errors.invalid_operation',
             };
             $this->addFlash('error', trans($errorKey));
+            return $this->redirect($operationPath . '?id=' . $operationId);
+        }
+
+        // Defense in depth: block payment creation if there are pending transactions
+        if ($paymentService->hasPendingTransactions($operationId)) {
+            $this->addFlash('error', trans('operations.payment_pending_transactions'));
             return $this->redirect($operationPath . '?id=' . $operationId);
         }
 

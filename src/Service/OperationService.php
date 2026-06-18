@@ -210,7 +210,13 @@ class OperationService
                 // Also grant access via asset_logs (asset-only operations):
                 // creator, or any initiator/target across all log rows for this operation.
                 if (!$this->assetService->userHasLogsInOperation($operationId, $viewerUserId)) {
-                    return null;
+                    // Final fallback: payment operations (EVENT_PAYMENT / SALARY_PAYMENT) are
+                    // linked to a parent EVENT operation via source_operation_id. A viewer who
+                    // can access the parent EVENT operation (e.g. they submitted transactions
+                    // to it) should also be able to view the generated payment operation.
+                    if (!$this->viewerCanAccessPaymentViaSourceOperation($operation, $viewerUserId, $viewerRoles)) {
+                        return null;
+                    }
                 }
             }
         }
@@ -247,6 +253,53 @@ class OperationService
             'transactions' => $transactions,
             'asset_logs'  => $assetLogs,
         ];
+    }
+
+    /**
+     * Grant access to a payment operation (EVENT_PAYMENT / SALARY_PAYMENT) when the
+     * viewer can access the parent/source EVENT operation.
+     *
+     * Payment operations are created by a manager from an EVENT operation and linked via
+     * the source_operation_id column. A participant who submitted transactions to the
+     * parent EVENT operation has no direct transactions in the payment operation, so the
+     * standard access check denies them. This fallback re-runs the bank-transaction and
+     * asset-log access checks against the parent operation, so such participants can view
+     * the payment that was generated from their event.
+     *
+     * @param \App\Model\Operation $operation The payment operation being viewed
+     * @param int $viewerUserId The authenticated viewer's user ID
+     * @param array<int, string> $viewerRoles Roles the viewer holds
+     * @return bool True if access should be granted via the parent operation
+     */
+    private function viewerCanAccessPaymentViaSourceOperation(
+        \App\Model\Operation $operation,
+        int $viewerUserId,
+        array $viewerRoles
+    ): bool {
+        // Only payment-type operations carry a source_operation_id link.
+        $paymentTypes = [
+            OperationType::EVENT_PAYMENT->value,
+            OperationType::SALARY_PAYMENT->value,
+        ];
+        if (!in_array((string)$operation->type, $paymentTypes, true)) {
+            return false;
+        }
+
+        $sourceOperationId = (int)($operation->source_operation_id ?? 0);
+        if ($sourceOperationId <= 0) {
+            return false;
+        }
+
+        // Re-run the same access checks against the parent EVENT operation.
+        if ($this->transactionService->viewerCanAccessOperation($sourceOperationId, $viewerUserId, $viewerRoles)) {
+            return true;
+        }
+
+        if ($this->assetService->userHasLogsInOperation($sourceOperationId, $viewerUserId)) {
+            return true;
+        }
+
+        return false;
     }
 
     // -------------------------------------------------------------------------

@@ -56,7 +56,7 @@ $allOperations = array_values($dedupedOperations);
                         <td>
                             <span class="fw-semibold"><?= htmlspecialchars(OperationType::from($op->type)->label()) ?></span><br>
                             <small class="text-muted">#<?= (int)$op->id ?></small>
-                            <?php if ($op->status === 'PENDING'): ?>
+                            <?php if ($op->status === OperationStatus::PENDING->value): ?>
                                 <br><span class="badge bg-warning text-dark ms-1"><?= htmlspecialchars(OperationStatus::from($op->status)->label()) ?></span>
                             <?php endif; ?>
                         </td>
@@ -76,7 +76,7 @@ $allOperations = array_values($dedupedOperations);
                                 <?php if (!empty($op->display_target_user_id)): ?>
                                     <small class="text-muted"><?= htmlspecialchars($op->display_target_username ?? (string)$op->display_target_user_id) ?></small><br>
                                 <?php endif; ?>
-                                <?php if (!empty($op->display_target_role_context) || !empty($op->display_target_user_id) || $op->status !== 'PENDING'): ?>
+                                <?php if (!empty($op->display_target_role_context) || !empty($op->display_target_user_id) || $op->status !== OperationStatus::PENDING->value): ?>
                                     <?php
                                     $targetRole = SystemRole::tryFrom((string)$op->display_target_role_context);
                                     $targetColor = $targetRole ? $targetRole->color() : 'secondary';

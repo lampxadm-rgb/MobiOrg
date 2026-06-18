@@ -494,6 +494,11 @@ By continuing to browse, you accept the use of these operational cookies.',
     'squad_no_captain' => 'No Captain found for your squad.',
     'ask_transfer' => 'Ask Transfer',
     'select_location_required' => 'Please select a location or choose Use Immediately.',
+    'request_type' => [
+      'donation' => 'Donation',
+      'transfer_offer' => 'Transfer Offer',
+      'shared_request' => 'Shared Request',
+    ],
   ],
   'common' =>
   [

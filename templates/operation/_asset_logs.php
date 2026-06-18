@@ -11,6 +11,8 @@
  */
 
 use App\Enum\AssetAction;
+use App\Enum\AssetRequestType;
+use App\Enum\AssetStatus;
 use App\Enum\SystemRole;
 
 $assetLogs = $assetLogs ?? [];
@@ -22,7 +24,7 @@ $currentUserId = (int)($_SESSION['user_id'] ?? 0);
 // --- Workflow state: last active log with request_type set (excludes CANCELLED) ---
 $workflowLog = null;
 foreach (array_reverse($assetLogs) as $log) {
-    if (!empty($log->request_type) && $log->status !== 'CANCELLED') {
+    if (!empty($log->request_type) && $log->status !== AssetStatus::CANCELLED->value) {
         $workflowLog = $log;
         break;
     }
@@ -48,7 +50,7 @@ $hasAnyOrgRole = user_can(SystemRole::BANKER)
 // --- SHARED_REQUEST: first log identifies the original requester ---
 $firstSharedLog      = null;
 foreach ($assetLogs as $_al) {
-    if (($_al->request_type ?? '') === 'SHARED_REQUEST') {
+    if (($_al->request_type ?? '') === AssetRequestType::SHARED_REQUEST->value) {
         $firstSharedLog = $_al;
         break;
     }
@@ -63,7 +65,7 @@ $isSharedRequester = ($currentUserId === $sharedRequesterId)
 // --- DONATION: first log identifies the original donor ---
 $firstDonationLog = null;
 foreach ($assetLogs as $_al) {
-    if (($_al->request_type ?? '') === 'DONATION') {
+    if (($_al->request_type ?? '') === AssetRequestType::DONATION->value) {
         $firstDonationLog = $_al;
         break;
     }
@@ -75,7 +77,7 @@ $isDonor = ($currentUserId === $donorId);
 $claimLog = null;
 foreach ($assetLogs as $_al) {
     $actVal = is_object($_al->action) ? $_al->action->value : (string)$_al->action;
-    if (($actVal === 'CLAIM') && (($_al->request_type ?? '') === 'DONATION')) {
+    if (($actVal === AssetAction::CLAIM->value) && (($_al->request_type ?? '') === AssetRequestType::DONATION->value)) {
         $claimLog = $_al;
         break;
     }
@@ -89,7 +91,7 @@ $hasClaimerRole   = $claimSysRole && user_can($claimSysRole);
 // --- TRANSFER_OFFER: first log identifies the original sender ---
 $firstTransferLog = null;
 foreach ($assetLogs as $_al) {
-    if (($_al->request_type ?? '') === 'TRANSFER_OFFER') {
+    if (($_al->request_type ?? '') === AssetRequestType::TRANSFER_OFFER->value) {
         $firstTransferLog = $_al;
         break;
     }
@@ -140,25 +142,25 @@ if ($sourceAsset && $sourceAsset->location_type && $sourceAsset->location_id) {
 $showActionsCol = $isPendingOp && $canManageAsset;
 
 $actionColors = [
-    'ADD'              => 'bg-success',
-    'REMOVE'           => 'bg-danger',
-    'TRANSFER'         => 'bg-info text-dark',
-    'DONATE'           => 'bg-primary',
-    'CLAIM'            => 'bg-warning text-dark',
-    'CONFIRM_TRANSFER' => 'bg-success',
-    'DENY'             => 'bg-danger',
-    'EDIT'             => 'bg-secondary',
-    'REQUEST'          => 'bg-secondary',
+    AssetAction::ADD->value              => 'bg-success',
+    AssetAction::REMOVE->value           => 'bg-danger',
+    AssetAction::TRANSFER->value         => 'bg-info text-dark',
+    AssetAction::DONATE->value           => 'bg-primary',
+    AssetAction::CLAIM->value            => 'bg-warning text-dark',
+    'CONFIRM_TRANSFER'                   => 'bg-success',
+    AssetAction::DENY->value             => 'bg-danger',
+    AssetAction::EDIT->value             => 'bg-secondary',
+    AssetAction::REQUEST->value          => 'bg-secondary',
 ];
 
 $statusColors = [
-    'PENDING'   => 'bg-warning text-dark',
-    'CLAIMED'   => 'bg-info text-dark',
-    'AVAILABLE' => 'bg-primary',
-    'APPROVED'  => 'bg-success',
-    'DENIED'    => 'bg-danger',
-    'CANCELLED' => 'bg-secondary',
-    'COMPLETED' => 'bg-success',
+    AssetStatus::PENDING->value   => 'bg-warning text-dark',
+    AssetStatus::CLAIMED->value   => 'bg-info text-dark',
+    AssetStatus::AVAILABLE->value => 'bg-primary',
+    AssetStatus::APPROVED->value  => 'bg-success',
+    AssetStatus::DENIED->value    => 'bg-danger',
+    AssetStatus::CANCELLED->value => 'bg-secondary',
+    AssetStatus::COMPLETED->value => 'bg-success',
 ];
 ?>
 <div class="card shadow-sm border-0 mb-4">
@@ -273,8 +275,8 @@ $statusColors = [
                                 if ($viewContext === 'admin'):
                                     // For DONATION CLAIMED: show deny on DONATE row (deny donation)
                                     //   and on CLAIM row (deny claim only)
-                                    if ($workflowType === 'DONATION' && $workflowStatus === 'CLAIMED'):
-                                        if ($logActionVal === 'DONATE'):
+                                    if ($workflowType === AssetRequestType::DONATION->value && $workflowStatus === AssetStatus::CLAIMED->value):
+                                        if ($logActionVal === AssetAction::DONATE->value):
                                             // Deny the entire donation
                                             $showAction = true;
                             ?>
@@ -290,7 +292,7 @@ $statusColors = [
                                         </button>
                                     </form>
                             <?php
-                                        elseif ($logActionVal === 'CLAIM' && $logStatus === 'CLAIMED'):
+                                        elseif ($logActionVal === AssetAction::CLAIM->value && $logStatus === AssetStatus::CLAIMED->value):
                                             // Deny the claim only (cancel claim, donation goes back to PENDING)
                                             $showAction = true;
                             ?>
@@ -307,8 +309,8 @@ $statusColors = [
                                     </form>
                             <?php
                                         endif;
-                                    elseif ($workflowType === 'TRANSFER_OFFER' && $workflowStatus === 'CLAIMED'):
-                                        if ($logActionVal === 'TRANSFER_OFFER'):
+                                    elseif ($workflowType === AssetRequestType::TRANSFER_OFFER->value && $workflowStatus === AssetStatus::CLAIMED->value):
+                                        if ($logActionVal === AssetAction::TRANSFER_OFFER->value):
                                             // Deny the entire transfer
                                             $showAction = true;
                             ?>
@@ -324,7 +326,7 @@ $statusColors = [
                                         </button>
                                     </form>
                             <?php
-                                        elseif ($logActionVal === 'APPROVE' && $logStatus === 'CLAIMED'):
+                                        elseif ($logActionVal === AssetAction::APPROVE->value && $logStatus === AssetStatus::CLAIMED->value):
                                             // Cancel the acceptance only (transfer goes back to PENDING)
                                             $showAction = true;
                             ?>
@@ -358,7 +360,7 @@ $statusColors = [
                                         </button>
                                     </form>
                             <?php
-                                            if ($workflowType === 'SHARED_REQUEST'):
+                                            if ($workflowType === AssetRequestType::SHARED_REQUEST->value):
                             ?>
                                     <form method="post" action="/operation/manage" class="d-inline ms-1">
                                         <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
@@ -379,8 +381,8 @@ $statusColors = [
                                 // ─────────────────────────────────────────────────────────
                                 // DONATION — PENDING (DONATE row)
                                 // ─────────────────────────────────────────────────────────
-                                elseif ($workflowType === 'DONATION' && $workflowStatus === 'PENDING'
-                                    && $logActionVal === 'DONATE'):
+                                elseif ($workflowType === AssetRequestType::DONATION->value && $workflowStatus === AssetStatus::PENDING->value
+                                    && $logActionVal === AssetAction::DONATE->value):
                                     // Personal: Cancel donation (donor only)
                                     if ($isDonor && $viewContext === 'personal'):
                             ?>
@@ -418,8 +420,8 @@ $statusColors = [
                                 // ─────────────────────────────────────────────────────────
                                 // DONATION — CLAIMED, DONATE row → Cancel donation (donor)
                                 // ─────────────────────────────────────────────────────────
-                                elseif ($workflowType === 'DONATION' && $workflowStatus === 'CLAIMED'
-                                    && $logActionVal === 'DONATE'):
+                                elseif ($workflowType === AssetRequestType::DONATION->value && $workflowStatus === AssetStatus::CLAIMED->value
+                                    && $logActionVal === AssetAction::DONATE->value):
                                     if ($isDonor && $viewContext === 'personal'):
                             ?>
                                     <form method="post" action="/operation/manage" class="d-inline">
@@ -439,8 +441,8 @@ $statusColors = [
                                 // ─────────────────────────────────────────────────────────
                                 // DONATION — CLAIMED, CLAIM row → Cancel claim + Confirm receipt
                                 // ─────────────────────────────────────────────────────────
-                                elseif ($workflowType === 'DONATION' && $workflowStatus === 'CLAIMED'
-                                    && $logActionVal === 'CLAIM' && $logStatus === 'CLAIMED'):
+                                elseif ($workflowType === AssetRequestType::DONATION->value && $workflowStatus === AssetStatus::CLAIMED->value
+                                    && $logActionVal === AssetAction::CLAIM->value && $logStatus === AssetStatus::CLAIMED->value):
                                     // Role: Cancel claim (claimer or claimer role)
                                     if ($viewContext === 'role' && $hasActiveRole && ($isClaimer || $hasClaimerRole)):
                             ?>
@@ -491,8 +493,8 @@ $statusColors = [
                                 // TRANSFER_OFFER — PENDING (TRANSFER_OFFER row)
                                 // Sender: Cancel Transfer | Receiver: Accept / Deny
                                 // ─────────────────────────────────────────────────────────
-                                elseif ($workflowType === 'TRANSFER_OFFER' && $workflowStatus === 'PENDING'
-                                    && $logActionVal === 'TRANSFER_OFFER'):
+                                elseif ($workflowType === AssetRequestType::TRANSFER_OFFER->value && $workflowStatus === AssetStatus::PENDING->value
+                                    && $logActionVal === AssetAction::TRANSFER_OFFER->value):
                                     // Sender role: Cancel transfer (only on sender's role page)
                                     if ($viewContext === 'role' && $hasActiveRole && $activeRoleContext !== null
                                         && strtolower($activeRoleContext) === strtolower($senderRoleContext)):
@@ -542,8 +544,8 @@ $statusColors = [
                                 // ─────────────────────────────────────────────────────────
                                 // TRANSFER_OFFER — CLAIMED, TRANSFER_OFFER row → Cancel transfer (sender)
                                 // ─────────────────────────────────────────────────────────
-                                elseif ($workflowType === 'TRANSFER_OFFER' && $workflowStatus === 'CLAIMED'
-                                    && $logActionVal === 'TRANSFER_OFFER'):
+                                elseif ($workflowType === AssetRequestType::TRANSFER_OFFER->value && $workflowStatus === AssetStatus::CLAIMED->value
+                                    && $logActionVal === AssetAction::TRANSFER_OFFER->value):
                                     // Sender role: Cancel transfer (only on sender's role page)
                                     if ($viewContext === 'role' && $hasActiveRole && $activeRoleContext !== null
                                         && strtolower($activeRoleContext) === strtolower($senderRoleContext)):
@@ -565,8 +567,8 @@ $statusColors = [
                                 // ─────────────────────────────────────────────────────────
                                 // TRANSFER_OFFER — CLAIMED (APPROVE row) → Confirm Receipt
                                 // ─────────────────────────────────────────────────────────
-                                elseif ($workflowType === 'TRANSFER_OFFER' && $workflowStatus === 'CLAIMED'
-                                    && $logActionVal === 'APPROVE' && $logStatus === 'CLAIMED'
+                                elseif ($workflowType === AssetRequestType::TRANSFER_OFFER->value && $workflowStatus === AssetStatus::CLAIMED->value
+                                    && $logActionVal === AssetAction::APPROVE->value && $logStatus === AssetStatus::CLAIMED->value
                                     && (($viewContext === 'role' && $hasActiveRole && $activeRoleContext !== null
                                         && strtolower($activeRoleContext) === strtolower((string)($firstTransferLog->target_role_context ?? '')))
                                         || ($viewContext === 'personal' && $isTarget))):
@@ -599,8 +601,8 @@ $statusColors = [
                                 // ─────────────────────────────────────────────────────────
                                 // SHARED_REQUEST — PENDING (REQUEST row)
                                 // ─────────────────────────────────────────────────────────
-                                elseif ($workflowType === 'SHARED_REQUEST' && $workflowStatus === 'PENDING'
-                                    && $logActionVal === 'REQUEST'):
+                                elseif ($workflowType === AssetRequestType::SHARED_REQUEST->value && $workflowStatus === AssetStatus::PENDING->value
+                                    && $logActionVal === AssetAction::REQUEST->value):
                                     // Requester: Cancel Request (personal or role context)
                                     if ($isSharedRequester):
                             ?>
@@ -662,8 +664,8 @@ $statusColors = [
                                 // ─────────────────────────────────────────────────────────
                                 // SHARED_REQUEST — AVAILABLE (APPROVE row) → Confirm Receipt
                                 // ─────────────────────────────────────────────────────────
-                                elseif ($workflowType === 'SHARED_REQUEST' && $workflowStatus === 'AVAILABLE'
-                                    && $logActionVal === 'APPROVE'
+                                elseif ($workflowType === AssetRequestType::SHARED_REQUEST->value && $workflowStatus === AssetStatus::AVAILABLE->value
+                                    && $logActionVal === AssetAction::APPROVE->value
                                     && (($viewContext === 'personal' && $currentUserId === $sharedRequesterId)
                                         || ($viewContext === 'role' && $hasActiveRole && $sharedRequesterRole && user_can($sharedRequesterRole))
                                         || ($viewContext === 'admin'))):

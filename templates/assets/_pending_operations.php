@@ -42,15 +42,15 @@ $linkBase = $linkBase ?? '/assets/operation';
                             $opTypeLabel = htmlspecialchars($opType);
                         }
                         $opLink = $linkBase . '?id=' . (int)$pending['operation_id'];
-                        $statusValue = $pending['status'] ?? 'PENDING';
-                        $statusClass = $statusValue === 'CLAIMED' ? 'bg-info text-dark' : 'bg-warning text-dark';
+                        $statusValue = $pending['status'] ?? \App\Enum\AssetStatus::PENDING->value;
+                        $statusClass = $statusValue === \App\Enum\AssetStatus::CLAIMED->value ? 'bg-info text-dark' : 'bg-warning text-dark';
                         $assetName = $pending['asset_name'] ?? '—';
                         $assetType = $pending['asset_type'] ?? null;
                         $rawQty = (float)($pending['quantity'] ?? 0);
                         $displayQty = ($assetType === 'ITEM') ? (string)(int)$rawQty : (rtrim(rtrim(number_format($rawQty, 3, '.', ''), '0'), '.'));
                         $managerRole = $pending['manager_role'] ?? null;
                         $managerLabel = strtoupper($managerRole ?? 'Personal');
-                        if ($managerLabel === 'UNIT_ROLE') $managerLabel = 'PERSONAL';
+                        if ($managerLabel === strtoupper(\App\Enum\SystemRole::UNIT_ROLE->value)) $managerLabel = 'PERSONAL';
                         $managerUsername = $pending['manager_username'] ?? null;
                     ?>
                     <tr>

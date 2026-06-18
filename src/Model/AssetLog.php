@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Model;
 
 use App\Enum\AssetAction;
+use App\Enum\AssetRequestType;
+use App\Enum\AssetStatus;
 
 class AssetLog
 {
@@ -21,8 +23,16 @@ class AssetLog
     public ?int $operation_id = null;
 
     // Workflow state fields (added by migration_asset_logs_workflow.sql)
-    public string $status = 'COMPLETED'; // COMPLETED | PENDING | CLAIMED | AVAILABLE | APPROVED | DENIED | CANCELLED
+    public string $status = AssetStatus::COMPLETED->value; // COMPLETED | PENDING | CLAIMED | AVAILABLE | APPROVED | DENIED | CANCELLED
     public ?string $request_type = null; // TRANSFER_OFFER | DONATION | SHARED_REQUEST | null (regular log)
+
+    /**
+     * Get the request_type as an AssetRequestType enum, or null if not a workflow log.
+     */
+    public function getRequestType(): ?AssetRequestType
+    {
+        return $this->request_type !== null ? AssetRequestType::tryFrom($this->request_type) : null;
+    }
     public bool $is_offer = false;
     public ?string $updated_at = null;
 
@@ -60,7 +70,7 @@ class AssetLog
         $this->operation_id = isset($data['operation_id']) ? (int)$data['operation_id'] : null;
 
         // Workflow state
-        $this->status       = $data['status']       ?? 'COMPLETED';
+        $this->status       = $data['status']       ?? AssetStatus::COMPLETED->value;
         $this->request_type = $data['request_type'] ?? null;
         $this->is_offer     = isset($data['is_offer']) && (bool)$data['is_offer'];
         $this->updated_at   = $data['updated_at']   ?? null;

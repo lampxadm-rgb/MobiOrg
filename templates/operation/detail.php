@@ -11,6 +11,7 @@
 
 use App\Enum\OperationType;
 use App\Enum\OperationStatus;
+use App\Enum\SystemRole;
 
 $assetLogs = $assetLogs ?? [];
 $transactions = $transactions ?? [];
@@ -30,7 +31,7 @@ $canDeleteAsTargetBanker = $permissions['can_delete_as_target_banker'] ?? false;
 $isEventPaymentOp = ($operation->type ?? '') === \App\Enum\OperationType::EVENT_PAYMENT->value;
 $isSalaryPaymentOp = ($operation->type ?? '') === \App\Enum\OperationType::SALARY_PAYMENT->value;
 $managerRole = strtoupper($permissions['manager_role'] ?? 'PERSONAL');
-if ($managerRole === 'UNIT_ROLE') $managerRole = 'PERSONAL';
+if ($managerRole === strtoupper(SystemRole::UNIT_ROLE->value)) $managerRole = 'PERSONAL';
 
 // Back URL and operation path — derive from current path to preserve role context
 $backUrl = '/bank';
@@ -78,7 +79,7 @@ unset($_tx);
 
 // Payment button visibility: only in the correct view context matching the operation's manager role
 $managerRoleLower = strtolower($permissions['manager_role'] ?? 'personal');
-$isPersonalManaged = in_array($managerRoleLower, ['', 'personal', 'unit_role'], true);
+$isPersonalManaged = in_array($managerRoleLower, ['', 'personal', SystemRole::UNIT_ROLE->value], true);
 $showPaymentButton = $canManage && (
     ($viewContext === null && $isPersonalManaged)
     || $viewContext === $managerRoleLower

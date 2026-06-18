@@ -6,9 +6,12 @@ namespace App\Service;
 
 use App\Core\Database;
 use App\Enum\AssetAction;
+use App\Enum\AssetRequestType;
+use App\Enum\AssetStatus;
 use App\Enum\AssetType;
 use App\Enum\OperationStatus;
 use App\Enum\OperationType;
+use App\Enum\SystemRole;
 use App\Model\Asset;
 use App\Model\AssetLog;
 
@@ -51,7 +54,7 @@ class AssetService
         }
 
         if (!$includeEmpty) {
-            $sql .= "AND a.status != 'EMPTY' ";
+            $sql .= "AND a.status != '" . AssetStatus::EMPTY->value . "' ";
         }
         
         $sql .= "ORDER BY a.updated_at DESC";
@@ -74,7 +77,7 @@ class AssetService
                 WHERE a.is_shared = TRUE ";
                 
         if (!$includeEmpty) {
-            $sql .= "AND a.status != 'EMPTY' ";
+            $sql .= "AND a.status != '" . AssetStatus::EMPTY->value . "' ";
         }
 
         if ($excludeOwnerId !== null) {
@@ -118,7 +121,7 @@ class AssetService
 
         if ($result) {
             $action = $isShared ? AssetAction::SHARE : AssetAction::UNSHARE;
-            $this->logAction($assetId, $ownerId, $roleContext, null, null, $action, $asset->quantity, null, $operationId, null, 'COMPLETED');
+            $this->logAction($assetId, $ownerId, $roleContext, null, null, $action, $asset->quantity, null, $operationId, null, AssetStatus::COMPLETED);
         }
 
         return $result;
@@ -150,9 +153,9 @@ class AssetService
             $this->db->prepare($sql)->execute([':qty' => $quantity, ':id' => $assetId]);
             
             // Mark as empty if source stack is depleted
-            $this->db->prepare("UPDATE assets SET quantity = 0, status = 'EMPTY' WHERE quantity <= 0 AND id = :id")->execute([':id' => $assetId]);
+            $this->db->prepare("UPDATE assets SET quantity = 0, status = '" . AssetStatus::EMPTY->value . "' WHERE quantity <= 0 AND id = :id")->execute([':id' => $assetId]);
             
-            $this->logAction($assetId, $initiatorId, $initiatorRole, $targetId, $targetRole, \App\Enum\AssetAction::TRANSFER_OFFER, $quantity, "Transfer pending acceptance: " . $notes, $operationId, 'TRANSFER_OFFER', 'PENDING', true);
+            $this->logAction($assetId, $initiatorId, $initiatorRole, $targetId, $targetRole, \App\Enum\AssetAction::TRANSFER_OFFER, $quantity, "Transfer pending acceptance: " . $notes, $operationId, AssetRequestType::TRANSFER_OFFER, AssetStatus::PENDING, true);
             
             $this->db->commit();
         } catch (\Exception $e) {
@@ -177,7 +180,7 @@ class AssetService
         if (!$allowSquadRequest && !$asset->is_shared) {
             throw new \Exception("Asset not available for request.");
         }
-        if ($allowSquadRequest && $asset->role_context !== 'captain') {
+        if ($allowSquadRequest && $asset->role_context !== SystemRole::CAPTAIN->value) {
             throw new \Exception("Squad request only valid for Captain assets.");
         }
         if ($quantity > $asset->quantity || $quantity <= 0) {
@@ -196,7 +199,7 @@ class AssetService
                 $asset->owner_id
             );
 
-            $this->logAction($assetId, $requesterId, $requesterRole, $asset->owner_id, $asset->role_context, AssetAction::REQUEST, $quantity, $notes, $operationId, 'SHARED_REQUEST', 'PENDING', false);
+            $this->logAction($assetId, $requesterId, $requesterRole, $asset->owner_id, $asset->role_context, AssetAction::REQUEST, $quantity, $notes, $operationId, AssetRequestType::SHARED_REQUEST, AssetStatus::PENDING, false);
 
             $this->db->commit();
             return $operationId;
@@ -215,12 +218,12 @@ class AssetService
     public function updateSharedRequestQuantity(int $operationId, int $ownerId, ?string $ownerRole, float $newQuantity): void
     {
         $latest = $this->getLatestWorkflowLog($operationId);
-        if (!$latest || $latest['request_type'] !== 'SHARED_REQUEST' || $latest['status'] !== 'PENDING') {
+        if (!$latest || $latest['request_type'] !== AssetRequestType::SHARED_REQUEST->value || $latest['status'] !== AssetStatus::PENDING->value) {
             throw new \RuntimeException('Shared request not found or not in PENDING state.');
         }
 
         // Validate the current user is the asset owner (target of the request)
-        $first = $this->getFirstWorkflowLog($operationId, 'SHARED_REQUEST');
+        $first = $this->getFirstWorkflowLog($operationId, AssetRequestType::SHARED_REQUEST);
         $normalizedOwnerRole = $ownerRole === '' ? null : $ownerRole;
         if ((int)$first['target_id'] !== $ownerId || $first['target_role_context'] !== $normalizedOwnerRole) {
             throw new \RuntimeException('Only the asset owner can modify the requested quantity.');
@@ -238,10 +241,10 @@ class AssetService
         $stmt = $this->db->prepare(
             "UPDATE asset_logs SET quantity = :qty
              WHERE id = (SELECT id FROM asset_logs
-                         WHERE operation_id = :op AND request_type = 'SHARED_REQUEST'
+                         WHERE operation_id = :op AND request_type = :rt
                          ORDER BY id ASC LIMIT 1)"
         );
-        $stmt->execute([':qty' => $newQuantity, ':op' => $operationId]);
+        $stmt->execute([':qty' => $newQuantity, ':op' => $operationId, ':rt' => AssetRequestType::SHARED_REQUEST->value]);
     }
 
     /**
@@ -250,14 +253,14 @@ class AssetService
     public function cancelSharedRequestByRequester(int $operationId, int $requesterId, ?string $requesterRole): void
     {
         $latest = $this->getLatestWorkflowLog($operationId);
-        if (!$latest || $latest['request_type'] !== 'SHARED_REQUEST') {
+        if (!$latest || $latest['request_type'] !== AssetRequestType::SHARED_REQUEST->value) {
             throw new \RuntimeException('Not a shared request.');
         }
-        if (!in_array($latest['status'], ['PENDING', 'AVAILABLE'], true)) {
+        if (!in_array($latest['status'], [AssetStatus::PENDING->value, AssetStatus::AVAILABLE->value], true)) {
             throw new \RuntimeException('Shared request cannot be cancelled in its current state.');
         }
 
-        $first = $this->getFirstWorkflowLog($operationId, 'SHARED_REQUEST');
+        $first = $this->getFirstWorkflowLog($operationId, AssetRequestType::SHARED_REQUEST);
         $normalizedRequesterRole = $requesterRole === '' ? null : $requesterRole;
         if ((int)$first['initiator_id'] !== $requesterId || $first['initiator_role_context'] !== $normalizedRequesterRole) {
             throw new \RuntimeException('Only the requester can cancel this request.');
@@ -270,9 +273,9 @@ class AssetService
                 (int)$first['target_id'], $first['target_role_context'],
                 AssetAction::DENY, (float)$first['quantity'],
                 'Request cancelled by requester',
-                $operationId, 'SHARED_REQUEST', 'CANCELLED', false
+                $operationId, AssetRequestType::SHARED_REQUEST, AssetStatus::CANCELLED, false
             );
-            $this->updateFirstWorkflowLogStatus($operationId, 'SHARED_REQUEST', 'CANCELLED');
+            $this->updateFirstWorkflowLogStatus($operationId, AssetRequestType::SHARED_REQUEST, AssetStatus::CANCELLED->value);
 
             (new \App\Service\OperationService())->forceUpdateOperationStatus(
                 $operationId,
@@ -291,14 +294,14 @@ class AssetService
     public function cancelSharedRequestByOwner(int $operationId, int $ownerId, ?string $ownerRole): void
     {
         $latest = $this->getLatestWorkflowLog($operationId);
-        if (!$latest || $latest['request_type'] !== 'SHARED_REQUEST') {
+        if (!$latest || $latest['request_type'] !== AssetRequestType::SHARED_REQUEST->value) {
             throw new \RuntimeException('Not a shared request.');
         }
-        if (!in_array($latest['status'], ['PENDING', 'AVAILABLE'], true)) {
+        if (!in_array($latest['status'], [AssetStatus::PENDING->value, AssetStatus::AVAILABLE->value], true)) {
             throw new \RuntimeException('Shared request cannot be denied in its current state.');
         }
 
-        $first = $this->getFirstWorkflowLog($operationId, 'SHARED_REQUEST');
+        $first = $this->getFirstWorkflowLog($operationId, AssetRequestType::SHARED_REQUEST);
         $normalizedOwnerRole = $ownerRole === '' ? null : $ownerRole;
         if ((int)$first['target_id'] !== $ownerId || $first['target_role_context'] !== $normalizedOwnerRole) {
             throw new \RuntimeException('Only the asset owner can deny this request.');
@@ -311,9 +314,9 @@ class AssetService
                 (int)$first['initiator_id'], $first['initiator_role_context'],
                 AssetAction::DENY, (float)$first['quantity'],
                 'Request denied by owner',
-                $operationId, 'SHARED_REQUEST', 'DENIED', false
+                $operationId, AssetRequestType::SHARED_REQUEST, AssetStatus::DENIED, false
             );
-            $this->updateFirstWorkflowLogStatus($operationId, 'SHARED_REQUEST', 'DENIED');
+            $this->updateFirstWorkflowLogStatus($operationId, AssetRequestType::SHARED_REQUEST, AssetStatus::DENIED->value);
 
             (new \App\Service\OperationService())->forceUpdateOperationStatus(
                 $operationId,
@@ -371,15 +374,17 @@ class AssetService
                 FROM first_log fl
                 JOIN latest_status ls ON ls.operation_id = fl.operation_id
                 JOIN assets a ON a.id = fl.asset_id
+                JOIN operations o ON o.id = fl.operation_id
                 JOIN users ui ON ui.id = fl.initiator_id
                 LEFT JOIN users ut ON ut.id = ls.target_id
-                WHERE ls.status NOT IN ('APPROVED','DENIED','CANCELLED','COMPLETED')
+                WHERE ls.status NOT IN ('" . AssetStatus::APPROVED->value . "','" . AssetStatus::DENIED->value . "','" . AssetStatus::CANCELLED->value . "','" . AssetStatus::COMPLETED->value . "')
+                  AND o.status != '" . OperationStatus::CANCELLED->value . "'
                   AND (
-                    (fl.request_type = 'SHARED_REQUEST'
+                    (fl.request_type = '" . AssetRequestType::SHARED_REQUEST->value . "'
                         AND a.owner_id = :userId
                         AND (a.role_context = :roleContext OR (a.role_context IS NULL AND :roleContext IS NULL)))
-                    OR (fl.request_type = 'TRANSFER_OFFER' AND fl.target_id = :userId)
-                    OR (fl.request_type = 'DONATION' AND ls.status = 'CLAIMED' AND ls.target_id = :userId)
+                    OR (fl.request_type = '" . AssetRequestType::TRANSFER_OFFER->value . "' AND fl.target_id = :userId)
+                    OR (fl.request_type = '" . AssetRequestType::DONATION->value . "' AND ls.status = '" . AssetStatus::CLAIMED->value . "' AND ls.target_id = :userId)
                   )
                 ORDER BY fl.created_at DESC";
 
@@ -404,14 +409,16 @@ class AssetService
         $sql = "WITH latest_status AS (
                     SELECT DISTINCT ON (operation_id) *
                     FROM asset_logs
-                    WHERE request_type = 'DONATION'
+                    WHERE request_type = '" . AssetRequestType::DONATION->value . "'
                     ORDER BY operation_id, id DESC
                 )
                 SELECT ls.*, ls.operation_id AS id, ls.initiator_id AS requester_id,
                        u.username AS requester_username
                 FROM latest_status ls
                 JOIN users u ON u.id = ls.initiator_id
-                WHERE ls.status = 'PENDING'
+                JOIN operations o ON o.id = ls.operation_id
+                WHERE ls.status = '" . AssetStatus::PENDING->value . "'
+                  AND o.status != '" . OperationStatus::CANCELLED->value . "'
                 ORDER BY ls.created_at DESC";
 
         $stmt = $this->db->prepare($sql);
@@ -430,8 +437,8 @@ class AssetService
     public function getOutgoingRequests(int $requesterId, ?string $roleContext = null): array
     {
         $roleFilter = $roleContext === null
-            ? "(fl.initiator_role_context IS NULL OR fl.request_type = 'TRANSFER_OFFER')"
-            : "(fl.initiator_role_context = :roleContext OR fl.request_type = 'TRANSFER_OFFER')";
+            ? "(fl.initiator_role_context IS NULL OR fl.request_type = '" . AssetRequestType::TRANSFER_OFFER->value . "')"
+            : "(fl.initiator_role_context = :roleContext OR fl.request_type = '" . AssetRequestType::TRANSFER_OFFER->value . "')";
 
         $sql = "WITH first_log AS (
                     SELECT DISTINCT ON (operation_id)
@@ -467,9 +474,11 @@ class AssetService
                     ui.username AS requester_username
                 FROM first_log fl
                 JOIN latest_status ls ON ls.operation_id = fl.operation_id
+                JOIN operations o ON o.id = fl.operation_id
                 JOIN users ui ON ui.id = fl.initiator_id
                 WHERE fl.initiator_id = :reqId
-                  AND ls.status NOT IN ('APPROVED','DENIED','CANCELLED','COMPLETED')
+                  AND ls.status NOT IN ('" . AssetStatus::APPROVED->value . "','" . AssetStatus::DENIED->value . "','" . AssetStatus::CANCELLED->value . "','" . AssetStatus::COMPLETED->value . "')
+                  AND o.status != '" . OperationStatus::CANCELLED->value . "'
                   AND $roleFilter
                 ORDER BY fl.created_at DESC";
 
@@ -567,10 +576,10 @@ class AssetService
 
                 if ($existingDest) {
                     // Merge: add quantity to existing destination row
-                    $this->db->prepare("UPDATE assets SET quantity = quantity + :qty, status = 'STOCKED' WHERE id = :id")
+                    $this->db->prepare("UPDATE assets SET quantity = quantity + :qty, status = '" . AssetStatus::STOCKED->value . "' WHERE id = :id")
                         ->execute([':qty' => $currentQty, ':id' => $existingDest['id']]);
                     // Mark source as EMPTY
-                    $this->db->prepare("UPDATE assets SET quantity = 0, status = 'EMPTY' WHERE id = :id")
+                    $this->db->prepare("UPDATE assets SET quantity = 0, status = '" . AssetStatus::EMPTY->value . "' WHERE id = :id")
                         ->execute([':id' => $assetId]);
                 } else {
                     // No merge needed: just update location on source row
@@ -610,7 +619,7 @@ class AssetService
                     $notes, $initiatorRole, $initiatorId
                 );
 
-                $status = $newQuantity <= 0 ? 'EMPTY' : 'STOCKED';
+                $status = $newQuantity <= 0 ? AssetStatus::EMPTY->value : AssetStatus::STOCKED->value;
                 $sql = "UPDATE assets SET quantity = :qty, status = :status WHERE id = :id";
                 $this->db->prepare($sql)->execute([
                     ':qty'    => $newQuantity,
@@ -667,10 +676,10 @@ class AssetService
 
                 if ($existingDest) {
                     // Merge: add quantity to existing destination row
-                    $this->db->prepare("UPDATE assets SET quantity = quantity + :qty, status = 'STOCKED' WHERE id = :id")
+                    $this->db->prepare("UPDATE assets SET quantity = quantity + :qty, status = '" . AssetStatus::STOCKED->value . "' WHERE id = :id")
                         ->execute([':qty' => $currentQty, ':id' => $existingDest['id']]);
                     // Mark source as EMPTY
-                    $this->db->prepare("UPDATE assets SET quantity = 0, status = 'EMPTY' WHERE id = :id")
+                    $this->db->prepare("UPDATE assets SET quantity = 0, status = '" . AssetStatus::EMPTY->value . "' WHERE id = :id")
                         ->execute([':id' => $assetId]);
                 } else {
                     // No merge needed: just update location on source row
@@ -692,7 +701,7 @@ class AssetService
 
             // CASE C1: split — source A loses newQuantity, new stack B gets newQuantity
             $remainingOnSource = $currentQty - $newQuantity;
-            $sourceStatus = $remainingOnSource <= 0 ? 'EMPTY' : 'STOCKED';
+            $sourceStatus = $remainingOnSource <= 0 ? AssetStatus::EMPTY->value : AssetStatus::STOCKED->value;
 
             $sqlUpd = "UPDATE assets
                        SET quantity = quantity - :mvQty, status = :status
@@ -751,7 +760,7 @@ class AssetService
             // "può eliminare qualsiasi oggetto... o azzerare/modificare la quantità". 
             // In many ERPs, it's better to zero it out, but ASSET.txt says "possono eliminare... o azzerare". Let's delete the record for "delete".
             
-            $this->logAction($assetId, $initiatorId, $initiatorRole, $initiatorId, $initiatorRole, AssetAction::DESTROY, $asset->quantity, "Asset manually deleted", null, null, 'COMPLETED');
+            $this->logAction($assetId, $initiatorId, $initiatorRole, $initiatorId, $initiatorRole, AssetAction::DESTROY, $asset->quantity, "Asset manually deleted", null, null, AssetStatus::COMPLETED);
             
             $sql = "DELETE FROM assets WHERE id = :id";
             $this->db->prepare($sql)->execute([':id' => $assetId]);
@@ -819,7 +828,7 @@ class AssetService
                 // Merge into existing stack at destination.
                 // is_shared is INHERITED from the existing destination row by design
                 // (per user requirement: destination dictates the share flag).
-                $updSql = "UPDATE assets SET quantity = quantity + :quantity, status = 'STOCKED' WHERE id = :id RETURNING *";
+                $updSql = "UPDATE assets SET quantity = quantity + :quantity, status = '" . AssetStatus::STOCKED->value . "' WHERE id = :id RETURNING *";
                 $updStmt = $this->db->prepare($updSql);
                 $updStmt->execute([
                     ':quantity' => $quantity,
@@ -830,7 +839,7 @@ class AssetService
                 // No existing stack at destination → INSERT a new one.
                 // Propagate the source's is_shared value (default = DB default false).
                 $sql = "INSERT INTO assets (asset_type, reference_id, quantity, quality, owner_id, role_context, notes, location_type, location_id, status, is_shared)
-                        VALUES (:type, :refId, :quantity, :quality, :ownerId, :roleContext, :notes, :locationType, :locationId, 'STOCKED', :isShared)
+                        VALUES (:type, :refId, :quantity, :quality, :ownerId, :roleContext, :notes, :locationType, :locationId, '" . AssetStatus::STOCKED->value . "', :isShared)
                         RETURNING *";
 
                 $insStmt = $this->db->prepare($sql);
@@ -851,7 +860,7 @@ class AssetService
             
             $asset = new Asset($row);
             
-            $this->logAction($asset->id, $ownerId, $roleContext, null, null, AssetAction::ADD, $quantity, $notes, $operationId, null, 'COMPLETED');
+            $this->logAction($asset->id, $ownerId, $roleContext, null, null, AssetAction::ADD, $quantity, $notes, $operationId, null, AssetStatus::COMPLETED);
 
             if ($ownTxn) $this->db->commit();
             return $asset;
@@ -871,8 +880,8 @@ class AssetService
         float $quantity,
         ?string $notes,
         ?int $operationId = null,
-        ?string $requestType = null,
-        string $workflowStatus = 'COMPLETED',
+        ?AssetRequestType $requestType = null,
+        AssetStatus $workflowStatus = AssetStatus::COMPLETED,
         bool $isOffer = false
     ): void {
         $sql = "INSERT INTO asset_logs 
@@ -891,8 +900,8 @@ class AssetService
             ':qty'      => $quantity,
             ':nts'      => $notes,
             ':op'       => $operationId,
-            ':req_type' => $requestType,
-            ':status'   => $workflowStatus,
+            ':req_type' => $requestType?->value,
+            ':status'   => $workflowStatus->value,
             ':is_offer' => $isOffer ? 'true' : 'false',
         ]);
     }
@@ -909,8 +918,8 @@ class AssetService
                 LEFT JOIN users ui ON l.initiator_id = ui.id
                 LEFT JOIN users ut ON l.target_id = ut.id
                 LEFT JOIN assets a ON a.id = l.asset_id
-                LEFT JOIN items it ON a.asset_type = 'ITEM' AND it.id = a.reference_id
-                LEFT JOIN commodities cm ON a.asset_type = 'COMMODITY' AND cm.id = a.reference_id
+                LEFT JOIN items it ON a.asset_type = '" . AssetType::ITEM->value . "' AND it.id = a.reference_id
+                LEFT JOIN commodities cm ON a.asset_type = '" . AssetType::COMMODITY->value . "' AND cm.id = a.reference_id
                 WHERE l.asset_id = :id
                 ORDER BY l.created_at DESC, l.id DESC";
         $stmt = $this->db->prepare($sql);
@@ -931,14 +940,36 @@ class AssetService
                 LEFT JOIN users ui ON l.initiator_id = ui.id
                 LEFT JOIN users ut ON l.target_id = ut.id
                 LEFT JOIN assets a ON a.id = l.asset_id
-                LEFT JOIN items it ON a.asset_type = 'ITEM' AND it.id = a.reference_id
-                LEFT JOIN commodities cm ON a.asset_type = 'COMMODITY' AND cm.id = a.reference_id
+                LEFT JOIN items it ON a.asset_type = '" . AssetType::ITEM->value . "' AND it.id = a.reference_id
+                LEFT JOIN commodities cm ON a.asset_type = '" . AssetType::COMMODITY->value . "' AND cm.id = a.reference_id
                 WHERE l.operation_id = :op
                 ORDER BY l.created_at ASC, l.id ASC";
         $stmt = $this->db->prepare($sql);
         $stmt->execute([':op' => $operationId]);
         
         return array_map(fn($row) => new AssetLog($row), $stmt->fetchAll(\PDO::FETCH_ASSOC));
+    }
+
+    /**
+     * Check if a user has visibility into an operation via asset_logs.
+     * Returns true if the user is the creator of the operation OR appears as
+     * initiator/target in any asset_log for that operation.
+     */
+    public function userHasLogsInOperation(int $operationId, int $userId): bool
+    {
+        $stmt = $this->db->prepare(
+            "SELECT 1 FROM operations o
+             WHERE o.id = :operation_id AND (
+                 o.created_by = :user_id
+                 OR EXISTS (
+                     SELECT 1 FROM asset_logs al
+                     WHERE al.operation_id = :operation_id
+                       AND (al.initiator_id = :user_id OR al.target_id = :user_id)
+                 )
+             ) LIMIT 1"
+        );
+        $stmt->execute([':operation_id' => $operationId, ':user_id' => $userId]);
+        return (bool)$stmt->fetchColumn();
     }
 
     // -------------------------------------------------------------------------
@@ -968,10 +999,10 @@ class AssetService
             // Deduct immediately so the item is "in transit"
             $this->db->prepare('UPDATE assets SET quantity = quantity - :qty WHERE id = :id')
                 ->execute([':qty' => $quantity, ':id' => $assetId]);
-            $this->db->prepare("UPDATE assets SET quantity = 0, status = 'EMPTY' WHERE quantity <= 0 AND id = :id")
+            $this->db->prepare("UPDATE assets SET quantity = 0, status = '" . AssetStatus::EMPTY->value . "' WHERE quantity <= 0 AND id = :id")
                 ->execute([':id' => $assetId]);
 
-            $this->logAction($assetId, $donorId, null, null, null, AssetAction::DONATE, $quantity, $notes, $operationId, 'DONATION', 'PENDING', false);
+            $this->logAction($assetId, $donorId, null, null, null, AssetAction::DONATE, $quantity, $notes, $operationId, AssetRequestType::DONATION, AssetStatus::PENDING, false);
             $this->db->commit();
         } catch (\Exception $e) {
             $this->db->rollBack();
@@ -992,7 +1023,7 @@ class AssetService
     {
         $stmt = $this->db->prepare(
             "SELECT * FROM asset_logs
-             WHERE operation_id = :op AND request_type IS NOT NULL AND status != 'CANCELLED'
+             WHERE operation_id = :op AND request_type IS NOT NULL AND status != '" . AssetStatus::CANCELLED->value . "'
              ORDER BY id DESC LIMIT 1"
         );
         $stmt->execute([':op' => $operationId]);
@@ -1003,14 +1034,14 @@ class AssetService
      * Get the first (original) workflow log for an operation and request_type.
      * @return array<string, mixed>|null
      */
-    public function getFirstWorkflowLog(int $operationId, string $requestType): ?array
+    public function getFirstWorkflowLog(int $operationId, AssetRequestType $requestType): ?array
     {
         $stmt = $this->db->prepare(
             "SELECT * FROM asset_logs
              WHERE operation_id = :op AND request_type = :rt
              ORDER BY id ASC LIMIT 1"
         );
-        $stmt->execute([':op' => $operationId, ':rt' => $requestType]);
+        $stmt->execute([':op' => $operationId, ':rt' => $requestType->value]);
         return $stmt->fetch(\PDO::FETCH_ASSOC) ?: null;
     }
 
@@ -1033,7 +1064,7 @@ class AssetService
     /**
      * Update the status of the first workflow log for a given request_type.
      */
-    private function updateFirstWorkflowLogStatus(int $operationId, string $requestType, string $newStatus): void
+    private function updateFirstWorkflowLogStatus(int $operationId, AssetRequestType $requestType, string $newStatus): void
     {
         $stmt = $this->db->prepare(
             "UPDATE asset_logs SET status = :status
@@ -1043,7 +1074,7 @@ class AssetService
                  ORDER BY id ASC LIMIT 1
              )"
         );
-        $stmt->execute([':status' => $newStatus, ':op' => $operationId, ':rt' => $requestType]);
+        $stmt->execute([':status' => $newStatus, ':op' => $operationId, ':rt' => $requestType->value]);
     }
 
     /**
@@ -1052,7 +1083,7 @@ class AssetService
     public function acceptTransferOfferByOperation(int $operationId, int $userId): void
     {
         $log = $this->getLatestWorkflowLog($operationId);
-        if (!$log || $log['request_type'] !== 'TRANSFER_OFFER' || $log['status'] !== 'PENDING') {
+        if (!$log || $log['request_type'] !== AssetRequestType::TRANSFER_OFFER->value || $log['status'] !== AssetStatus::PENDING->value) {
             throw new \RuntimeException('Transfer offer not found or not in PENDING state.');
         }
         if ((int)$log['target_id'] !== $userId) {
@@ -1063,7 +1094,7 @@ class AssetService
             (int)$log['initiator_id'], $log['initiator_role_context'],
             AssetAction::APPROVE, (float)$log['quantity'],
             'Transfer offer accepted, awaiting physical confirmation',
-            $operationId, 'TRANSFER_OFFER', 'CLAIMED', true
+            $operationId, AssetRequestType::TRANSFER_OFFER, AssetStatus::CLAIMED, true
         );
     }
 
@@ -1076,51 +1107,51 @@ class AssetService
         if (!$latest) {
             throw new \RuntimeException('No active workflow found for this operation.');
         }
-        $first = $this->getFirstWorkflowLog($operationId, $latest['request_type']);
+        $first = $this->getFirstWorkflowLog($operationId, AssetRequestType::from($latest['request_type']));
 
         $this->db->beginTransaction();
         try {
             switch ($latest['request_type']) {
-                case 'TRANSFER_OFFER':
-                    $this->db->prepare("UPDATE assets SET quantity = quantity + :qty, status = 'STOCKED' WHERE id = :id")
+                case AssetRequestType::TRANSFER_OFFER->value:
+                    $this->db->prepare("UPDATE assets SET quantity = quantity + :qty, status = '" . AssetStatus::STOCKED->value . "' WHERE id = :id")
                         ->execute([':qty' => $first['quantity'], ':id' => $first['asset_id']]);
                     $this->logAction(
                         (int)$first['asset_id'], $userId, null,
                         (int)$first['initiator_id'], $first['initiator_role_context'],
                         AssetAction::DENY, (float)$first['quantity'],
                         'Transfer denied — quantity refunded',
-                        $operationId, 'TRANSFER_OFFER', 'DENIED', true
+                        $operationId, AssetRequestType::TRANSFER_OFFER, AssetStatus::DENIED, true
                     );
                     // Update the original TRANSFER_OFFER log from PENDING to DENIED
-                    $this->updateFirstWorkflowLogStatus($operationId, 'TRANSFER_OFFER', 'DENIED');
+                    $this->updateFirstWorkflowLogStatus($operationId, AssetRequestType::TRANSFER_OFFER, AssetStatus::DENIED->value);
                     break;
-                case 'DONATION':
-                    $this->db->prepare("UPDATE assets SET quantity = quantity + :qty, status = 'STOCKED' WHERE id = :id")
+                case AssetRequestType::DONATION->value:
+                    $this->db->prepare("UPDATE assets SET quantity = quantity + :qty, status = '" . AssetStatus::STOCKED->value . "' WHERE id = :id")
                         ->execute([':qty' => $first['quantity'], ':id' => $first['asset_id']]);
                     $this->logAction(
                         (int)$first['asset_id'], (int)$first['initiator_id'], null,
                         null, null,
                         AssetAction::DENY, (float)$first['quantity'],
                         'Donation cancelled — quantity refunded',
-                        $operationId, 'DONATION', 'CANCELLED', false
+                        $operationId, AssetRequestType::DONATION, AssetStatus::CANCELLED, false
                     );
                     // Update the original DONATION log from PENDING to CANCELLED
-                    $this->updateFirstWorkflowLogStatus($operationId, 'DONATION', 'CANCELLED');
+                    $this->updateFirstWorkflowLogStatus($operationId, AssetRequestType::DONATION, AssetStatus::CANCELLED->value);
                     // If donation was already claimed, also cancel the CLAIM log
-                    if ($latest['status'] === 'CLAIMED') {
-                        $this->updateLatestWorkflowLogStatus($operationId, 'CANCELLED');
+                    if ($latest['status'] === AssetStatus::CLAIMED->value) {
+                        $this->updateLatestWorkflowLogStatus($operationId, AssetStatus::CANCELLED->value);
                     }
                     break;
-                case 'SHARED_REQUEST':
+                case AssetRequestType::SHARED_REQUEST->value:
                     $this->logAction(
                         (int)$first['asset_id'], $userId, null,
                         (int)$first['initiator_id'], $first['initiator_role_context'],
                         AssetAction::DENY, (float)$first['quantity'],
                         'Shared request denied',
-                        $operationId, 'SHARED_REQUEST', 'DENIED', false
+                        $operationId, AssetRequestType::SHARED_REQUEST, AssetStatus::DENIED, false
                     );
                     // Update the original SHARED_REQUEST log from PENDING to DENIED
-                    $this->updateFirstWorkflowLogStatus($operationId, 'SHARED_REQUEST', 'DENIED');
+                    $this->updateFirstWorkflowLogStatus($operationId, AssetRequestType::SHARED_REQUEST, AssetStatus::DENIED->value);
                     break;
                 default:
                     throw new \RuntimeException('Unknown workflow type: ' . $latest['request_type']);
@@ -1142,10 +1173,10 @@ class AssetService
     public function confirmTransferReceiptByOperation(int $operationId, int $userId, ?string $locationType, ?int $locationId): void
     {
         $latest = $this->getLatestWorkflowLog($operationId);
-        if (!$latest || $latest['status'] !== 'CLAIMED') {
+        if (!$latest || $latest['status'] !== AssetStatus::CLAIMED->value) {
             throw new \RuntimeException('Operation is not in CLAIMED state.');
         }
-        $first = $this->getFirstWorkflowLog($operationId, $latest['request_type']);
+        $first = $this->getFirstWorkflowLog($operationId, AssetRequestType::from($latest['request_type']));
         $asset = $this->getAssetById((int)$first['asset_id']);
         if (!$asset) {
             throw new \RuntimeException('Asset not found.');
@@ -1159,7 +1190,7 @@ class AssetService
 
         $this->db->beginTransaction();
         try {
-            if ($latest['request_type'] === 'TRANSFER_OFFER') {
+            if ($latest['request_type'] === AssetRequestType::TRANSFER_OFFER->value) {
                 // Receiver (target of first log) confirms receipt
                 $receiverId   = (int)$first['target_id'];
                 $receiverRole = $first['target_role_context'];
@@ -1170,7 +1201,7 @@ class AssetService
                     (int)$first['initiator_id'], $first['initiator_role_context'],
                     AssetAction::TRANSFER, (float)$first['quantity'],
                     'Transfer receipt confirmed',
-                    $operationId, 'TRANSFER_OFFER', 'PENDING', true
+                    $operationId, AssetRequestType::TRANSFER_OFFER, AssetStatus::PENDING, true
                 );
 
                 // 2. Add asset to receiver hangar (creates ADD log with COMPLETED)
@@ -1185,12 +1216,12 @@ class AssetService
                 );
 
                 // 3. Update TRANSFER log to COMPLETED
-                $this->updateLatestWorkflowLogStatus($operationId, 'COMPLETED');
+                $this->updateLatestWorkflowLogStatus($operationId, AssetStatus::COMPLETED->value);
 
                 // 4. Update original TRANSFER_OFFER log to COMPLETED
-                $this->updateFirstWorkflowLogStatus($operationId, 'TRANSFER_OFFER', 'COMPLETED');
+                $this->updateFirstWorkflowLogStatus($operationId, AssetRequestType::TRANSFER_OFFER, AssetStatus::COMPLETED->value);
 
-            } elseif ($latest['request_type'] === 'DONATION') {
+            } elseif ($latest['request_type'] === AssetRequestType::DONATION->value) {
                 // Claimer (target of CLAIMED log) confirms receipt
                 $claimerId   = (int)$latest['initiator_id'];
                 $claimerRole = $latest['initiator_role_context'];
@@ -1201,7 +1232,7 @@ class AssetService
                     $claimerId, $claimerRole,
                     AssetAction::TRANSFER, (float)$first['quantity'],
                     'Donation transfer confirmed',
-                    $operationId, 'DONATION', 'PENDING', false
+                    $operationId, AssetRequestType::DONATION, AssetStatus::PENDING, false
                 );
 
                 // 2. Add asset to claimer hangar (creates ADD log with COMPLETED)
@@ -1216,10 +1247,10 @@ class AssetService
                 );
 
                 // 3. Update TRANSFER log to COMPLETED
-                $this->updateLatestWorkflowLogStatus($operationId, 'COMPLETED');
+                $this->updateLatestWorkflowLogStatus($operationId, AssetStatus::COMPLETED->value);
 
                 // 4. Update original DONATION log to COMPLETED
-                $this->updateFirstWorkflowLogStatus($operationId, 'DONATION', 'COMPLETED');
+                $this->updateFirstWorkflowLogStatus($operationId, AssetRequestType::DONATION, AssetStatus::COMPLETED->value);
 
             } else {
                 throw new \RuntimeException('Confirm transfer not applicable for: ' . $latest['request_type']);
@@ -1241,14 +1272,14 @@ class AssetService
     public function claimDonationByOperation(int $operationId, int $claimerId, ?string $claimerRole): void
     {
         $log = $this->getLatestWorkflowLog($operationId);
-        if (!$log || $log['request_type'] !== 'DONATION' || $log['status'] !== 'PENDING') {
+        if (!$log || $log['request_type'] !== AssetRequestType::DONATION->value || $log['status'] !== AssetStatus::PENDING->value) {
             throw new \RuntimeException('Donation not found or no longer available.');
         }
         $this->logAction(
             (int)$log['asset_id'], $claimerId, $claimerRole,
             (int)$log['initiator_id'], null,
             AssetAction::CLAIM, (float)$log['quantity'], null,
-            $operationId, 'DONATION', 'CLAIMED', false
+            $operationId, AssetRequestType::DONATION, AssetStatus::CLAIMED, false
         );
     }
 
@@ -1260,17 +1291,17 @@ class AssetService
     public function cancelClaimByOperation(int $operationId, int $userId): void
     {
         $latest = $this->getLatestWorkflowLog($operationId);
-        if (!$latest || $latest['request_type'] !== 'DONATION' || $latest['status'] !== 'CLAIMED') {
+        if (!$latest || $latest['request_type'] !== AssetRequestType::DONATION->value || $latest['status'] !== AssetStatus::CLAIMED->value) {
             throw new \RuntimeException('No claim to cancel for this donation.');
         }
 
         $this->db->beginTransaction();
         try {
             // Mark the CLAIM log as CANCELLED
-            $this->updateLatestWorkflowLogStatus($operationId, 'CANCELLED');
+            $this->updateLatestWorkflowLogStatus($operationId, AssetStatus::CANCELLED->value);
 
             // Revert the original DONATION log back to PENDING
-            $this->updateFirstWorkflowLogStatus($operationId, 'DONATION', 'PENDING');
+            $this->updateFirstWorkflowLogStatus($operationId, AssetRequestType::DONATION, AssetStatus::PENDING->value);
 
             $this->db->commit();
         } catch (\Exception $e) {
@@ -1286,7 +1317,7 @@ class AssetService
     public function confirmSharedAvailabilityByOperation(int $operationId, int $ownerId, ?string $ownerRole, ?float $confirmedQuantity = null): void
     {
         $log = $this->getLatestWorkflowLog($operationId);
-        if (!$log || $log['request_type'] !== 'SHARED_REQUEST' || $log['status'] !== 'PENDING') {
+        if (!$log || $log['request_type'] !== AssetRequestType::SHARED_REQUEST->value || $log['status'] !== AssetStatus::PENDING->value) {
             throw new \RuntimeException('Shared request not found or not in PENDING state.');
         }
         $asset = $this->getAssetById((int)$log['asset_id']);
@@ -1315,7 +1346,7 @@ class AssetService
             (int)$log['initiator_id'], $log['initiator_role_context'],
             AssetAction::APPROVE, $finalQuantity,
             'Availability confirmed, awaiting requester receipt',
-            $operationId, 'SHARED_REQUEST', 'AVAILABLE', false
+            $operationId, AssetRequestType::SHARED_REQUEST, AssetStatus::AVAILABLE, false
         );
     }
 
@@ -1327,10 +1358,10 @@ class AssetService
     public function confirmSharedReceiptByOperation(int $operationId, int $requesterId, ?string $requesterRole, bool $useImmediately, ?string $locationType, ?int $locationId): void
     {
         $latest = $this->getLatestWorkflowLog($operationId);
-        if (!$latest || $latest['request_type'] !== 'SHARED_REQUEST' || $latest['status'] !== 'AVAILABLE') {
+        if (!$latest || $latest['request_type'] !== AssetRequestType::SHARED_REQUEST->value || $latest['status'] !== AssetStatus::AVAILABLE->value) {
             throw new \RuntimeException('Shared request not in AVAILABLE state.');
         }
-        $first = $this->getFirstWorkflowLog($operationId, 'SHARED_REQUEST');
+        $first = $this->getFirstWorkflowLog($operationId, AssetRequestType::SHARED_REQUEST);
         $normalizedRequesterRole = $requesterRole === '' ? null : $requesterRole;
         if ((int)$first['initiator_id'] !== $requesterId || $first['initiator_role_context'] !== $normalizedRequesterRole) {
             throw new \RuntimeException('Unauthorized.');
@@ -1351,7 +1382,7 @@ class AssetService
             // Deduct quantity from the shared asset (owner's asset)
             $this->db->prepare('UPDATE assets SET quantity = quantity - :qty WHERE id = :id')
                 ->execute([':qty' => $first['quantity'], ':id' => $first['asset_id']]);
-            $this->db->prepare("UPDATE assets SET quantity = 0, status = 'EMPTY' WHERE quantity <= 0 AND id = :id")
+            $this->db->prepare("UPDATE assets SET quantity = 0, status = '" . AssetStatus::EMPTY->value . "' WHERE quantity <= 0 AND id = :id")
                 ->execute([':id' => $first['asset_id']]);
 
             if ($useImmediately) {
@@ -1362,7 +1393,7 @@ class AssetService
                     $requesterId, $requesterRole,
                     AssetAction::TRANSFER, (float)$first['quantity'],
                     'Shared asset used immediately',
-                    $operationId, 'SHARED_REQUEST', 'COMPLETED', false
+                    $operationId, AssetRequestType::SHARED_REQUEST, AssetStatus::COMPLETED, false
                 );
             } else {
                 // Warehouse transfer: create a new asset in the requester's hangar
@@ -1373,7 +1404,7 @@ class AssetService
                     $requesterId, $requesterRole,
                     AssetAction::TRANSFER, (float)$first['quantity'],
                     'Shared asset receipt confirmed',
-                    $operationId, 'SHARED_REQUEST', 'PENDING', false
+                    $operationId, AssetRequestType::SHARED_REQUEST, AssetStatus::PENDING, false
                 );
 
                 // 2. Add asset to requester hangar (creates ADD log with COMPLETED)
@@ -1387,11 +1418,11 @@ class AssetService
                 );
 
                 // 3. Update TRANSFER log to COMPLETED
-                $this->updateLatestWorkflowLogStatus($operationId, 'COMPLETED');
+                $this->updateLatestWorkflowLogStatus($operationId, AssetStatus::COMPLETED->value);
             }
 
             // 4. Update original SHARED_REQUEST log to COMPLETED
-            $this->updateFirstWorkflowLogStatus($operationId, 'SHARED_REQUEST', 'COMPLETED');
+            $this->updateFirstWorkflowLogStatus($operationId, AssetRequestType::SHARED_REQUEST, AssetStatus::COMPLETED->value);
 
             (new \App\Service\OperationService())->updateOperationStatus(
                 $operationId,
@@ -1416,7 +1447,7 @@ class AssetService
                 JOIN users u ON a.owner_id = u.id
                 WHERE a.role_context IS NULL ";
         if (!$includeEmpty) {
-            $sql .= "AND a.status != 'EMPTY' ";
+            $sql .= "AND a.status != '" . AssetStatus::EMPTY->value . "' ";
         }
         $sql .= "ORDER BY u.username ASC, a.updated_at DESC";
         $stmt = $this->db->prepare($sql);
@@ -1432,7 +1463,7 @@ class AssetService
                 WHERE a.role_context = :roleContext ";
 
         if (!$includeEmpty) {
-            $sql .= "AND a.status != 'EMPTY' ";
+            $sql .= "AND a.status != '" . AssetStatus::EMPTY->value . "' ";
         }
         $sql .= "ORDER BY u.username ASC, a.updated_at DESC";
 
@@ -1453,7 +1484,7 @@ class AssetService
         $sql = "WITH latest_status AS (
                     SELECT DISTINCT ON (operation_id) *
                     FROM asset_logs
-                    WHERE request_type IS NOT NULL AND status != 'CANCELLED'
+                    WHERE request_type IS NOT NULL AND status != '" . AssetStatus::CANCELLED->value . "'
                     ORDER BY operation_id, id DESC
                 )
                 SELECT
@@ -1465,11 +1496,12 @@ class AssetService
                 JOIN operations o ON o.id = ls.operation_id
                 LEFT JOIN users ui ON ui.id = ls.initiator_id
                 LEFT JOIN users ut ON ut.id = ls.target_id
-                WHERE ls.status IN ('PENDING', 'CLAIMED', 'AVAILABLE')
+                WHERE ls.status IN ('" . AssetStatus::PENDING->value . "', '" . AssetStatus::CLAIMED->value . "', '" . AssetStatus::AVAILABLE->value . "')
+                  AND o.status != '" . OperationStatus::CANCELLED->value . "'
                   AND (
                     ls.initiator_role_context = :role
                     OR ls.target_role_context = :role
-                    OR (ls.request_type = 'DONATION' AND ls.initiator_role_context IS NULL AND ls.target_role_context IS NULL)
+                    OR (ls.request_type = '" . AssetRequestType::DONATION->value . "' AND ls.initiator_role_context IS NULL AND ls.target_role_context IS NULL)
                   )
                 ORDER BY ls.created_at DESC";
 
@@ -1492,7 +1524,7 @@ class AssetService
         $sql = "WITH latest_status AS (
                     SELECT DISTINCT ON (operation_id) *
                     FROM asset_logs
-                    WHERE request_type IS NOT NULL AND status != 'CANCELLED'
+                    WHERE request_type IS NOT NULL AND status != '" . AssetStatus::CANCELLED->value . "'
                     ORDER BY operation_id, id DESC
                 )
                 SELECT
@@ -1515,13 +1547,14 @@ class AssetService
                 LEFT JOIN users ui ON ui.id = ls.initiator_id
                 LEFT JOIN users ut ON ut.id = ls.target_id
                 LEFT JOIN assets a ON a.id = ls.asset_id
-                LEFT JOIN items it ON a.asset_type = 'ITEM' AND it.id = a.reference_id
-                LEFT JOIN commodities cm ON a.asset_type = 'COMMODITY' AND cm.id = a.reference_id
-                WHERE ls.status IN ('PENDING', 'CLAIMED', 'AVAILABLE')
+                LEFT JOIN items it ON a.asset_type = '" . AssetType::ITEM->value . "' AND it.id = a.reference_id
+                LEFT JOIN commodities cm ON a.asset_type = '" . AssetType::COMMODITY->value . "' AND cm.id = a.reference_id
+                WHERE ls.status IN ('" . AssetStatus::PENDING->value . "', '" . AssetStatus::CLAIMED->value . "', '" . AssetStatus::AVAILABLE->value . "')
+                  AND o.status != '" . OperationStatus::CANCELLED->value . "'
                   AND (
-                    o.manager_user_id = :user_id1 AND (o.manager_role IS NULL OR o.manager_role = 'unit_role')
-                    OR ls.initiator_id = :user_id2 AND (ls.initiator_role_context IS NULL OR ls.initiator_role_context = 'unit_role')
-                    OR ls.target_id = :user_id3 AND (ls.target_role_context IS NULL OR ls.target_role_context = 'unit_role')
+                    o.manager_user_id = :user_id1 AND (o.manager_role IS NULL OR o.manager_role = '" . SystemRole::UNIT_ROLE->value . "')
+                    OR ls.initiator_id = :user_id2 AND (ls.initiator_role_context IS NULL OR ls.initiator_role_context = '" . SystemRole::UNIT_ROLE->value . "')
+                    OR ls.target_id = :user_id3 AND (ls.target_role_context IS NULL OR ls.target_role_context = '" . SystemRole::UNIT_ROLE->value . "')
                   )
                 ORDER BY ls.created_at DESC";
 
@@ -1547,7 +1580,7 @@ class AssetService
         $sql = "WITH latest_status AS (
                     SELECT DISTINCT ON (operation_id) *
                     FROM asset_logs
-                    WHERE request_type IS NOT NULL AND status != 'CANCELLED'
+                    WHERE request_type IS NOT NULL AND status != '" . AssetStatus::CANCELLED->value . "'
                     ORDER BY operation_id, id DESC
                 )
                 SELECT
@@ -1570,14 +1603,15 @@ class AssetService
                 LEFT JOIN users ui ON ui.id = ls.initiator_id
                 LEFT JOIN users ut ON ut.id = ls.target_id
                 LEFT JOIN assets a ON a.id = ls.asset_id
-                LEFT JOIN items it ON a.asset_type = 'ITEM' AND it.id = a.reference_id
-                LEFT JOIN commodities cm ON a.asset_type = 'COMMODITY' AND cm.id = a.reference_id
-                WHERE ls.status IN ('PENDING', 'CLAIMED', 'AVAILABLE')
+                LEFT JOIN items it ON a.asset_type = '" . AssetType::ITEM->value . "' AND it.id = a.reference_id
+                LEFT JOIN commodities cm ON a.asset_type = '" . AssetType::COMMODITY->value . "' AND cm.id = a.reference_id
+                WHERE ls.status IN ('" . AssetStatus::PENDING->value . "', '" . AssetStatus::CLAIMED->value . "', '" . AssetStatus::AVAILABLE->value . "')
+                  AND o.status != '" . OperationStatus::CANCELLED->value . "'
                   AND (
                     o.manager_user_id = :user_id1 AND o.manager_role = :role1
                     OR ls.initiator_id = :user_id2 AND ls.initiator_role_context = :role2
                     OR ls.target_id = :user_id3 AND ls.target_role_context = :role3
-                    OR (ls.request_type = 'DONATION' AND ls.status = 'PENDING' AND (o.manager_role IS NULL OR o.manager_role = 'unit_role'))
+                    OR (ls.request_type = '" . AssetRequestType::DONATION->value . "' AND ls.status = '" . AssetStatus::PENDING->value . "' AND (o.manager_role IS NULL OR o.manager_role = '" . SystemRole::UNIT_ROLE->value . "'))
                   )
                 ORDER BY ls.created_at DESC";
 
@@ -1603,7 +1637,7 @@ class AssetService
         $sql = "WITH latest_status AS (
                     SELECT DISTINCT ON (operation_id) *
                     FROM asset_logs
-                    WHERE request_type IS NOT NULL AND status != 'CANCELLED'
+                    WHERE request_type IS NOT NULL AND status != '" . AssetStatus::CANCELLED->value . "'
                     ORDER BY operation_id, id DESC
                 )
                 SELECT
@@ -1626,9 +1660,10 @@ class AssetService
                 LEFT JOIN users ui ON ui.id = ls.initiator_id
                 LEFT JOIN users ut ON ut.id = ls.target_id
                 LEFT JOIN assets a ON a.id = ls.asset_id
-                LEFT JOIN items it ON a.asset_type = 'ITEM' AND it.id = a.reference_id
-                LEFT JOIN commodities cm ON a.asset_type = 'COMMODITY' AND cm.id = a.reference_id
-                WHERE ls.status IN ('PENDING', 'CLAIMED', 'AVAILABLE')
+                LEFT JOIN items it ON a.asset_type = '" . AssetType::ITEM->value . "' AND it.id = a.reference_id
+                LEFT JOIN commodities cm ON a.asset_type = '" . AssetType::COMMODITY->value . "' AND cm.id = a.reference_id
+                WHERE ls.status IN ('" . AssetStatus::PENDING->value . "', '" . AssetStatus::CLAIMED->value . "', '" . AssetStatus::AVAILABLE->value . "')
+                  AND o.status != '" . OperationStatus::CANCELLED->value . "'
                 ORDER BY ls.created_at DESC";
 
         $stmt = $this->db->prepare($sql);

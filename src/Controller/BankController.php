@@ -9,20 +9,25 @@ use App\Service\PaymentService;
 use App\Enum\TransactionType;
 use App\Enum\TransactionStatus;
 use App\Enum\SystemRole;
+use App\Service\RoleService;
+use App\Service\OperationService;
+use App\Service\UserService;
+use App\Service\EventService;
+use App\Controller\OperationController;
 
 class BankController extends Controller
 {
     private AuthService $authService;
     private TransactionService $transactionService;
-    private \App\Service\RoleService $roleService;
-    private \App\Service\OperationService $operationService;
+    private RoleService $roleService;
+    private OperationService $operationService;
 
     public function __construct()
     {
         $this->authService = new AuthService();
         $this->transactionService = new TransactionService();
-        $this->roleService = new \App\Service\RoleService();
-        $this->operationService = new \App\Service\OperationService($this->transactionService);
+        $this->roleService = new RoleService();
+        $this->operationService = new OperationService($this->transactionService);
     }
 
     protected function render(string $viewPath, array $data = [], string $layout = 'layouts/bank_layout')
@@ -99,10 +104,10 @@ class BankController extends Controller
     {
         $this->requireRole(SystemRole::ADMIN, '/bank');
         
-        $userService = new \App\Service\UserService();
+        $userService = new UserService();
         $users = $userService->findAll();
         
-        $roleService = new \App\Service\RoleService();
+        $roleService = new RoleService();
         $eligibleRoles = [SystemRole::BANKER, SystemRole::CAPTAIN, SystemRole::MERCHANT, SystemRole::STOREKEEPER];
         $eligibleUsers = [];
         
@@ -219,7 +224,7 @@ class BankController extends Controller
 
         $user = $this->authService->getCurrentUser();
         $pendingEventOperations = $this->operationService->getPendingEventOperationsForUser($user->getId());
-        $eventService = new \App\Service\EventService();
+        $eventService = new EventService();
         $unassignedEvents = $eventService->getUnassignedEventsByCreatorOrParticipants($user->getId());
 
         $this->render('bank/events', [
@@ -342,7 +347,7 @@ class BankController extends Controller
         $this->render('bank/expense_form', [
             'backUrl' => '/bank/banker',
             'submitUrl' => '/bank/expense',
-            'roleContext' => 'banker',
+            'roleContext' => SystemRole::BANKER->value,
             'roleLabel' => 'Banker',
         ]);
     }
@@ -403,7 +408,7 @@ class BankController extends Controller
         $this->render('bank/expense_form', [
             'backUrl' => '/bank/captain',
             'submitUrl' => '/bank/expense',
-            'roleContext' => 'captain',
+            'roleContext' => SystemRole::CAPTAIN->value,
             'roleLabel' => 'Captain',
         ]);
     }
@@ -423,7 +428,7 @@ class BankController extends Controller
         $formRedirect = '/bank';
         $successRedirect = '/bank';
 
-        if ($roleContext === 'banker') {
+        if ($roleContext === SystemRole::BANKER->value) {
             if (!user_can(SystemRole::BANKER)) {
                 $this->addFlash('error', 'Unauthorized.');
                 return $this->redirect('/bank');
@@ -431,7 +436,7 @@ class BankController extends Controller
             $roleEnum = SystemRole::BANKER;
             $formRedirect = '/bank/banker/expense';
             $successRedirect = '/bank/banker';
-        } elseif ($roleContext === 'captain') {
+        } elseif ($roleContext === SystemRole::CAPTAIN->value) {
             if (!user_can(SystemRole::CAPTAIN) && !user_can(SystemRole::BANKER)) {
                 $this->addFlash('error', 'Unauthorized.');
                 return $this->redirect('/bank');
@@ -630,7 +635,7 @@ class BankController extends Controller
         $eventId = !empty($_POST['event_id']) ? (int)$_POST['event_id'] : null;
 
         // Permission check: verify user can add transactions to this EVENT operation
-        $eventService = new \App\Service\EventService();
+        $eventService = new EventService();
         if (!$isAdmin && !$isBanker) {
             if ($operationId !== null && $operationId > 0) {
                 // Adding to an existing operation — check participation
@@ -1148,10 +1153,10 @@ class BankController extends Controller
         // Validate role access
         if ($roleContext !== null) {
             $requiredRole = match($roleContext) {
-                'admin' => SystemRole::ADMIN,
-                'banker' => SystemRole::BANKER,
-                'captain' => SystemRole::CAPTAIN,
-                'merchant' => SystemRole::MERCHANT,
+                SystemRole::ADMIN->value => SystemRole::ADMIN,
+                SystemRole::BANKER->value => SystemRole::BANKER,
+                SystemRole::CAPTAIN->value => SystemRole::CAPTAIN,
+                SystemRole::MERCHANT->value => SystemRole::MERCHANT,
                 default => null
             };
             if ($requiredRole !== null && !user_can($requiredRole)) {
@@ -1169,7 +1174,7 @@ class BankController extends Controller
         }
         $_GET['return_to'] = $backUrl;
         // Forward to OperationController — keeps the browser URL at /bank/.../operation
-        $opController = new \App\Controller\OperationController();
+        $opController = new OperationController();
         $opController->show();
     }
 }

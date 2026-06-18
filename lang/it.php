@@ -494,6 +494,11 @@ return [
     'squad_no_captain' => 'Nessun Capitano trovato per la tua squadra.',
     'ask_transfer' => 'Richiedi Trasferimento',
     'select_location_required' => 'Seleziona una località oppure scegli Usa Immediatamente.',
+    'request_type' => [
+      'donation' => 'Donazione',
+      'transfer_offer' => 'Offerta di Trasferimento',
+      'shared_request' => 'Richiesta Condivisione',
+    ],
   ],
   'common' =>
   [

@@ -4,6 +4,8 @@
  * @var array $users
  * @var array $roles
  */
+
+use App\Enum\SystemRole;
 ?>
 <div class="modal fade" id="transferAssetModal" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
     <div class="modal-dialog">
@@ -45,7 +47,7 @@
                         <select class="form-select" name="target_role_context">
                             <option value="">-- Personal Hangar (No Role) --</option>
                             <?php foreach ($roles as $r): ?>
-                                <?php if (!in_array($r['system_role'], ['ADMIN', 'UNIT_ROLE', ''])): ?>
+                                <?php if (!in_array($r['system_role'], [SystemRole::ADMIN->value, SystemRole::UNIT_ROLE->value, ''], true)): ?>
                                     <option value="<?= htmlspecialchars($r['system_role']) ?>"><?= htmlspecialchars($r['discord_role_name'] ?? $r['system_role']) ?></option>
                                 <?php endif; ?>
                             <?php endforeach; ?>

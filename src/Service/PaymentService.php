@@ -260,7 +260,7 @@ class PaymentService
         }
 
         // 1. Get salary-eligible roles
-        $rolesString = $this->systemSettingService->get('salary_eligible_roles', 'unit_role');
+        $rolesString = $this->systemSettingService->get('salary_eligible_roles', SystemRole::UNIT_ROLE->value);
         $roleValues = array_filter(array_map('trim', explode(',', $rolesString)));
 
         // 2. Collect users for each role, deduplicate by id
@@ -837,7 +837,7 @@ class PaymentService
      */
     public function getSalaryEligibleRolesString(): string
     {
-        $rolesString = $this->systemSettingService->get('salary_eligible_roles', 'unit_role');
+        $rolesString = $this->systemSettingService->get('salary_eligible_roles', SystemRole::UNIT_ROLE->value);
         $roleValues = array_filter(array_map('trim', explode(',', $rolesString)));
 
         $labels = [];

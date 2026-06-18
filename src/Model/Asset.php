@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Model;
 
+use App\Enum\AssetStatus;
 use App\Enum\AssetType;
 
 class Asset
@@ -43,7 +44,7 @@ class Asset
         $this->location_type = $data['location_type'] ?? null;
         $this->location_id = isset($data['location_id']) ? (int)$data['location_id'] : null;
         $this->notes = $data['notes'] ?? null;
-        $this->status = $data['status'] ?? 'STOCKED';
+        $this->status = $data['status'] ?? AssetStatus::STOCKED->value;
         $this->created_at = $data['created_at'] ?? null;
         $this->updated_at = $data['updated_at'] ?? null;
 

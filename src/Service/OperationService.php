@@ -7,6 +7,7 @@ use PDO;
 use App\Enum\SystemRole;
 use App\Enum\OperationType;
 use App\Enum\OperationStatus;
+use App\Service\AssetService;
 use App\Enum\TransactionType;
 use App\Enum\TransactionStatus;
 
@@ -14,11 +15,15 @@ class OperationService
 {
     private PDO $pdo;
     private TransactionService $transactionService;
+    private UserService $userService;
+    private AssetService $assetService;
 
-    public function __construct(?TransactionService $transactionService = null)
+    public function __construct(?TransactionService $transactionService = null, ?UserService $userService = null, ?AssetService $assetService = null)
     {
         $this->pdo = Database::getInstance()->getConnection();
         $this->transactionService = $transactionService ?? new TransactionService();
+        $this->userService = $userService ?? new UserService();
+        $this->assetService = $assetService ?? new AssetService();
     }
 
     /**
@@ -38,7 +43,7 @@ class OperationService
             '(bt.initiator_user_id = :user_id AND bt.initiator_role_context IS NULL) OR (bt.target_user_id = :user_id AND bt.target_role_context IS NULL)',
             [':user_id' => $userId, ':viewer_user_id' => $userId],
             true,
-            "o.manager_user_id = :user_id AND (o.manager_role = '" . \App\Enum\SystemRole::UNIT_ROLE->value . "' OR o.manager_role IS NULL)"
+            "o.manager_user_id = :user_id AND (o.manager_role = '" . SystemRole::UNIT_ROLE->value . "' OR o.manager_role IS NULL)"
         );
     }
 
@@ -199,80 +204,19 @@ class OperationService
         }
 
         if (!$canViewAll) {
-            $params = [':operation_id' => $operationId, ':viewer_user_id' => $viewerUserId];
-            $conds = ['(bt.initiator_user_id = :viewer_user_id AND bt.initiator_role_context IS NULL)'];
+            $hasBankAccess = $this->transactionService->viewerCanAccessOperation($operationId, $viewerUserId, $viewerRoles);
 
-            if (!empty($viewerRoles)) {
-                $rolePlaceholders = [];
-                foreach (array_values($viewerRoles) as $idx => $roleVal) {
-                    $ph = ':viewer_role_' . $idx;
-                    $rolePlaceholders[] = $ph;
-                    $params[$ph] = $roleVal;
-                }
-
-                $in = implode(', ', $rolePlaceholders);
-                $conds[] = "(bt.initiator_user_id = :viewer_user_id AND bt.initiator_role_context IN ($in))";
-                $conds[] = "(bt.target_user_id = :viewer_user_id AND bt.target_role_context IN ($in))";
-            }
-
-            $accessSql = "SELECT 1
-                          FROM bank_transactions bt
-                          WHERE bt.operation_id = :operation_id
-                            AND (" . implode(' OR ', $conds) . ")
-                          LIMIT 1";
-            $stmtAccess = $this->pdo->prepare($accessSql);
-            $stmtAccess->execute($params);
-
-            if (!$stmtAccess->fetchColumn()) {
+            if (!$hasBankAccess) {
                 // Also grant access via asset_logs (asset-only operations):
                 // creator, or any initiator/target across all log rows for this operation.
-                $assetAccessSql = "SELECT 1 FROM operations o
-                                   WHERE o.id = :operation_id AND (
-                                       o.created_by = :viewer_user_id
-                                       OR EXISTS (
-                                           SELECT 1 FROM asset_logs al
-                                           WHERE al.operation_id = :operation_id
-                                             AND (al.initiator_id = :viewer_user_id OR al.target_id = :viewer_user_id)
-                                       )
-                                   ) LIMIT 1";
-                $stmtAssetAccess = $this->pdo->prepare($assetAccessSql);
-                $stmtAssetAccess->execute([':operation_id' => $operationId, ':viewer_user_id' => $viewerUserId]);
-
-                if (!$stmtAssetAccess->fetchColumn()) {
+                if (!$this->assetService->userHasLogsInOperation($operationId, $viewerUserId)) {
                     return null;
                 }
             }
         }
 
-        $stmtTx = $this->pdo->prepare(
-            "SELECT bt.*, ui.username AS initiator_username, ut.username AS target_username
-             FROM bank_transactions bt
-             LEFT JOIN users ui ON ui.id = bt.initiator_user_id
-             LEFT JOIN users ut ON ut.id = bt.target_user_id
-             WHERE bt.operation_id = :operation_id
-             ORDER BY bt.created_at ASC, bt.id ASC"
-        );
-        $stmtTx->execute([':operation_id' => $operationId]);
-        $transactions = $stmtTx->fetchAll(PDO::FETCH_CLASS, \App\Model\Transaction::class);
-
-        $stmtAl = $this->pdo->prepare(
-            "SELECT al.*, ui.username AS initiator_username, ut.username AS target_username,
-                    a.asset_type, a.reference_id,
-                    COALESCE(it.name, cm.name) AS asset_name
-             FROM asset_logs al
-             LEFT JOIN users ui ON ui.id = al.initiator_id
-             LEFT JOIN users ut ON ut.id = al.target_id
-             LEFT JOIN assets a ON a.id = al.asset_id
-             LEFT JOIN items it ON a.asset_type = 'ITEM' AND it.id = a.reference_id
-             LEFT JOIN commodities cm ON a.asset_type = 'COMMODITY' AND cm.id = a.reference_id
-             WHERE al.operation_id = :operation_id
-             ORDER BY al.id ASC"
-        );
-        $stmtAl->execute([':operation_id' => $operationId]);
-        $assetLogs = array_map(
-            static fn(array $row) => new \App\Model\AssetLog($row),
-            $stmtAl->fetchAll(PDO::FETCH_ASSOC)
-        );
+        $transactions = $this->transactionService->getTransactionsByOperationId($operationId);
+        $assetLogs = $this->assetService->getOperationLogs($operationId);
 
         $this->populateManagerForOperation($operation, $transactions);
 
@@ -369,7 +313,7 @@ class OperationService
     ): array {
         // EXISTS alias (al0.*) and DISPLAY alias (ald.*) derived from caller condition
         $matchExists  = str_replace('al.', 'al0.', $matchCondition);
-        $assetTypes   = "'" . implode("','", \App\Enum\OperationType::getAssetTypes()) . "'";
+        $assetTypes   = "'" . implode("','", OperationType::getAssetTypes()) . "'";
 
         $sql = "SELECT o.*, u.username AS created_by_username, mu.username AS manager_username,
                        ald.id                      AS display_transaction_id,
@@ -446,7 +390,7 @@ class OperationService
         $rolePriority = isset($params[':role'])
             ? "CASE WHEN btd.target_role_context = :role THEN 0 ELSE 1 END,"
             : "CASE 
-                   WHEN btd.target_role_context = 'banker' THEN 0 
+                   WHEN btd.target_role_context = '" . SystemRole::BANKER->value . "' THEN 0 
                    WHEN btd.target_role_context = btd.initiator_role_context THEN 1
                    WHEN btd.target_role_context IS NOT NULL THEN 2 
                    ELSE 3 
@@ -454,8 +398,8 @@ class OperationService
 
         $eventPendingPriorityOrder = $prioritizeOwnPendingEvent
             ? "CASE
-                   WHEN o.type = 'EVENT'
-                        AND btd.status = 'PENDING'
+                   WHEN o.type = '" . OperationType::EVENT->value . "'
+                        AND btd.status = '" . TransactionStatus::PENDING->value . "'
                         AND btd.initiator_user_id = :viewer_user_id
                    THEN 0
                    ELSE 1
@@ -466,14 +410,14 @@ class OperationService
                                      SELECT SUM(CASE WHEN bt_sum.sign = '+' THEN bt_sum.amount ELSE -bt_sum.amount END)
                                      FROM bank_transactions bt_sum
                                      WHERE bt_sum.operation_id = o.id
-                                         AND bt_sum.status = 'PENDING'
+                                         AND bt_sum.status = '" . TransactionStatus::PENDING->value . "'
                                          AND bt_sum.initiator_user_id = :viewer_user_id
                              ), 0))"
                         : "ABS(COALESCE((
                                      SELECT SUM(CASE WHEN bt_sum.sign = '+' THEN bt_sum.amount ELSE -bt_sum.amount END)
                                      FROM bank_transactions bt_sum
                                      WHERE bt_sum.operation_id = o.id
-                                         AND bt_sum.status IN ('COMPLETED', 'CONFIRMED')
+                                         AND bt_sum.status IN ('" . TransactionStatus::COMPLETED->value . "', '" . TransactionStatus::CONFIRMED->value . "')
                              ), 0))";
                 $eventSignExpression = $prioritizeOwnPendingEvent
                         ? "CASE
@@ -481,7 +425,7 @@ class OperationService
                                              SELECT SUM(CASE WHEN bt_sum.sign = '+' THEN bt_sum.amount ELSE -bt_sum.amount END)
                                              FROM bank_transactions bt_sum
                                              WHERE bt_sum.operation_id = o.id
-                                                 AND bt_sum.status = 'PENDING'
+                                                 AND bt_sum.status = '" . TransactionStatus::PENDING->value . "'
                                                  AND bt_sum.initiator_user_id = :viewer_user_id
                                      ), 0) < 0 THEN '-'
                                      ELSE '+'
@@ -491,7 +435,7 @@ class OperationService
                                              SELECT SUM(CASE WHEN bt_sum.sign = '+' THEN bt_sum.amount ELSE -bt_sum.amount END)
                                              FROM bank_transactions bt_sum
                                              WHERE bt_sum.operation_id = o.id
-                                                 AND bt_sum.status IN ('COMPLETED', 'CONFIRMED')
+                                                 AND bt_sum.status IN ('" . TransactionStatus::COMPLETED->value . "', '" . TransactionStatus::CONFIRMED->value . "')
                                      ), 0) < 0 THEN '-'
                                      ELSE '+'
                              END";
@@ -500,11 +444,11 @@ class OperationService
                        dt.id AS display_transaction_id,
                        dt.transaction_type AS display_transaction_type,
                        CASE
-                           WHEN o.type = 'EVENT' THEN $eventAmountExpression
+                           WHEN o.type = '" . OperationType::EVENT->value . "' THEN $eventAmountExpression
                            ELSE COALESCE(dt.amount, 0)
                        END AS display_transaction_amount,
                        CASE
-                           WHEN o.type = 'EVENT' THEN $eventSignExpression
+                           WHEN o.type = '" . OperationType::EVENT->value . "' THEN $eventSignExpression
                            ELSE COALESCE(dt.sign, '+')
                        END AS display_transaction_sign,
                        o.status AS display_transaction_status,
@@ -537,7 +481,7 @@ class OperationService
                     )
                     OR ($managerCondition)
                 )
-                AND o.type IN ('" . implode("','", \App\Enum\OperationType::getBankTypes()) . "')
+                AND o.type IN ('" . implode("','", OperationType::getBankTypes()) . "')
                 ORDER BY o.created_at DESC, o.id DESC";
 
         $stmt = $this->pdo->prepare($sql);
@@ -862,22 +806,19 @@ class OperationService
         $this->pdo->beginTransaction();
         try {
             // Find transaction to get operation_id and transaction_type
-            $stmt = $this->pdo->prepare("SELECT operation_id, amount, sign, transaction_type FROM bank_transactions WHERE id = ?");
-            $stmt->execute([$transactionId]);
-            $result = $stmt->fetch(\PDO::FETCH_ASSOC);
-            $operationId = $result['operation_id'] ?? null;
-            $originalAmount = (int)($result['amount'] ?? 0);
-            $transactionType = $result['transaction_type'] ?? '';
-            $transactionSign = (string)($result['sign'] ?? '+');
+            $transaction = $this->transactionService->getTransactionById($transactionId);
+            $operationId = $transaction?->operation_id ?? null;
+            $originalAmount = $transaction ? (int)$transaction->amount : 0;
+            $transactionType = $transaction?->transaction_type ?? '';
+            $transactionSign = (string)($transaction?->sign ?? '+');
 
             // If calculated_amount provided, update the transaction amount (for EVENT transactions)
             if ($calculatedAmount > 0 && $calculatedAmount !== $originalAmount) {
-                $updateStmt = $this->pdo->prepare("UPDATE bank_transactions SET amount = ? WHERE id = ?");
-                $updateStmt->execute([$calculatedAmount, $transactionId]);
+                $this->transactionService->updateTransactionAmount($transactionId, $calculatedAmount);
             }
 
             // Fund check for single EVENT_OUTGO approval (banker pays out)
-            $isEventTransaction = in_array($transactionType, ['EVENT_OUTGO', 'EVENT_PROFIT'], true);
+            $isEventTransaction = in_array($transactionType, [TransactionType::EVENT_OUTGO->value, TransactionType::EVENT_PROFIT->value], true);
             if ($isEventTransaction && $transactionSign === '-' && $targetUserId !== null) {
                 $effectiveAmount = $calculatedAmount > 0 ? $calculatedAmount : $originalAmount;
                 $this->transactionService->assertSufficientRoleFunds($targetUserId, $targetRole, $effectiveAmount);
@@ -929,29 +870,7 @@ class OperationService
             throw new \RuntimeException('No valid transactions selected for batch approval.');
         }
 
-        $placeholders = implode(',', array_fill(0, count($ids), '?'));
-
-        $sql = "SELECT id, initiator_user_id, amount, sign, status, transaction_type
-                FROM bank_transactions
-                WHERE operation_id = ?
-                  AND id IN ($placeholders)
-                  AND status = ?
-                  AND transaction_type IN (?, ?)
-                ORDER BY created_at ASC, id ASC";
-
-        $params = array_merge(
-            [$operationId],
-            $ids,
-            [
-                TransactionStatus::PENDING->value,
-                TransactionType::EVENT_OUTGO->value,
-                TransactionType::EVENT_PROFIT->value,
-            ]
-        );
-
-        $stmt = $this->pdo->prepare($sql);
-        $stmt->execute($params);
-        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $rows = $this->transactionService->getPendingEventTransactionsForBatch($operationId, $ids);
 
         if (empty($rows)) {
             throw new \RuntimeException('No pending EVENT transactions found for batch approval.');
@@ -1009,8 +928,7 @@ class OperationService
                     if ($adjustTx !== null) {
                         $currentAmount = (int)$adjustTx['amount'];
                         $newAmount = max(0, $currentAmount + $delta); // delta is negative when tax is applied
-                        $stmtAdjust = $this->pdo->prepare("UPDATE bank_transactions SET amount = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?");
-                        $stmtAdjust->execute([$newAmount, (int)$adjustTx['id']]);
+                        $this->transactionService->updateTransactionAmount((int)$adjustTx['id'], $newAmount);
                     }
                 } elseif ($rawNetAmount < 0) {
                     foreach ($rows as $row) {
@@ -1023,8 +941,7 @@ class OperationService
                     if ($adjustTx !== null) {
                         $currentAmount = (int)$adjustTx['amount'];
                         $newAmount = $currentAmount + abs($delta);
-                        $stmtAdjust = $this->pdo->prepare("UPDATE bank_transactions SET amount = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?");
-                        $stmtAdjust->execute([$newAmount, (int)$adjustTx['id']]);
+                        $this->transactionService->updateTransactionAmount((int)$adjustTx['id'], $newAmount);
                     }
                 }
             }
@@ -1064,17 +981,14 @@ class OperationService
     {
         $this->pdo->beginTransaction();
         try {
-            $stmt = $this->pdo->prepare("SELECT operation_id FROM bank_transactions WHERE id = ?");
-            $stmt->execute([$transactionId]);
-            $operationId = $stmt->fetchColumn();
+            $transaction = $this->transactionService->getTransactionById($transactionId);
+            $operationId = $transaction?->operation_id ?? null;
 
             $this->transactionService->deleteTransaction($transactionId);
 
             if ($operationId) {
                 // Check if this operation has any remaining transactions.
-                $stmtCount = $this->pdo->prepare("SELECT COUNT(*) FROM bank_transactions WHERE operation_id = ?");
-                $stmtCount->execute([$operationId]);
-                $remainingTx = (int)$stmtCount->fetchColumn();
+                $remainingTx = $this->transactionService->countTransactionsByOperationId($operationId);
 
                 if ($remainingTx === 0) {
                     // Check if it's an EVENT operation. If so, leave it PENDING maybe?
@@ -1113,8 +1027,7 @@ class OperationService
     {
         $this->pdo->beginTransaction();
         try {
-            $stmt = $this->pdo->prepare("DELETE FROM bank_transactions WHERE operation_id = ?");
-            $stmt->execute([$operationId]);
+            $this->transactionService->deleteTransactionsByOperationId($operationId);
 
             $stmtOp = $this->pdo->prepare("DELETE FROM operations WHERE id = ?");
             $stmtOp->execute([$operationId]);
@@ -1134,19 +1047,13 @@ class OperationService
     {
         $this->pdo->beginTransaction();
         try {
-            $stmtCheck = $this->pdo->prepare("SELECT id FROM bank_transactions WHERE id = ? AND operation_id = ?");
-            $stmtCheck->execute([$transactionId, $operationId]);
-
-            if (!$stmtCheck->fetchColumn()) {
+            if (!$this->transactionService->transactionExistsInOperation($transactionId, $operationId)) {
                 throw new \RuntimeException('Transaction not found in this operation.');
             }
 
-            $stmtDeleteTx = $this->pdo->prepare("DELETE FROM bank_transactions WHERE id = ?");
-            $stmtDeleteTx->execute([$transactionId]);
+            $this->transactionService->deleteTransaction($transactionId);
 
-            $stmtCount = $this->pdo->prepare("SELECT COUNT(*) FROM bank_transactions WHERE operation_id = ?");
-            $stmtCount->execute([$operationId]);
-            $remaining = (int)$stmtCount->fetchColumn();
+            $remaining = $this->transactionService->countTransactionsByOperationId($operationId);
 
             $operationDeleted = false;
             if ($remaining === 0) {
@@ -1214,38 +1121,15 @@ class OperationService
 
         // Fetch user who created
         if ($operation->created_by) {
-            $uStmt = $this->pdo->prepare("SELECT username FROM users WHERE id = ?");
-            $uStmt->execute([$operation->created_by]);
-            $operation->created_by_username = $uStmt->fetchColumn() ?: null;
+            $createdByUser = $this->userService->find($operation->created_by);
+            $operation->created_by_username = $createdByUser?->username;
         }
 
         // Fetch transactions
-        $stmtTx = $this->pdo->prepare("
-            SELECT bt.*, 
-                   iu.username as initiator_username, 
-                   tu.username as target_username
-            FROM bank_transactions bt
-            LEFT JOIN users iu ON iu.id = bt.initiator_user_id
-            LEFT JOIN users tu ON tu.id = bt.target_user_id
-            WHERE bt.operation_id = ?
-            ORDER BY bt.id ASC
-        ");
-        $stmtTx->execute([$operationId]);
-        $operation->transactions = $stmtTx->fetchAll(\PDO::FETCH_CLASS, \App\Model\Transaction::class);
+        $operation->transactions = $this->transactionService->getTransactionsByOperationId($operationId);
 
         // Fetch asset_logs
-        $stmtLog = $this->pdo->prepare("
-            SELECT al.*, 
-                   ui.username AS initiator_username, 
-                   ut.username AS target_username
-            FROM asset_logs al
-            LEFT JOIN users ui ON al.initiator_id = ui.id
-            LEFT JOIN users ut ON al.target_id = ut.id
-            WHERE al.operation_id = ?
-            ORDER BY al.id ASC
-        ");
-        $stmtLog->execute([$operationId]);
-        $operation->asset_logs = array_map(fn($row) => new \App\Model\AssetLog($row), $stmtLog->fetchAll(\PDO::FETCH_ASSOC));
+        $operation->asset_logs = $this->assetService->getOperationLogs($operationId);
 
         $this->populateManagerForOperation($operation, $operation->transactions);
 
@@ -1254,8 +1138,8 @@ class OperationService
 
     public function createAssetOperation(
         int $userId,
-        \App\Enum\OperationType $type,
-        \App\Enum\OperationStatus $status,
+        OperationType $type,
+        OperationStatus $status,
         string $notes = '',
         ?string $managerRole = null,
         ?int $managerUserId = null
@@ -1296,9 +1180,8 @@ class OperationService
                 $operation->manager_user_id = $operation->manager_user_id;
             }
             if ($operation->manager_user_id !== null && empty($operation->manager_username)) {
-                $stmtU = $this->pdo->prepare("SELECT username FROM users WHERE id = :id");
-                $stmtU->execute([':id' => $operation->manager_user_id]);
-                $operation->manager_username = $stmtU->fetchColumn() ?: null;
+                $user = $this->userService->find($operation->manager_user_id);
+                $operation->manager_username = $user?->username;
             }
             return; // Already resolved and stored
         }
@@ -1307,21 +1190,20 @@ class OperationService
 
         // For asset operations, manager_role NULL means "any systemrole can handle it" — don't default to BANKER
         // EVENT is in both bank and asset types — treat it as a bank type for manager resolution
-        $assetTypes = \App\Enum\OperationType::getAssetTypes();
-        $bankTypes = \App\Enum\OperationType::getBankTypes();
+        $assetTypes = OperationType::getAssetTypes();
+        $bankTypes = OperationType::getBankTypes();
         if (in_array($operation->type, $assetTypes, true) && !in_array($operation->type, $bankTypes, true)) {
             // Leave manager_role as NULL — no specific role manager for asset operations
             // The manager_user_id may still be set (e.g., the donor for a donation)
             if ($operation->manager_user_id !== null && empty($operation->manager_username)) {
-                $stmtU = $this->pdo->prepare("SELECT username FROM users WHERE id = :id");
-                $stmtU->execute([':id' => $operation->manager_user_id]);
-                $operation->manager_username = $stmtU->fetchColumn() ?: null;
+                $user = $this->userService->find($operation->manager_user_id);
+                $operation->manager_username = $user?->username;
             }
             return;
         }
 
         // For EVENT operations with NULL manager_role, resolve from linked event
-        if ($operation->type === \App\Enum\OperationType::EVENT->value) {
+        if ($operation->type === OperationType::EVENT->value) {
             $eventService = new \App\Service\EventService();
             $relatedEvents = $eventService->getEventsByOperationId($operation->id);
             $sellGroupEvents = $eventService->getEventsBySellGroup() ?? [];
@@ -1339,7 +1221,7 @@ class OperationService
 
                 if (empty($evManagerRole)) {
                     // Empty category → org event, manager is BANKER with no specific user
-                    $operation->manager_role = \App\Enum\SystemRole::BANKER->value;
+                    $operation->manager_role = SystemRole::BANKER->value;
                     $operation->manager_user_id = null;
                     $this->updateOperationManagerInDb($operation->id, $operation->manager_role, null);
                     return;
@@ -1350,12 +1232,11 @@ class OperationService
                 $operation->manager_user_id = (int)$primaryEvent['creator_id'];
                 
                 if ($operation->manager_user_id > 0) {
-                    $stmtU = $this->pdo->prepare("SELECT username FROM users WHERE id = :id");
-                    $stmtU->execute([':id' => $operation->manager_user_id]);
-                    $operation->manager_username = $stmtU->fetchColumn() ?: null;
+                    $user = $this->userService->find($operation->manager_user_id);
+                    $operation->manager_username = $user?->username;
                 }
 
-                if ($resolvedRole === \App\Enum\SystemRole::UNIT_ROLE->value) {
+                if ($resolvedRole === SystemRole::UNIT_ROLE->value) {
                     // UNIT_ROLE (Personal): keep manager_role NULL in both DB and memory.
                     // Only persist manager_user_id. The NULL manager_role signals "Personal"
                     // to templates and permission logic.
@@ -1372,30 +1253,29 @@ class OperationService
         // For EVENT_PAYMENT and SALARY_PAYMENT with NULL manager_role, NULL means UNIT_ROLE (Personal).
         // These types inherit their manager from a source EVENT operation — NULL is intentional.
         // Do NOT fall through to the BANKER default. Just populate the username if needed.
-        $paymentTypes = [\App\Enum\OperationType::EVENT_PAYMENT->value, \App\Enum\OperationType::SALARY_PAYMENT->value];
+        $paymentTypes = [OperationType::EVENT_PAYMENT->value, OperationType::SALARY_PAYMENT->value];
         if (in_array($operation->type, $paymentTypes, true)) {
             if ($operation->manager_user_id !== null && empty($operation->manager_username)) {
-                $stmtU = $this->pdo->prepare("SELECT username FROM users WHERE id = :id");
-                $stmtU->execute([':id' => $operation->manager_user_id]);
-                $operation->manager_username = $stmtU->fetchColumn() ?: null;
+                $user = $this->userService->find($operation->manager_user_id);
+                $operation->manager_username = $user?->username;
             }
             return;
         }
 
         // Default fallback for non-event or unlinked operations: BANKER
-        $operation->manager_role = \App\Enum\SystemRole::BANKER->value;
+        $operation->manager_role = SystemRole::BANKER->value;
         
         // If not a department event, or no event linked, Manager is the structured role who APPROVED or INITIATED the transaction.
         $structuredRoles = [
-            \App\Enum\SystemRole::BANKER->value,
-            \App\Enum\SystemRole::CAPTAIN->value,
-            \App\Enum\SystemRole::MERCHANT->value,
-            \App\Enum\SystemRole::STOREKEEPER->value,
+            SystemRole::BANKER->value,
+            SystemRole::CAPTAIN->value,
+            SystemRole::MERCHANT->value,
+            SystemRole::STOREKEEPER->value,
         ];
         
         $managerFound = false;
         foreach ($transactions as $txn) {
-            if ($txn->status === \App\Enum\TransactionStatus::COMPLETED->value) {
+            if ($txn->status === TransactionStatus::COMPLETED->value) {
                 if (in_array($txn->target_role_context, $structuredRoles, true) && $txn->target_user_id) {
                     $operation->manager_role = $txn->target_role_context;
                     $operation->manager_username = $txn->target_username;

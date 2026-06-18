@@ -14,6 +14,7 @@ enum AssetStatus: string
     case APPROVED   = 'APPROVED';
     case DENIED     = 'DENIED';
     case CANCELLED  = 'CANCELLED';
+    case COMPLETED  = 'COMPLETED';
 
     public function label(): string
     {

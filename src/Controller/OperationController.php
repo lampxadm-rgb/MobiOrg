@@ -3,7 +3,11 @@
 namespace App\Controller;
 
 use App\Core\Controller;
+use App\Enum\AssetRequestType;
+use App\Enum\AssetStatus;
+use App\Enum\OperationStatus;
 use App\Enum\SystemRole;
+use App\Enum\TransactionStatus;
 use App\Service\AuthService;
 use App\Service\LoggerService;
 use App\Service\OperationService;
@@ -51,7 +55,7 @@ class OperationController extends Controller
             'manager_role' => $operation->manager_role,
             'manager_username' => $operation->manager_username,
             'manager_user_id' => $operation->manager_user_id,
-            'is_pending_op' => ($operation->status === 'PENDING'),
+            'is_pending_op' => ($operation->status === OperationStatus::PENDING->value),
             'is_event_op' => ($operation->type === \App\Enum\OperationType::EVENT->value),
             'is_asset_op'  => in_array($operation->type, \App\Enum\OperationType::getAssetTypes(), true),
             'can_manage_asset' => false,
@@ -130,7 +134,7 @@ class OperationController extends Controller
         if ($permissions['is_banker'] && $permissions['is_pending_op']) {
             foreach (($detail['transactions'] ?? []) as $tx) {
                 if (
-                    (string)($tx->status ?? '') === 'PENDING'
+                    (string)($tx->status ?? '') === TransactionStatus::PENDING->value
                     && (string)($tx->target_role_context ?? '') === SystemRole::BANKER->value
                     && ($tx->target_user_id === null || $tx->target_user_id === 0)
                 ) {
@@ -242,7 +246,7 @@ class OperationController extends Controller
                     $txService = new \App\Service\TransactionService();
                     $tx = $txService->getTransactionById($transactionId);
                     if ($tx
-                        && (string)($tx->status ?? '') === 'PENDING'
+                        && (string)($tx->status ?? '') === TransactionStatus::PENDING->value
                         && (string)($tx->target_role_context ?? '') === SystemRole::BANKER->value
                         && ($tx->target_user_id === null || $tx->target_user_id === 0)
                     ) {
@@ -284,7 +288,7 @@ class OperationController extends Controller
                     $txService = new \App\Service\TransactionService();
                     $tx = $txService->getTransactionById($transactionId);
                     if ($tx
-                        && (string)($tx->status ?? '') === 'PENDING'
+                        && (string)($tx->status ?? '') === TransactionStatus::PENDING->value
                         && (string)($tx->target_role_context ?? '') === SystemRole::BANKER->value
                         && ($tx->target_user_id === null || $tx->target_user_id === 0)
                     ) {
@@ -465,14 +469,14 @@ class OperationController extends Controller
 
                     case 'asset_cancel_transfer':
                         $latestLog = $assetService->getLatestWorkflowLog($operationId);
-                        if (!$latestLog || $latestLog['request_type'] !== 'TRANSFER_OFFER') {
+                        if (!$latestLog || $latestLog['request_type'] !== AssetRequestType::TRANSFER_OFFER->value) {
                             throw new \RuntimeException('Cannot cancel this transfer.');
                         }
-                        if ($latestLog['status'] === 'COMPLETED') {
+                        if ($latestLog['status'] === AssetStatus::COMPLETED->value) {
                             throw new \RuntimeException('Cannot cancel a completed transfer.');
                         }
                         // Only the initiator (sender) can cancel
-                        $firstLog = $assetService->getFirstWorkflowLog($operationId, 'TRANSFER_OFFER');
+                        $firstLog = $assetService->getFirstWorkflowLog($operationId, AssetRequestType::TRANSFER_OFFER);
                         if (!$firstLog || (int)$firstLog['initiator_id'] !== $adminId) {
                             throw new \RuntimeException('Only the sender can cancel this transfer.');
                         }
@@ -489,14 +493,14 @@ class OperationController extends Controller
 
                     case 'asset_cancel_donation':
                         $latestLog = $assetService->getLatestWorkflowLog($operationId);
-                        if (!$latestLog || $latestLog['request_type'] !== 'DONATION') {
+                        if (!$latestLog || $latestLog['request_type'] !== AssetRequestType::DONATION->value) {
                             throw new \RuntimeException('Cannot cancel this donation.');
                         }
-                        if ($latestLog['status'] === 'COMPLETED') {
+                        if ($latestLog['status'] === AssetStatus::COMPLETED->value) {
                             throw new \RuntimeException('Cannot cancel a completed donation.');
                         }
                         // Only the original donor (first log initiator) can cancel
-                        $firstLog = $assetService->getFirstWorkflowLog($operationId, 'DONATION');
+                        $firstLog = $assetService->getFirstWorkflowLog($operationId, AssetRequestType::DONATION);
                         if (!$firstLog || (int)$firstLog['initiator_id'] !== $adminId) {
                             throw new \RuntimeException('Only the donor can cancel this donation.');
                         }
@@ -517,7 +521,7 @@ class OperationController extends Controller
 
                     case 'asset_cancel_claim':
                         $latestLog = $assetService->getLatestWorkflowLog($operationId);
-                        if (!$latestLog || $latestLog['request_type'] !== 'DONATION' || $latestLog['status'] !== 'CLAIMED') {
+                        if (!$latestLog || $latestLog['request_type'] !== AssetRequestType::DONATION->value || $latestLog['status'] !== AssetStatus::CLAIMED->value) {
                             throw new \RuntimeException('No claim to cancel for this donation.');
                         }
                         $assetService->cancelClaimByOperation($operationId, $adminId);
@@ -540,10 +544,10 @@ class OperationController extends Controller
 
                     case 'asset_cancel_shared_request':
                         $latestLog = $assetService->getLatestWorkflowLog($operationId);
-                        if (!$latestLog || $latestLog['request_type'] !== 'SHARED_REQUEST') {
+                        if (!$latestLog || $latestLog['request_type'] !== AssetRequestType::SHARED_REQUEST->value) {
                             throw new \RuntimeException('Not a shared request.');
                         }
-                        $firstLog = $assetService->getFirstWorkflowLog($operationId, 'SHARED_REQUEST');
+                        $firstLog = $assetService->getFirstWorkflowLog($operationId, AssetRequestType::SHARED_REQUEST);
                         // Determine if the current user is the requester or the owner
                         $firstInitiatorRole = $firstLog['initiator_role_context'] ?? null;
                         $firstTargetRole = $firstLog['target_role_context'] ?? null;
@@ -581,7 +585,7 @@ class OperationController extends Controller
                     $txService = new \App\Service\TransactionService();
                     $tx = $txService->getTransactionById($transactionId);
                     if ($tx
-                        && (string)($tx->status ?? '') === 'PENDING'
+                        && (string)($tx->status ?? '') === TransactionStatus::PENDING->value
                         && (string)($tx->target_role_context ?? '') === SystemRole::BANKER->value
                         && ($tx->target_user_id === null || $tx->target_user_id === 0)
                     ) {

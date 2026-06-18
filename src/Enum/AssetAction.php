@@ -22,4 +22,9 @@ enum AssetAction: string
     case DESTROY = 'DESTROY';
     case DONATE = 'DONATE';   // Personal donates to Org
     case CLAIM = 'CLAIM';     // Systemrole claims a pending donation
+
+    public function label(): string
+    {
+        return trans('assets.asset_action.' . strtolower($this->value));
+    }
 }

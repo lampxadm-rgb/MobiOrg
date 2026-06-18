@@ -5,12 +5,15 @@
  * @var array $pendingOperations
  */
 
+use App\Enum\AssetStatus;
+use App\Enum\SystemRole;
+
 $sections = [
     'personal'    => ['label' => 'Personal',     'icon' => 'bi-person-fill',    'color' => 'primary'],
-    'storekeeper' => ['label' => 'Storekeeper',  'icon' => 'bi-box2-fill',      'color' => 'danger'],
-    'banker'      => ['label' => 'Banker',        'icon' => 'bi-briefcase-fill', 'color' => 'info'],
-    'captain'     => ['label' => 'Captain',       'icon' => 'bi-star-fill',      'color' => 'warning'],
-    'merchant'    => ['label' => 'Merchant',      'icon' => 'bi-cart-fill',      'color' => 'success'],
+    SystemRole::STOREKEEPER->value => ['label' => 'Storekeeper',  'icon' => 'bi-box2-fill',      'color' => 'danger'],
+    SystemRole::BANKER->value      => ['label' => 'Banker',        'icon' => 'bi-briefcase-fill', 'color' => 'info'],
+    SystemRole::CAPTAIN->value     => ['label' => 'Captain',       'icon' => 'bi-star-fill',      'color' => 'warning'],
+    SystemRole::MERCHANT->value    => ['label' => 'Merchant',      'icon' => 'bi-cart-fill',      'color' => 'success'],
 ];
 
 $pendingOperations = $pendingOperations ?? [];
@@ -83,9 +86,9 @@ $linkBase = '/assets/admin/operation';
                                 <?php
                                 $statusVal = is_object($asset->status) ? $asset->status->value : (string)$asset->status;
                                 $statusColor = match($statusVal) {
-                                    'STOCKED' => 'success',
-                                    'EMPTY'   => 'warning text-dark',
-                                    'REMOVED' => 'danger',
+                                    AssetStatus::STOCKED->value => 'success',
+                                    AssetStatus::EMPTY->value   => 'warning text-dark',
+                                    AssetStatus::REMOVED->value => 'danger',
                                     default   => 'secondary',
                                 };
                                 ?>

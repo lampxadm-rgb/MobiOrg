@@ -47,10 +47,10 @@ $_historyBase   = $_hangarRoleCtx
                     </thead>
                     <tbody>
                         <?php foreach ($assetsData['assets'] as $asset): ?>
-                            <tr class="<?= ($asset->status ?? '') === 'EMPTY' ? 'table-secondary opacity-75' : '' ?>">
+                            <tr class="<?= ($asset->status ?? '') === \App\Enum\AssetStatus::EMPTY->value ? 'table-secondary opacity-75' : '' ?>">
                                 <td class="fw-bold">
                                     <?= htmlspecialchars($asset->name) ?>
-                                    <?php if (($asset->status ?? '') === 'EMPTY'): ?>
+                                    <?php if (($asset->status ?? '') === \App\Enum\AssetStatus::EMPTY->value): ?>
                                         <span class="badge bg-secondary ms-1">Empty</span>
                                     <?php endif; ?>
                                 </td>

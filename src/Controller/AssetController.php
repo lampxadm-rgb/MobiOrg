@@ -276,7 +276,7 @@ class AssetController extends Controller
                     return;
                 }
                 $squadCaptainInfo = $this->roleService->getCaptainForUserUnitRole($user->id);
-                if (!$squadCaptainInfo || (int)$squadCaptainInfo['id'] !== $asset->owner_id || $asset->role_context !== 'captain') {
+                if (!$squadCaptainInfo || (int)$squadCaptainInfo['id'] !== $asset->owner_id || $asset->role_context !== SystemRole::CAPTAIN->value) {
                     echo "<div class='alert alert-danger'>Unauthorized.</div>";
                     return;
                 }
@@ -437,13 +437,13 @@ class AssetController extends Controller
             return $this->redirect('/assets');
         }
 
-        $isAdmin = user_can(\App\Enum\SystemRole::ADMIN);
+        $isAdmin = user_can(SystemRole::ADMIN);
         $isAssetOwner = false;
         if ($asset->owner_id === $user->id) {
             if ($asset->role_context === null) {
                 $isAssetOwner = true;
             } else {
-                $assetRole = \App\Enum\SystemRole::tryFrom($asset->role_context);
+                $assetRole = SystemRole::tryFrom($asset->role_context);
                 $isAssetOwner = $assetRole && $this->roleService->hasSystemRole($user->getRolesArray(), $assetRole);
             }
         }
@@ -466,7 +466,7 @@ class AssetController extends Controller
             }
 
             if ($quantity < 0) $quantity = 0;
-            if ($asset->asset_type === \App\Enum\AssetType::ITEM) {
+            if ($asset->asset_type === AssetType::ITEM) {
                 $quantity = (int)$quantity;
             }
 
@@ -509,7 +509,7 @@ class AssetController extends Controller
             return $this->redirect('/assets');
         }
 
-        $isAdmin = user_can(\App\Enum\SystemRole::ADMIN);
+        $isAdmin = user_can(SystemRole::ADMIN);
 
         if (!$isAdmin) {
             $this->addFlash('error', 'Unauthorized to delete this asset. Only admins can delete assets.');
@@ -520,7 +520,7 @@ class AssetController extends Controller
             $this->requireCsrfValid();
             $roleCtxForRedirect = $asset->role_context ?: null;
             try {
-                $this->assetService->deleteAsset($assetId, $user->id, 'admin');
+                $this->assetService->deleteAsset($assetId, $user->id, SystemRole::ADMIN->value);
                 $this->addFlash('success', 'Asset deleted successfully.');
                 return $this->redirect($roleCtxForRedirect ? '/assets/' . $roleCtxForRedirect : '/assets');
             } catch (\Exception $e) {
@@ -563,7 +563,7 @@ class AssetController extends Controller
 
         // Determine view and edit permissions
         $user = clone $this->authService->getCurrentUser();
-        $isAdmin = user_can(\App\Enum\SystemRole::ADMIN);
+        $isAdmin = user_can(SystemRole::ADMIN);
 
         // Check if the current user is the actual owner of this asset (with matching role)
         $isAssetOwner = false;
@@ -571,7 +571,7 @@ class AssetController extends Controller
             if ($asset->role_context === null) {
                 $isAssetOwner = true; // Personal asset
             } else {
-                $assetRole = \App\Enum\SystemRole::tryFrom($asset->role_context);
+                $assetRole = SystemRole::tryFrom($asset->role_context);
                 $isAssetOwner = (bool)($assetRole && $this->roleService->hasSystemRole($user->getRolesArray(), $assetRole));
             }
         }
@@ -582,7 +582,7 @@ class AssetController extends Controller
         // - Any user viewing a shared personal asset
         $canView = $canEdit || ($asset->is_shared && $asset->role_context === null);
         if (!$canView && $asset->role_context !== null) {
-            $assetRole = \App\Enum\SystemRole::tryFrom($asset->role_context);
+            $assetRole = SystemRole::tryFrom($asset->role_context);
             if ($assetRole && $this->roleService->hasSystemRole($user->getRolesArray(), $assetRole)) {
                 $canView = true;
             }
@@ -599,7 +599,7 @@ class AssetController extends Controller
         $logs = $this->assetService->getAssetLogs($assetId);
 
         // Delete is admin-only, and only shown in the admin path
-        $canDelete = $isAdmin && $roleContext === 'admin';
+        $canDelete = $isAdmin && $roleContext === SystemRole::ADMIN->value;
 
         $this->render('assets/history', [
             'pageTitle'   => trans('asset.history'),
@@ -617,7 +617,7 @@ class AssetController extends Controller
     public function adminView(): void
     {
         $this->requireAuth();
-        if (!user_can(\App\Enum\SystemRole::ADMIN)) {
+        if (!user_can(SystemRole::ADMIN)) {
             $this->addFlash('danger', 'Unauthorized.');
             $this->redirect('/assets');
             return;
@@ -628,10 +628,10 @@ class AssetController extends Controller
 
         $grouped = [
             'personal'    => $this->assetService->getAllPersonalAssets($includeEmpty),
-            'storekeeper' => $this->assetService->getAssetsForRoleContext('storekeeper', $includeEmpty),
-            'banker'      => $this->assetService->getAssetsForRoleContext('banker', $includeEmpty),
-            'captain'     => $this->assetService->getAssetsForRoleContext('captain', $includeEmpty),
-            'merchant'    => $this->assetService->getAssetsForRoleContext('merchant', $includeEmpty),
+            SystemRole::STOREKEEPER->value => $this->assetService->getAssetsForRoleContext(SystemRole::STOREKEEPER->value, $includeEmpty),
+            SystemRole::BANKER->value      => $this->assetService->getAssetsForRoleContext(SystemRole::BANKER->value, $includeEmpty),
+            SystemRole::CAPTAIN->value     => $this->assetService->getAssetsForRoleContext(SystemRole::CAPTAIN->value, $includeEmpty),
+            SystemRole::MERCHANT->value    => $this->assetService->getAssetsForRoleContext(SystemRole::MERCHANT->value, $includeEmpty),
         ];
 
         foreach ($grouped as $key => $assets) {

@@ -34,9 +34,9 @@ class NotificationService {
             $stmt = $this->pdo->prepare("SELECT id FROM push_subscriptions WHERE endpoint = ?");
             $stmt->execute([$endpoint]);
             if ($stmt->fetch()) {
-                // Update user_id
-                $update = $this->pdo->prepare("UPDATE push_subscriptions SET user_id = ? WHERE endpoint = ?");
-                return $update->execute([$userId, $endpoint]);
+                // Update user_id AND keys (keys can be refreshed by the browser)
+                $update = $this->pdo->prepare("UPDATE push_subscriptions SET user_id = ?, p256dh = ?, auth = ? WHERE endpoint = ?");
+                return $update->execute([$userId, $p256dh, $auth, $endpoint]);
             } else {
                 $insert = $this->pdo->prepare("INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth) VALUES (?, ?, ?, ?)");
                 return $insert->execute([$userId, $endpoint, $p256dh, $auth]);

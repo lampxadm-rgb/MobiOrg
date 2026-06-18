@@ -12,16 +12,17 @@
 
 use App\Enum\OperationType;
 use App\Enum\OperationStatus;
+use App\Enum\SystemRole;
 
 $statusColors = [
-    'PENDING'   => 'bg-warning text-dark',
-    'COMPLETED' => 'bg-success',
-    'CANCELLED' => 'bg-secondary',
+    OperationStatus::PENDING->value   => 'bg-warning text-dark',
+    OperationStatus::COMPLETED->value => 'bg-success',
+    OperationStatus::CANCELLED->value => 'bg-secondary',
 ];
 
 $viewContext = $viewContext ?? null;
 // Show delete operation button only in admin context
-$showDeleteOperation = $canDelete && ($viewContext === 'admin');
+$showDeleteOperation = $canDelete && ($viewContext === SystemRole::ADMIN->value);
 ?>
 <div class="card shadow-sm border-0 mb-4 <?= $isPendingOp ? 'border-warning' : '' ?>">
     <div class="card-header d-flex justify-content-between align-items-center">
@@ -68,7 +69,7 @@ $showDeleteOperation = $canDelete && ($viewContext === 'admin');
                 <span class="badge bg-primary">
                     <?php
                     $displayRole = $operation->manager_role ?? 'Personal';
-                    if ($displayRole === 'unit_role') $displayRole = 'Personal';
+                    if ($displayRole === SystemRole::UNIT_ROLE->value) $displayRole = 'Personal';
                     ?>
                     <?= htmlspecialchars(strtoupper($displayRole)) ?>
                     <?php if (!empty($operation->manager_username)): ?>

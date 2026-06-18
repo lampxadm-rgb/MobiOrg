@@ -275,4 +275,121 @@ class TransactionService
         $stmt = $this->pdo->prepare("DELETE FROM bank_transactions WHERE id = :id");
         $stmt->execute([':id' => $transactionId]);
     }
+
+    public function updateTransactionAmount(int $transactionId, int $amount): void
+    {
+        $stmt = $this->pdo->prepare("UPDATE bank_transactions SET amount = :amount, updated_at = CURRENT_TIMESTAMP WHERE id = :id");
+        $stmt->execute([':amount' => $amount, ':id' => $transactionId]);
+    }
+
+    public function countTransactionsByOperationId(int $operationId): int
+    {
+        $stmt = $this->pdo->prepare("SELECT COUNT(*) FROM bank_transactions WHERE operation_id = :operation_id");
+        $stmt->execute([':operation_id' => $operationId]);
+        return (int)$stmt->fetchColumn();
+    }
+
+    public function deleteTransactionsByOperationId(int $operationId): void
+    {
+        $stmt = $this->pdo->prepare("DELETE FROM bank_transactions WHERE operation_id = :operation_id");
+        $stmt->execute([':operation_id' => $operationId]);
+    }
+
+    public function transactionExistsInOperation(int $transactionId, int $operationId): bool
+    {
+        $stmt = $this->pdo->prepare("SELECT id FROM bank_transactions WHERE id = :id AND operation_id = :operation_id");
+        $stmt->execute([':id' => $transactionId, ':operation_id' => $operationId]);
+        return (bool)$stmt->fetchColumn();
+    }
+
+    /**
+     * Check if a viewer has access to an operation via bank_transactions.
+     * Access is granted if the viewer is a personal initiator, or a role-based initiator/target
+     * with a matching role context.
+     */
+    public function viewerCanAccessOperation(int $operationId, int $viewerUserId, array $viewerRoles): bool
+    {
+        $params = [':operation_id' => $operationId, ':viewer_user_id' => $viewerUserId];
+        $conds = ['(bt.initiator_user_id = :viewer_user_id AND bt.initiator_role_context IS NULL)'];
+
+        if (!empty($viewerRoles)) {
+            $rolePlaceholders = [];
+            foreach (array_values($viewerRoles) as $idx => $roleVal) {
+                $ph = ':viewer_role_' . $idx;
+                $rolePlaceholders[] = $ph;
+                $params[$ph] = $roleVal;
+            }
+
+            $in = implode(', ', $rolePlaceholders);
+            $conds[] = "(bt.initiator_user_id = :viewer_user_id AND bt.initiator_role_context IN ($in))";
+            $conds[] = "(bt.target_user_id = :viewer_user_id AND bt.target_role_context IN ($in))";
+        }
+
+        $accessSql = "SELECT 1
+                      FROM bank_transactions bt
+                      WHERE bt.operation_id = :operation_id
+                        AND (" . implode(' OR ', $conds) . ")
+                      LIMIT 1";
+        $stmtAccess = $this->pdo->prepare($accessSql);
+        $stmtAccess->execute($params);
+
+        return (bool)$stmtAccess->fetchColumn();
+    }
+
+    /**
+     * Fetch all transactions for an operation with username joins.
+     *
+     * @return array<int, \App\Model\Transaction>
+     */
+    public function getTransactionsByOperationId(int $operationId): array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT bt.*, ui.username AS initiator_username, ut.username AS target_username
+             FROM bank_transactions bt
+             LEFT JOIN users ui ON ui.id = bt.initiator_user_id
+             LEFT JOIN users ut ON ut.id = bt.target_user_id
+             WHERE bt.operation_id = :operation_id
+             ORDER BY bt.created_at ASC, bt.id ASC"
+        );
+        $stmt->execute([':operation_id' => $operationId]);
+        return $stmt->fetchAll(\PDO::FETCH_CLASS, \App\Model\Transaction::class);
+    }
+
+    /**
+     * Fetch pending EVENT_OUTGO/EVENT_PROFIT transactions by IDs within an operation.
+     *
+     * @param array<int,int> $transactionIds
+     * @return array<int, array<string, mixed>>
+     */
+    public function getPendingEventTransactionsForBatch(int $operationId, array $transactionIds): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $transactionIds), static fn(int $v): bool => $v > 0)));
+        if (empty($ids)) {
+            return [];
+        }
+
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+
+        $sql = "SELECT id, initiator_user_id, amount, sign, status, transaction_type
+                FROM bank_transactions
+                WHERE operation_id = ?
+                  AND id IN ($placeholders)
+                  AND status = ?
+                  AND transaction_type IN (?, ?)
+                ORDER BY created_at ASC, id ASC";
+
+        $params = array_merge(
+            [$operationId],
+            $ids,
+            [
+                TransactionStatus::PENDING->value,
+                TransactionType::EVENT_OUTGO->value,
+                TransactionType::EVENT_PROFIT->value,
+            ]
+        );
+
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($params);
+        return $stmt->fetchAll(\PDO::FETCH_ASSOC);
+    }
 }

@@ -13,10 +13,10 @@ $squadCaptainInfo = $squadCaptainInfo ?? null;
 
 // Determine colors based on context
 $roleColorMapping = [
-    'storekeeper' => 'danger',
-    'banker' => 'info',
-    'captain' => 'warning',
-    'merchant' => 'success',
+    SystemRole::STOREKEEPER->value => 'danger',
+    SystemRole::BANKER->value => 'info',
+    SystemRole::CAPTAIN->value => 'warning',
+    SystemRole::MERCHANT->value => 'success',
 ];
 $color = $roleColorMapping[strtolower($assetsData['role_context'])] ?? 'primary';
 $roleCtx = $assetsData['role_context'];

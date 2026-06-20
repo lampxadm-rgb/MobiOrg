@@ -53,7 +53,7 @@ class AdminController extends Controller
             'totalPages' => $totalPages,
             'currentLevel' => $level,
             'currentCategory' => $category,
-            'pageTitle' => 'System Logs'
+            'pageTitle' => trans('admin_dashboard.logs_title')
         ]);
     }
 
@@ -240,14 +240,14 @@ class AdminController extends Controller
                             $this->settingService->set('org_rank', $orgData['rank'] ?? '');
                             $this->settingService->set('org_stars', (string)($orgData['stars'] ?? ''));
 
-                            $this->addFlash('success', "Impostazioni salvate con successo. Trovata Org SID: {$orgSid}");
+                            $this->addFlash('success', trans('admin_settings.api_saved_with_sid', ['sid' => $orgSid]));
                         } else {
                             $this->settingService->set('org_sid', '');
                             $this->settingService->set('org_name', '');
                             $this->settingService->set('org_image', '');
                             $this->settingService->set('org_rank', '');
                             $this->settingService->set('org_stars', '');
-                            $this->addFlash('danger', 'Valida parzialmente. Handle errato, API errata o nessuna Org trovata nel DB Star Citizen.');
+                            $this->addFlash('danger', trans('admin_settings.api_partial_invalid'));
                         }
                     } catch (\Exception $e) {
                         $this->settingService->set('org_sid', '');
@@ -255,7 +255,7 @@ class AdminController extends Controller
                         $this->settingService->set('org_image', '');
                         $this->settingService->set('org_rank', '');
                         $this->settingService->set('org_stars', '');
-                        $this->addFlash('danger', 'Impostazioni salvate localmente. Fallito il recupero Org da Star Citizen: ' . $e->getMessage());
+                        $this->addFlash('danger', trans('admin_settings.api_saved_local_failed', ['message' => $e->getMessage()]));
                     }
                 } else {
                     $this->settingService->set('org_sid', '');
@@ -263,13 +263,13 @@ class AdminController extends Controller
                     $this->settingService->set('org_image', '');
                     $this->settingService->set('org_rank', '');
                     $this->settingService->set('org_stars', '');
-                    $this->addFlash('success', 'Impostazioni aggiornate. Configurazione API incompleta, Org SID resettato.');
+                    $this->addFlash('success', trans('admin_settings.api_incomplete_reset'));
                 }
             } 
             elseif ($settingType === 'tag') {
                 $orgTag = trim($_POST['org_tag'] ?? '');
                 $this->settingService->set('org_tag', $orgTag);
-                $this->addFlash('success', 'Tag Organizzazione ggiornato con successo.');
+                $this->addFlash('success', trans('admin_settings.org_tag_updated'));
             }
 
             if ($this->isHtmx()) {
@@ -280,7 +280,7 @@ class AdminController extends Controller
 
                 if ($settingType === 'api') {
                     $orgSid = $this->settingService->get('org_sid', '');
-                    $displaySid = $orgSid ?: 'Nessun SID configurato';
+                    $displaySid = $orgSid ?: trans('admin_settings.no_sid_configured');
                     echo '<div id="org_sid" class="fw-bold text-success fs-5" hx-swap-oob="true">' . htmlspecialchars($displaySid) . '</div>';
                 }
                 return;
@@ -338,7 +338,7 @@ class AdminController extends Controller
         $sysRoleVal = $_POST['sys_role'] ?? '';
 
         if (!$roleId) {
-            $this->addFlash('error', 'Invalid Role ID');
+            $this->addFlash('error', trans('admin.errors.invalid_role_id'));
             $this->redirect('/admin/roles');
         }
 
@@ -365,7 +365,7 @@ class AdminController extends Controller
              // For ajax, we might want to return an error snippet
             $logger = new \App\Service\LoggerService();
             $logger->error('ADMIN', "Failed to update Role Config", ['error' => $e->getMessage()]);
-            $this->addFlash('error', 'Error updating role: ' . $e->getMessage());
+            $this->addFlash('error', trans('admin.errors.role_update_failed', ['message' => $e->getMessage()]));
         }
 
         if ($this->isHtmx()) {
@@ -382,7 +382,7 @@ class AdminController extends Controller
                      'systemRoles' => SystemRole::cases()
                  ]);
              } else {
-                 echo "<div class='alert alert-danger'>Role not found after update.</div>";
+                 echo "<div class='alert alert-danger'>" . trans('admin.errors.role_not_found_after_update') . "</div>";
              }
              return; // Stop here, do not redirect
         }
@@ -394,7 +394,7 @@ class AdminController extends Controller
     {
         $orgSid = $this->settingService->get('org_sid', '');
         $apiId = $this->settingService->get('star_citizen_api_id', '');
-        $lastUpdate = $this->settingService->get('home_public_last_updated', 'Mai');
+        $lastUpdate = $this->settingService->get('home_public_last_updated', trans('admin_homepage.never'));
 
         $this->render('admin/homepage', [
             'pageTitle' => trans('admin_homepage.title'),
@@ -415,7 +415,7 @@ class AdminController extends Controller
                 $apiId = $this->settingService->get('star_citizen_api_id', '');
                 
                 if (empty($orgSid) || empty($apiId)) {
-                    $this->addFlash('danger', 'Impossibile generare la homepage: devi prima configurare l\'API ID e il SID in Impostazioni.');
+                    $this->addFlash('danger', trans('admin_homepage.missing_config'));
                     return;
                 }
 

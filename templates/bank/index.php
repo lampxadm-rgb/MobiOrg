@@ -14,8 +14,8 @@ use App\Enum\SystemRole;
                     <div class="mb-lg-3 mb-sm-2 text-primary">
                         <i class="bi bi-plus-circle" style="font-size: 3rem;"></i>
                     </div>
-                    <h5 class="card-title text-primary fw-bold mb-lg-2 mb-sm-1">Donation</h5>
-                    <p class="card-text small text-muted">Make a donation to <?= htmlspecialchars(config("app.name")) ?></p>
+                    <h5 class="card-title text-primary fw-bold mb-lg-2 mb-sm-1"><?= trans('bank.donation_card') ?></h5>
+                    <p class="card-text small text-muted"><?= trans('bank.donation_card_desc', ['name' => config("app.name")]) ?></p>
                 </div>
             </a>
         </div>
@@ -27,8 +27,8 @@ use App\Enum\SystemRole;
                     <div class="mb-lg-3 mb-sm-2 text-primary">
                         <i class="bi bi-calendar-event" style="font-size: 3rem;"></i>
                     </div>
-                    <h5 class="card-title text-primary fw-bold mb-lg-2 mb-sm-1">Events</h5>
-                    <p class="card-text small text-muted">Events gains and expenses</p>
+                    <h5 class="card-title text-primary fw-bold mb-lg-2 mb-sm-1"><?= trans('bank.events_card') ?></h5>
+                    <p class="card-text small text-muted"><?= trans('bank.events_card_desc') ?></p>
                 </div>
             </a>
         </div>
@@ -41,8 +41,8 @@ use App\Enum\SystemRole;
                     <div class="mb-lg-3 mb-sm-2 text-primary">
                         <i class="bi bi-shield-lock-fill" style="font-size: 3rem;"></i>
                     </div>
-                    <h5 class="card-title text-primary fw-bold mb-lg-2 mb-sm-1">Admin Tools</h5>
-                    <p class="card-text small text-muted">Operations & Settings</p>
+                    <h5 class="card-title text-primary fw-bold mb-lg-2 mb-sm-1"><?= trans('bank.admin_tools') ?></h5>
+                    <p class="card-text small text-muted"><?= trans('bank.admin_tools_desc') ?></p>
                 </div>
             </a>
         </div>
@@ -56,8 +56,8 @@ use App\Enum\SystemRole;
                     <div class="mb-lg-3 mb-sm-2 text-info">
                         <i class="bi bi-briefcase-fill" style="font-size: 3rem;"></i>
                     </div>
-                    <h5 class="card-title text-info fw-bold mb-lg-2 mb-sm-1">Banker Tools</h5>
-                    <p class="card-text small text-muted">Org Funds & Approvals</p>
+                    <h5 class="card-title text-info fw-bold mb-lg-2 mb-sm-1"><?= trans('bank.banker_tools') ?></h5>
+                    <p class="card-text small text-muted"><?= trans('bank.banker_tools_desc') ?></p>
                 </div>
             </a>
         </div>
@@ -71,8 +71,8 @@ use App\Enum\SystemRole;
                     <div class="mb-lg-3 mb-sm-2 text-warning">
                         <i class="bi bi-star-fill" style="font-size: 3rem;"></i>
                     </div>
-                    <h5 class="card-title text-warning fw-bold mb-lg-2 mb-sm-1">Captain Tools</h5>
-                    <p class="card-text small text-muted">Squad Funds</p>
+                    <h5 class="card-title text-warning fw-bold mb-lg-2 mb-sm-1"><?= trans('bank.captain_tools') ?></h5>
+                    <p class="card-text small text-muted"><?= trans('bank.captain_tools_desc') ?></p>
                 </div>
             </a>
         </div>
@@ -86,8 +86,8 @@ use App\Enum\SystemRole;
                     <div class="mb-lg-3 mb-sm-2 text-success">
                         <i class="bi bi-cart-fill" style="font-size: 3rem;"></i>
                     </div>
-                    <h5 class="card-title text-success fw-bold mb-lg-2 mb-sm-1">Merchant Tools</h5>
-                    <p class="card-text small text-muted">Trade Funds</p>
+                    <h5 class="card-title text-success fw-bold mb-lg-2 mb-sm-1"><?= trans('bank.merchant_tools') ?></h5>
+                    <p class="card-text small text-muted"><?= trans('bank.merchant_tools_desc') ?></p>
                 </div>
             </a>
         </div>
@@ -97,7 +97,7 @@ use App\Enum\SystemRole;
     <!-- Personal Transaction History -->
     <div class="card shadow-sm border-0 border-secondary">
         <div class="card-header bg-secondary text-white">
-            <h5 class="mb-0"><i class="bi bi-clock-history me-2"></i>My Transaction History</h5>
+            <h5 class="mb-0"><i class="bi bi-clock-history me-2"></i><?= trans('bank.personal_history') ?></h5>
         </div>
         <div class="card-body p-0">
             <?php

@@ -68,7 +68,7 @@ class AdminEventController extends Controller
     protected function enforceAdmin()
     {
         if (!user_can(SystemRole::ADMIN)) {
-            $this->addFlash('danger', 'Accesso negato.');
+            $this->addFlash('danger', trans('admin.errors.access_denied'));
             $this->redirect('/');
             exit;
         }
@@ -77,7 +77,7 @@ class AdminEventController extends Controller
     protected function enforceEventManagement()
     {
         if (!$this->canManageAnyEvent()) {
-            $this->addFlash('danger', 'Accesso negato.');
+            $this->addFlash('danger', trans('admin.errors.access_denied'));
             $this->redirect('/');
             exit;
         }
@@ -159,7 +159,7 @@ class AdminEventController extends Controller
                     $this->addFlash('success', trans('admin_events.category_updated_success'));
                 }
             } catch (\Exception $e) {
-                $this->addFlash('danger', 'Database Error: ' . $e->getMessage());
+                $this->addFlash('danger', trans('admin_events.errors.database_error', ['message' => $e->getMessage()]));
             }
 
             $this->redirect('/admin/events');
@@ -177,7 +177,7 @@ class AdminEventController extends Controller
                     $this->eventCategoryService->delete($id);
                     $this->addFlash('success', trans('admin_events.category_deleted_success'));
                 } catch (\Exception $e) {
-                    $this->addFlash('danger', 'Error removing category: ' . $e->getMessage());
+                    $this->addFlash('danger', trans('admin_events.errors.delete_failed', ['message' => $e->getMessage()]));
                 }
             }
             $this->redirect('/admin/events');

@@ -127,7 +127,7 @@ class UserVehicleService
         $stmt->execute([':id' => $userVehicleId, ':uid' => $userId]);
         
         if ($stmt->rowCount() === 0) {
-            throw new Exception("Vehicle not found or unauthorized.");
+            throw new Exception(trans('vehicles.errors.not_found'));
         }
     }
 

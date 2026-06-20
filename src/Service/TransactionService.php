@@ -187,8 +187,11 @@ class TransactionService
         if ($amountNeeded > $current) {
             $roleName = $role ? $role->value : 'PERSONAL';
             throw new \RuntimeException(
-                'Insufficient ' . strtoupper($roleName) . ' funds. Available: ' . number_format($current, 0, ',', '.') .
-                ' aUEC, required: ' . number_format($amountNeeded, 0, ',', '.') . ' aUEC.'
+                trans('bank.errors.insufficient_role_funds_detail', [
+                    'role' => strtoupper($roleName),
+                    'available' => number_format($current, 0, ',', '.'),
+                    'required' => number_format($amountNeeded, 0, ',', '.'),
+                ])
             );
         }
     }

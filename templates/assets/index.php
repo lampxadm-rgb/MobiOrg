@@ -20,7 +20,7 @@ $asset_add_url = '/assets/add';
                     <div class="mb-lg-3 mb-sm-2 text-primary">
                         <i class="bi bi-people-fill" style="font-size: 2.5rem;"></i>
                     </div>
-                    <h6 class="card-title text-primary fw-bold mb-lg-2 mb-sm-1">Shared</h6>
+                    <h6 class="card-title text-primary fw-bold mb-lg-2 mb-sm-1"><?= trans('assets.shared') ?></h6>
                 </div>
             </a>
         </div>
@@ -45,7 +45,7 @@ $asset_add_url = '/assets/add';
                     <div class="mb-lg-3 mb-sm-2 text-primary">
                         <i class="bi bi-globe-americas" style="font-size: 2.5rem;"></i>
                     </div>
-                    <h6 class="card-title text-primary fw-bold mb-lg-2 mb-sm-1">All Assets</h6>
+                    <h6 class="card-title text-primary fw-bold mb-lg-2 mb-sm-1"><?= trans('assets.all_assets') ?></h6>
                 </div>
             </a>
         </div>
@@ -58,7 +58,7 @@ $asset_add_url = '/assets/add';
                     <div class="mb-lg-3 mb-sm-2 text-danger">
                         <i class="bi bi-box2-fill" style="font-size: 2.5rem;"></i>
                     </div>
-                    <h6 class="card-title text-danger fw-bold mb-lg-2 mb-sm-1">Storekeeper</h6>
+                    <h6 class="card-title text-danger fw-bold mb-lg-2 mb-sm-1"><?= trans('roles.storekeeper') ?></h6>
                 </div>
             </a>
         </div>
@@ -71,7 +71,7 @@ $asset_add_url = '/assets/add';
                     <div class="mb-lg-3 mb-sm-2 text-info">
                         <i class="bi bi-briefcase-fill" style="font-size: 2.5rem;"></i>
                     </div>
-                    <h6 class="card-title text-info fw-bold mb-lg-2 mb-sm-1">Banker</h6>
+                    <h6 class="card-title text-info fw-bold mb-lg-2 mb-sm-1"><?= trans('roles.banker') ?></h6>
                 </div>
             </a>
         </div>
@@ -114,7 +114,7 @@ $asset_add_url = '/assets/add';
                     <div class="mb-lg-3 mb-sm-2 text-success">
                         <i class="bi bi-cart-fill" style="font-size: 2.5rem;"></i>
                     </div>
-                    <h6 class="card-title text-success fw-bold mb-lg-2 mb-sm-1">Merchant</h6>
+                    <h6 class="card-title text-success fw-bold mb-lg-2 mb-sm-1"><?= trans('roles.merchant') ?></h6>
                 </div>
             </a>
         </div>

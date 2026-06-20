@@ -215,7 +215,7 @@
                     <?php if (isset($_SESSION['user_id'])): ?>
                         <?php if (user_can(\App\Enum\SystemRole::ADMIN)): ?>
                             <li class="nav-item">
-                                <a class="nav-link fw-bold" href="/admin">Admin</a>
+                                <a class="nav-link fw-bold" href="/admin"><?= trans('admin.title') ?></a>
                             </li>
                         <?php endif; ?>
 
@@ -225,29 +225,29 @@
                                 <i class="bi bi-bell"></i>
                                 <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger notification-badge" style="display:none">
                                     0
-                                    <span class="visually-hidden">unread messages</span>
+                                    <span class="visually-hidden"><?= trans('layout.unread_messages') ?></span>
                                 </span>
                             </a>
                             <ul class="dropdown-menu dropdown-menu-end p-0" style="min-width: 300px; max-height: 400px; overflow-y: auto;">
                                 <li>
                                     <div class="d-flex justify-content-between align-items-center p-2 border-bottom notification-header">
-                                        <h6 class="mb-0">Notifiche</h6>
-                                        <button id="markAllReadBtn" class="btn btn-sm btn-link text-decoration-none p-0">Segna lette</button>
+                                        <h6 class="mb-0"><?= trans('layout.notifications') ?></h6>
+                                        <button id="markAllReadBtn" class="btn btn-sm btn-link text-decoration-none p-0"><?= trans('layout.mark_all_read') ?></button>
                                     </div>
                                 </li>
                                 <div class="notification-list">
                                     <!-- Items via JS -->
-                                    <li class="dropdown-item text-center text-muted small py-3">Caricamento...</li>
+                                    <li class="dropdown-item text-center text-muted small py-3"><?= trans('general.loading') ?></li>
                                 </div>
                             </ul>
                         </li>
 
                         <li class="nav-item dropdown">
                             <a class="nav-link dropdown-toggle" href="#" id="userDropdown" role="button" data-bs-toggle="dropdown">
-                                <?= htmlspecialchars($_SESSION['user_username'] ?? 'Utente') ?>
+                                <?= htmlspecialchars($_SESSION['user_username'] ?? trans('layout.user')) ?>
                             </a>
                             <ul class="dropdown-menu dropdown-menu-end">
-                                <li><a class="dropdown-item" href="/profile">Profilo</a></li>
+                                <li><a class="dropdown-item" href="/profile"><?= trans('layout.profile') ?></a></li>
                                 <li><a class="dropdown-item" href="/logout"><?= trans('general.logout') ?></a></li>
                             </ul>
                         </li>
@@ -263,8 +263,8 @@
                             <?= strtoupper(\App\Core\Translator::getLocale()) ?>
                         </a>
                         <ul class="dropdown-menu dropdown-menu-end">
-                            <li><a class="dropdown-item" href="?lang=it">Italiano</a></li>
-                            <li><a class="dropdown-item" href="?lang=en">English</a></li>
+                            <li><a class="dropdown-item" href="?lang=it"><?= trans('layout.lang_italian') ?></a></li>
+                            <li><a class="dropdown-item" href="?lang=en"><?= trans('layout.lang_english') ?></a></li>
                         </ul>
                     </li>
                 </ul>
@@ -282,7 +282,7 @@
         <div id="async-content-container">
             <div class="loading-overlay">
                 <div class="spinner-grow text-primary" role="status">
-                    <span class="visually-hidden">Caricamento...</span>
+                    <span class="visually-hidden"><?= trans('general.loading') ?></span>
                 </div>
             </div>
         </div> 
@@ -351,7 +351,7 @@
                         submitBtn.disabled = true;
                         submitBtn.innerHTML = `
                             <span class="spinner-grow spinner-grow-sm" role="status" aria-hidden="true"></span>
-                            Caricamento...
+                            <?= trans('general.loading') ?>
                         `;
                         
                         // Optional fallback: re-enable after 10s if backend hangs (prevent permalock)

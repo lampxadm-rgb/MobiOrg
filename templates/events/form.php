@@ -19,7 +19,7 @@ $cancelUrl = $isEdit ? "/events/show?id={$event['id']}" : "/events";
                                 <label class="form-label"><?= trans('events.form.event_name') ?></label>
                                 <input type="text" name="name" class="form-control" required
                                        value="<?= htmlspecialchars($event['name'] ?? '') ?>"
-                                       placeholder="Briefing Operation...">
+                                       placeholder="<?= trans('events.form.name_placeholder') ?>">
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label"><?= trans('events.form.category') ?></label>
@@ -37,9 +37,9 @@ $cancelUrl = $isEdit ? "/events/show?id={$event['id']}" : "/events";
                                 <label class="form-label"><?= trans('events.form.discord_event_type') ?></label>
                                 <?php $entityType = $event['entity_type'] ?? 3; // Default External ?>
                                 <select name="entity_type" class="form-select" required>
-                                    <option value="1" <?= $entityType == 1 ? 'selected' : '' ?>>Stage Instance (1)</option>
-                                    <option value="2" <?= $entityType == 2 ? 'selected' : '' ?>>Voice (2)</option>
-                                    <option value="3" <?= $entityType == 3 ? 'selected' : '' ?>>External (3)</option>
+                                    <option value="1" <?= $entityType == 1 ? 'selected' : '' ?>><?= trans('events.form.entity_stage') ?></option>
+                                    <option value="2" <?= $entityType == 2 ? 'selected' : '' ?>><?= trans('events.form.entity_voice') ?></option>
+                                    <option value="3" <?= $entityType == 3 ? 'selected' : '' ?>><?= trans('events.form.entity_external') ?></option>
                                 </select>
                             </div>
 

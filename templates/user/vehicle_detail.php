@@ -2,22 +2,22 @@
     <div class="col-md-4">
         <div class="card shadow-sm mb-4">
             <div class="card-header">
-                <h5 class="mb-0">Dettagli Veicolo</h5>
+                <h5 class="mb-0"><?= trans('vehicles.details_title') ?></h5>
             </div>
             <div class="card-body text-center">
                 <?php if (!empty($vehicle->photo)): ?>
                     <img src="<?= htmlspecialchars($vehicle->photo) ?>" alt="<?= htmlspecialchars($vehicle->vehicle_name) ?>" class="img-fluid rounded mb-3">
                 <?php else: ?>
                     <div class="bg-secondary text-white d-flex justify-content-center align-items-center rounded mb-3" style="height: 200px; font-size: 1.2rem;">
-                        No Foto
+                        <?= trans('vehicles.no_photo') ?>
                     </div>
                 <?php endif; ?>
                 <h4><?= htmlspecialchars($vehicle->vehicle_name) ?></h4>
                 <p class="text-muted mb-1">
                     <?php if ($vehicle->pledge): ?>
-                        <span class="badge bg-success">Pledge</span>
+                        <span class="badge bg-success"><?= trans('vehicles.pledge') ?></span>
                     <?php else: ?>
-                        <span class="badge bg-secondary">In Gioco</span>
+                        <span class="badge bg-secondary"><?= trans('vehicles.in_game') ?></span>
                     <?php endif; ?>
                 </p>
                 <!-- Altri dettagli verranno inseriti qui in futuro -->
@@ -28,21 +28,21 @@
     <div class="col-md-8">
         <div class="card shadow-sm mb-4">
             <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-                <h5 class="mb-0">Modello 3D</h5>
+                <h5 class="mb-0"><?= trans('vehicles.3d_model') ?></h5>
                 <?php if ($modelPath): ?>
                 <div class="d-flex flex-wrap gap-2">
                     <div class="btn-group btn-group-sm" role="group">
-                        <button type="button" class="btn btn-outline-info active" id="btn-style-solid" title="Modello Solido">Solido</button>
-                        <button type="button" class="btn btn-outline-info" id="btn-style-wireframe" title="Griglia">Wireframe</button>
-                        <button type="button" class="btn btn-outline-info" id="btn-style-hologram" title="Ologramma">Ologramma</button>
-                        <button type="button" class="btn btn-outline-info" id="btn-style-xray" title="Raggi X">Raggi X</button>
+                        <button type="button" class="btn btn-outline-info active" id="btn-style-solid" title="<?= trans('vehicles.style_solid') ?>"><?= trans('vehicles.style_solid') ?></button>
+                        <button type="button" class="btn btn-outline-info" id="btn-style-wireframe" title="<?= trans('vehicles.style_wireframe') ?>"><?= trans('vehicles.style_wireframe') ?></button>
+                        <button type="button" class="btn btn-outline-info" id="btn-style-hologram" title="<?= trans('vehicles.style_hologram') ?>"><?= trans('vehicles.style_hologram') ?></button>
+                        <button type="button" class="btn btn-outline-info" id="btn-style-xray" title="<?= trans('vehicles.style_xray') ?>"><?= trans('vehicles.style_xray') ?></button>
                     </div>
                     <div class="btn-group btn-group-sm" role="group">
-                        <button type="button" class="btn btn-outline-primary active" id="btn-rotate" title="Attiva/Disattiva Rotazione">
-                            <i class="bi bi-arrow-repeat"></i> Rotazione
+                        <button type="button" class="btn btn-outline-primary active" id="btn-rotate" title="<?= trans('vehicles.rotation') ?>">
+                            <i class="bi bi-arrow-repeat"></i> <?= trans('vehicles.rotation') ?>
                         </button>
-                        <button type="button" class="btn btn-outline-primary" id="btn-reset" title="Reset Vista">
-                            <i class="bi bi-aspect-ratio"></i> Reset
+                        <button type="button" class="btn btn-outline-primary" id="btn-reset" title="<?= trans('vehicles.reset') ?>">
+                            <i class="bi bi-aspect-ratio"></i> <?= trans('vehicles.reset') ?>
                         </button>
                     </div>
                 </div>
@@ -53,13 +53,13 @@
                     <div id="loading-spinner" class="d-flex justify-content-center align-items-center w-100 h-100 position-absolute" style="background: rgba(0,0,0,0.7); top:0; left:0; z-index:10; color:white;">
                         <div class="text-center">
                             <div class="spinner-grow text-primary mb-2" role="status"></div>
-                            <div>Caricamento modello...</div>
+                            <div><?= trans('vehicles.loading_model') ?></div>
                         </div>
                     </div>
                 <?php else: ?>
                     <div class="d-flex justify-content-center align-items-center w-100 h-100 flex-column text-muted">
                         <i class="bi bi-box" style="font-size: 4rem;"></i>
-                        <p class="mt-3">Modello 3D non disponibile per questo veicolo.</p>
+                        <p class="mt-3"><?= trans('vehicles.no_3d_model') ?></p>
                     </div>
                 <?php endif; ?>
             </div>
@@ -156,7 +156,7 @@ document.addEventListener("DOMContentLoaded", function() {
             animate();
         }, undefined, function(error) {
             console.error(error);
-            if (spinner) { spinner.innerHTML = '<div class="text-danger text-center"><i class="bi bi-exclamation-triangle fs-1"></i><br>Errore nel caricamento del modello</div>'; }
+            if (spinner) { spinner.innerHTML = '<div class="text-danger text-center"><i class="bi bi-exclamation-triangle fs-1"></i><br>' + '<?= trans('vehicles.model_load_error') ?>' + '</div>'; }
         });
 
         // 6. Controlli Orbit

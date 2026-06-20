@@ -46,7 +46,7 @@
                         
                         <div class="card-body text-body">
                             <div class="mb-2">
-                                <span class="badge bg-secondary"><?= htmlspecialchars($event['category_name'] ?? 'General') ?></span>
+                                <span class="badge bg-secondary"><?= htmlspecialchars($event['category_name'] ?? trans('events.general_category')) ?></span>
                                 <?php
                                     $myStatus = $event['my_status'] ?? null;
                                     if ($myStatus === \App\Enum\EventSubscriptionStatus::ACCEPTED->value) {

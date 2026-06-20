@@ -28,7 +28,7 @@ class AdminLoadoutFpsController extends Controller
         }
 
         if (!user_can(SystemRole::ADMIN) && !user_can(SystemRole::CAPTAIN)) {
-            $this->addFlash('danger', trans('messages.access_denied') ?? 'Access denied');
+            $this->addFlash('danger', trans('messages.access_denied'));
             $this->redirect('/loadouts');
         }
     }
@@ -96,7 +96,7 @@ class AdminLoadoutFpsController extends Controller
             $user = $this->auth->getCurrentUser();
             
             if ((int)($loadout->creatorId ?? 0) !== $user->id) {
-                $this->addFlash('danger', 'Access denied. You can only edit loadouts created by you.');
+                $this->addFlash('danger', trans('loadouts.errors.edit_own_only'));
                 $this->redirect('/loadouts');
                 return;
             }
@@ -108,7 +108,7 @@ class AdminLoadoutFpsController extends Controller
             }
             $intersect = array_intersect($userRoleIds ?? [], $loadout->roles ?? []);
             if (empty($intersect) && !empty($loadout->roles)) {
-                $this->addFlash('danger', 'Access denied to this loadout.');
+                $this->addFlash('danger', trans('loadouts.errors.access_denied'));
                 $this->redirect('/loadouts');
                 return;
             }
@@ -172,15 +172,15 @@ class AdminLoadoutFpsController extends Controller
         }
 
         if (empty($data['set_name'])) {
-            $this->addFlash('danger', 'Set name is required');
+            $this->addFlash('danger', trans('loadouts.errors.name_required'));
             $this->redirect('/loadouts');
         }
 
         try {
             $this->service->saveLoadout($data, $roles);
-            $this->addFlash('success', 'Loadout saved successfully.');
+            $this->addFlash('success', trans('loadouts.messages.saved'));
         } catch (\Exception $e) {
-            $this->addFlash('danger', 'Error saving loadout: ' . $e->getMessage());
+            $this->addFlash('danger', trans('loadouts.errors.save_failed', ['message' => $e->getMessage()]));
         }
 
         $this->redirect('/loadouts');
@@ -202,7 +202,7 @@ class AdminLoadoutFpsController extends Controller
             $loadout = $this->service->getLoadoutById($id);
             
             if (!$loadout || (int)($loadout->creatorId ?? 0) !== $user->id) {
-                $this->addFlash('danger', 'Access denied. You can only delete loadouts created by you.');
+                $this->addFlash('danger', trans('loadouts.errors.delete_own_only'));
                 $this->redirect('/loadouts');
                 return;
             }
@@ -210,9 +210,9 @@ class AdminLoadoutFpsController extends Controller
 
         try {
             $this->service->deleteLoadout($id);
-            $this->addFlash('success', 'Loadout deleted successfully.');
+            $this->addFlash('success', trans('loadouts.messages.deleted'));
         } catch (\Exception $e) {
-            $this->addFlash('danger', 'Error deleting loadout: ' . $e->getMessage());
+            $this->addFlash('danger', trans('loadouts.errors.delete_failed', ['message' => $e->getMessage()]));
         }
         
         $this->redirect('/loadouts');

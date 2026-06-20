@@ -34,7 +34,7 @@ class UexAdminController extends Controller
     public function sync()
     {
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-            return $this->jsonResponse(['success' => false, 'message' => trans('error.invalid_method') ?? 'Invalid method'], 405);
+            return $this->jsonResponse(['success' => false, 'message' => trans('admin_uex.invalid_method')], 405);
         }
 
         @set_time_limit(300);

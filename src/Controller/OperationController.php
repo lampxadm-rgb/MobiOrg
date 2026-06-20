@@ -162,7 +162,7 @@ class OperationController extends Controller
 
         $operationId = (int)($_GET['id'] ?? 0);
         if ($operationId <= 0) {
-            $this->addFlash('error', 'Invalid operation id.');
+            $this->addFlash('error', trans('operations.errors.invalid_id'));
             return $this->redirect('/bank');
         }
 
@@ -170,7 +170,7 @@ class OperationController extends Controller
         $context = $this->getOperationContext($operationId, $viewer);
 
         if ($context === null) {
-            $this->addFlash('error', 'Operation not found or not accessible.');
+            $this->addFlash('error', trans('operations.errors.not_found'));
             return $this->redirect('/bank');
         }
 
@@ -214,13 +214,13 @@ class OperationController extends Controller
         $currentUrl = (strncmp($currentUrlRaw, '/', 1) === 0) ? $currentUrlRaw : '/operation?id=' . $operationId;
 
         if ($operationId <= 0) {
-            $this->addFlash('error', 'Invalid operation id.');
+            $this->addFlash('error', trans('operations.errors.invalid_id'));
             return $this->redirect('/bank');
         }
 
         $context = $this->getOperationContext($operationId, $admin);
         if ($context === null) {
-            $this->addFlash('error', 'Operation not found or not accessible.');
+            $this->addFlash('error', trans('operations.errors.not_found'));
             return $this->redirect('/bank');
         }
         $permissions = $context['permissions'];
@@ -228,14 +228,14 @@ class OperationController extends Controller
         try {
             if ($action === 'delete_operation') {
                 if (!$permissions['can_delete']) {
-                    throw new \RuntimeException('Unauthorized.');
+                    throw new \RuntimeException(trans('operations.errors.unauthorized'));
                 }
                 
                 $this->operationService->deleteOperationWithTransactions($operationId);
                 $this->logger->info('ADMIN', 'Operation deleted by manager', [
                     'operation_id' => $operationId,
                 ], $adminId ?: null);
-                $this->addFlash('success', 'Operation deleted successfully.');
+                $this->addFlash('success', trans('operations.messages.deleted'));
                 return $this->redirect($returnUrl);
             }
 
@@ -255,11 +255,11 @@ class OperationController extends Controller
                 }
 
                 if (!$permissions['can_delete'] && !$isBankerTargetDelete) {
-                    throw new \RuntimeException('Unauthorized.');
+                    throw new \RuntimeException(trans('operations.errors.unauthorized'));
                 }
                 
                 if ($transactionId <= 0) {
-                    $this->addFlash('error', 'Invalid transaction id.');
+                    $this->addFlash('error', trans('operations.errors.invalid_transaction_id'));
                     return $this->redirect('/operation?id=' . $operationId);
                 }
 
@@ -269,10 +269,10 @@ class OperationController extends Controller
                     'transaction_id' => $transactionId,
                     'operation_deleted' => $operationDeleted,
                 ], $adminId ?: null);
-                $this->addFlash('success', 'Transaction deleted successfully.');
+                $this->addFlash('success', trans('operations.messages.transaction_deleted'));
 
                 if ($operationDeleted) {
-                    $this->addFlash('success', 'Operation removed because it had no remaining transactions.');
+                    $this->addFlash('success', trans('operations.messages.operation_auto_removed'));
                     return $this->redirect($returnUrl);
                 }
 
@@ -297,11 +297,11 @@ class OperationController extends Controller
                 }
 
                 if (!$permissions['can_manage'] && !$isBankerTargetApproval) {
-                    throw new \RuntimeException('Unauthorized to approve transactions for this operation.');
+                    throw new \RuntimeException(trans('operations.errors.unauthorized_approve'));
                 }
                 
                 if ($transactionId <= 0) {
-                    $this->addFlash('error', 'Invalid transaction id.');
+                    $this->addFlash('error', trans('operations.errors.invalid_transaction_id'));
                     return $this->redirect($currentUrl);
                 }
 
@@ -320,7 +320,7 @@ class OperationController extends Controller
                     $targetRole = SystemRole::tryFrom($targetRoleStr);
                     
                     if (!$targetRole) {
-                        $this->addFlash('error', 'Invalid target role.');
+                        $this->addFlash('error', trans('operations.errors.invalid_target_role'));
                         return $this->redirect($currentUrl);
                     }
 
@@ -336,7 +336,7 @@ class OperationController extends Controller
                             if ($targetUser) {
                                 $targetUserId = $targetUser->id;
                             } else {
-                                $this->addFlash('error', 'Target user not found.');
+                                $this->addFlash('error', trans('operations.errors.target_user_not_found'));
                                 return $this->redirect($currentUrl);
                             }
                         }
@@ -366,7 +366,7 @@ class OperationController extends Controller
                             'target_role' => $targetRole ? $targetRole->value : 'PERSONAL',
                         ], $adminId ?: null);
 
-                        $this->addFlash('success', 'Transactions approved successfully (' . $approvedCount . ').');
+                        $this->addFlash('success', trans('operations.messages.batch_approved', ['count' => $approvedCount]));
                         return $this->redirect($currentUrl);
                     }
                 }
@@ -383,18 +383,18 @@ class OperationController extends Controller
                     'target_role' => $targetRole ? $targetRole->value : 'PERSONAL',
                 ], $adminId ?: null);
                 
-                $this->addFlash('success', 'Transaction approved successfully.');
+                $this->addFlash('success', trans('operations.messages.transaction_approved'));
                 return $this->redirect($currentUrl);
             }
 
             if ($action === 'link_event') {
                 if (!$permissions['can_manage']) {
-                    throw new \RuntimeException('Unauthorized to link events.');
+                    throw new \RuntimeException(trans('operations.errors.unauthorized_link'));
                 }
                 
                 $eventId = (int)($_POST['event_id'] ?? 0);
                 if ($eventId <= 0) {
-                    $this->addFlash('error', 'Invalid event selected.');
+                    $this->addFlash('error', trans('operations.errors.invalid_event'));
                     return $this->redirect($currentUrl);
                 }
 
@@ -406,18 +406,18 @@ class OperationController extends Controller
                     'event_id' => $eventId,
                 ], $adminId ?: null);
                 
-                $this->addFlash('success', 'Event linked successfully.');
+                $this->addFlash('success', trans('operations.messages.event_linked'));
                 return $this->redirect($currentUrl);
             }
 
             if ($action === 'unlink_event') {
                 if (!$permissions['can_manage']) {
-                    throw new \RuntimeException('Unauthorized to unlink events.');
+                    throw new \RuntimeException(trans('operations.errors.unauthorized_unlink'));
                 }
                 
                 $eventId = (int)($_POST['event_id'] ?? 0);
                 if ($eventId <= 0) {
-                    $this->addFlash('error', 'Invalid event selected.');
+                    $this->addFlash('error', trans('operations.errors.invalid_event'));
                     return $this->redirect($currentUrl);
                 }
 
@@ -429,7 +429,7 @@ class OperationController extends Controller
                     'event_id' => $eventId,
                 ], $adminId ?: null);
                 
-                $this->addFlash('success', 'Event unlinked successfully.');
+                $this->addFlash('success', trans('operations.messages.event_unlinked'));
                 return $this->redirect($currentUrl);
             }
 
@@ -438,7 +438,7 @@ class OperationController extends Controller
             // ----------------------------------------------------------------
             if (str_starts_with($action, 'asset_')) {
                 if (!($permissions['can_manage_asset'] ?? false)) {
-                    throw new \RuntimeException('Unauthorized to manage asset operations.');
+                    throw new \RuntimeException(trans('operations.errors.unauthorized_asset_manage'));
                 }
 
                 // Location from POST (used by confirm_transfer / confirm_receipt_shared)
@@ -470,15 +470,15 @@ class OperationController extends Controller
                     case 'asset_cancel_transfer':
                         $latestLog = $assetService->getLatestWorkflowLog($operationId);
                         if (!$latestLog || $latestLog['request_type'] !== AssetRequestType::TRANSFER_OFFER->value) {
-                            throw new \RuntimeException('Cannot cancel this transfer.');
+                            throw new \RuntimeException(trans('assets.errors.cannot_cancel_transfer'));
                         }
                         if ($latestLog['status'] === AssetStatus::COMPLETED->value) {
-                            throw new \RuntimeException('Cannot cancel a completed transfer.');
+                            throw new \RuntimeException(trans('assets.errors.cannot_cancel_completed'));
                         }
                         // Only the initiator (sender) can cancel
                         $firstLog = $assetService->getFirstWorkflowLog($operationId, AssetRequestType::TRANSFER_OFFER);
                         if (!$firstLog || (int)$firstLog['initiator_id'] !== $adminId) {
-                            throw new \RuntimeException('Only the sender can cancel this transfer.');
+                            throw new \RuntimeException(trans('assets.errors.sender_only_cancel'));
                         }
                         $assetService->denyWorkflowByOperation($operationId, $adminId);
                         break;
@@ -494,15 +494,15 @@ class OperationController extends Controller
                     case 'asset_cancel_donation':
                         $latestLog = $assetService->getLatestWorkflowLog($operationId);
                         if (!$latestLog || $latestLog['request_type'] !== AssetRequestType::DONATION->value) {
-                            throw new \RuntimeException('Cannot cancel this donation.');
+                            throw new \RuntimeException(trans('assets.errors.cannot_cancel_donation'));
                         }
                         if ($latestLog['status'] === AssetStatus::COMPLETED->value) {
-                            throw new \RuntimeException('Cannot cancel a completed donation.');
+                            throw new \RuntimeException(trans('assets.errors.cannot_cancel_completed_donation'));
                         }
                         // Only the original donor (first log initiator) can cancel
                         $firstLog = $assetService->getFirstWorkflowLog($operationId, AssetRequestType::DONATION);
                         if (!$firstLog || (int)$firstLog['initiator_id'] !== $adminId) {
-                            throw new \RuntimeException('Only the donor can cancel this donation.');
+                            throw new \RuntimeException(trans('assets.errors.donor_only_cancel'));
                         }
                         $assetService->denyWorkflowByOperation($operationId, $adminId);
                         break;
@@ -513,7 +513,7 @@ class OperationController extends Controller
                         if ($claimerRole !== null) {
                             $sysRole = \App\Enum\SystemRole::tryFrom($claimerRole);
                             if (!$sysRole || !user_can($sysRole)) {
-                                throw new \RuntimeException('Invalid role or you do not hold that role.');
+                                throw new \RuntimeException(trans('assets.errors.invalid_role_not_held'));
                             }
                         }
                         $assetService->claimDonationByOperation($operationId, $adminId, $claimerRole);
@@ -522,7 +522,7 @@ class OperationController extends Controller
                     case 'asset_cancel_claim':
                         $latestLog = $assetService->getLatestWorkflowLog($operationId);
                         if (!$latestLog || $latestLog['request_type'] !== AssetRequestType::DONATION->value || $latestLog['status'] !== AssetStatus::CLAIMED->value) {
-                            throw new \RuntimeException('No claim to cancel for this donation.');
+                            throw new \RuntimeException(trans('assets.errors.no_claim_to_cancel'));
                         }
                         $assetService->cancelClaimByOperation($operationId, $adminId);
                         break;
@@ -537,7 +537,7 @@ class OperationController extends Controller
                     case 'asset_update_request_quantity':
                         $newQuantity = (float)($_POST['quantity'] ?? 0);
                         if ($newQuantity <= 0) {
-                            throw new \RuntimeException('Quantity must be positive.');
+                            throw new \RuntimeException(trans('assets.errors.quantity_positive'));
                         }
                         $assetService->updateSharedRequestQuantity($operationId, $adminId, null, $newQuantity);
                         break;
@@ -545,7 +545,7 @@ class OperationController extends Controller
                     case 'asset_cancel_shared_request':
                         $latestLog = $assetService->getLatestWorkflowLog($operationId);
                         if (!$latestLog || $latestLog['request_type'] !== AssetRequestType::SHARED_REQUEST->value) {
-                            throw new \RuntimeException('Not a shared request.');
+                            throw new \RuntimeException(trans('assets.errors.not_shared_request'));
                         }
                         $firstLog = $assetService->getFirstWorkflowLog($operationId, AssetRequestType::SHARED_REQUEST);
                         // Determine if the current user is the requester or the owner
@@ -566,7 +566,7 @@ class OperationController extends Controller
                         break;
 
                     default:
-                        throw new \RuntimeException('Unknown asset action: ' . $action);
+                        throw new \RuntimeException(trans('assets.errors.unknown_action', ['action' => $action]));
                 }
 
                 $this->logger->info('ASSET', 'Asset workflow action executed', [
@@ -594,7 +594,7 @@ class OperationController extends Controller
                 }
 
                 if (!$permissions['can_manage'] && !$isBankerTargetPayout) {
-                    throw new \RuntimeException('Unauthorized to confirm payouts.');
+                    throw new \RuntimeException(trans('operations.errors.unauthorized_confirm_payout'));
                 }
 
                 $payoutTransactionId = (int)($_POST['transaction_id'] ?? 0);
@@ -619,7 +619,7 @@ class OperationController extends Controller
                 'operation_id' => $operationId,
                 'transaction_id' => $transactionId,
             ], $adminId ?: null);
-            $this->addFlash('error', 'Invalid action.');
+            $this->addFlash('error', trans('operations.errors.invalid_action'));
             return $this->redirect($currentUrl);
         } catch (\Throwable $e) {
             $this->logger->error('ADMIN', 'Operation manage action failed', [
@@ -628,7 +628,7 @@ class OperationController extends Controller
                 'transaction_id' => $transactionId,
                 'error' => $e->getMessage(),
             ], $adminId ?: null);
-            $this->addFlash('error', 'Manage operation failed: ' . $e->getMessage());
+            $this->addFlash('error', trans('operations.errors.manage_failed', ['message' => $e->getMessage()]));
             return $this->redirect($currentUrl);
         }
     }

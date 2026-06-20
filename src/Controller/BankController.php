@@ -93,8 +93,8 @@ class BankController extends Controller
         $this->requireRole(SystemRole::ADMIN, '/bank');
         $operations = $this->operationService->getAdminHistoryOperations();
         $this->render('bank/history_view', [
-            'pageTitle' => 'All Operations (Admin View)',
-            'cardTitle' => 'Global Operation Log',
+            'pageTitle' => trans('bank.admin_history_title'),
+            'cardTitle' => trans('bank.admin_history_card'),
             'operations' => $operations,
             'showRoles' => true
         ]);
@@ -162,15 +162,14 @@ class BankController extends Controller
             }
             
             if ($amount <= 0 || $targetUserId <= 0 || empty($targetRole)) {
-                $this->addFlash('error', 'Invalid input data.');
+                $this->addFlash('error', trans('bank.errors.invalid_input'));
                 return $this->redirect('/bank/admin/manage-funds');
             }
             
             $currentUser = $this->authService->getCurrentUser();
             $this->operationService->executeAdminAdjustment($currentUser->id ?? $currentUser['id'], $targetUserId, SystemRole::tryFrom($targetRole), $amount, $sign);
             
-            $actionWord = $sign === '+' ? 'added' : 'deducted';
-            $this->addFlash('success', "Funds {$actionWord} successfully.");
+            $this->addFlash('success', $sign === '+' ? trans('bank.messages.funds_added') : trans('bank.messages.funds_deducted'));
             return $this->redirect('/bank/admin');
         }
         return $this->redirect('/bank/admin');
@@ -248,8 +247,8 @@ class BankController extends Controller
         $operations = $this->operationService->getPersonalHistoryOperations($user->getId());
 
         $this->render('bank/history_view', [
-            'pageTitle' => 'User Operation History',
-            'cardTitle' => 'User Operations',
+            'pageTitle' => trans('bank.personal_history_title'),
+            'cardTitle' => trans('bank.personal_history_card'),
             'operations' => $operations,
             'showRoles' => false
         ]);
@@ -261,7 +260,7 @@ class BankController extends Controller
             return $this->redirect('/');
         }
         if (!user_can(SystemRole::BANKER)) {
-            $this->addFlash('error', 'Unauthorized.');
+            $this->addFlash('error', trans('bank.errors.unauthorized'));
             return $this->redirect('/bank');
         }
 
@@ -279,7 +278,7 @@ class BankController extends Controller
             return $this->redirect('/');
         }
         if (!user_can(SystemRole::BANKER)) {
-            $this->addFlash('error', 'Unauthorized.');
+            $this->addFlash('error', trans('bank.errors.unauthorized'));
             return $this->redirect('/bank');
         }
 
@@ -289,12 +288,12 @@ class BankController extends Controller
 
         $this->render('bank/transfer_form', [
             'backUrl' => '/bank/banker',
-            'pageTitle' => 'Transfer Funds',
+            'pageTitle' => trans('bank.transfer_funds_title'),
             'cardTheme' => 'info',
             'taxPercentage' => $taxPercentage,
             'transferOptions' => [
-                'banker_to_captain' => 'Banker to Captain',
-                'banker_to_merchant' => 'Banker to Merchant'
+                'banker_to_captain' => trans('bank.transfer.banker_to_captain'),
+                'banker_to_merchant' => trans('bank.transfer.banker_to_merchant')
             ],
             'userLists' => [
                 'banker_to_captain' => $captains,
@@ -320,15 +319,15 @@ class BankController extends Controller
             return $this->redirect('/');
         }
         if (!user_can(SystemRole::BANKER)) {
-            $this->addFlash('error', 'Unauthorized.');
+            $this->addFlash('error', trans('bank.errors.unauthorized'));
             return $this->redirect('/bank');
         }
 
         $operations = $this->operationService->getAllRoleContextOperations();
 
         $this->render('bank/history_view', [
-            'pageTitle' => 'Banker History',
-            'cardTitle' => 'Banker Role Operations',
+            'pageTitle' => trans('bank.banker_history_title'),
+            'cardTitle' => trans('bank.banker_history_card'),
             'operations' => $operations,
             'showRoles' => true
         ]);
@@ -340,7 +339,7 @@ class BankController extends Controller
             return $this->redirect('/');
         }
         if (!user_can(SystemRole::BANKER)) {
-            $this->addFlash('error', 'Unauthorized.');
+            $this->addFlash('error', trans('bank.errors.unauthorized'));
             return $this->redirect('/bank');
         }
 
@@ -348,7 +347,7 @@ class BankController extends Controller
             'backUrl' => '/bank/banker',
             'submitUrl' => '/bank/expense',
             'roleContext' => SystemRole::BANKER->value,
-            'roleLabel' => 'Banker',
+            'roleLabel' => trans('roles.banker'),
         ]);
     }
 
@@ -358,7 +357,7 @@ class BankController extends Controller
             return $this->redirect('/');
         }
         if (!user_can(SystemRole::CAPTAIN) && !user_can(SystemRole::BANKER)) {
-            $this->addFlash('error', 'Unauthorized.');
+            $this->addFlash('error', trans('bank.errors.unauthorized'));
             return $this->redirect('/bank');
         }
 
@@ -379,7 +378,7 @@ class BankController extends Controller
             return $this->redirect('/');
         }
         if (!user_can(SystemRole::CAPTAIN) && !user_can(SystemRole::BANKER)) {
-            $this->addFlash('error', 'Unauthorized.');
+            $this->addFlash('error', trans('bank.errors.unauthorized'));
             return $this->redirect('/bank');
         }
 
@@ -388,8 +387,8 @@ class BankController extends Controller
         $operations = $this->operationService->getRoleHistoryOperations(SystemRole::CAPTAIN->value, $user->id);
 
         $this->render('bank/history_view', [
-            'pageTitle' => 'Captain History',
-            'cardTitle' => 'Captain Role Operations',
+            'pageTitle' => trans('bank.captain_history_title'),
+            'cardTitle' => trans('bank.captain_history_card'),
             'operations' => $operations,
             'showRoles' => true
         ]);
@@ -401,7 +400,7 @@ class BankController extends Controller
             return $this->redirect('/');
         }
         if (!user_can(SystemRole::CAPTAIN) && !user_can(SystemRole::BANKER)) {
-            $this->addFlash('error', 'Unauthorized.');
+            $this->addFlash('error', trans('bank.errors.unauthorized'));
             return $this->redirect('/bank');
         }
 
@@ -409,7 +408,7 @@ class BankController extends Controller
             'backUrl' => '/bank/captain',
             'submitUrl' => '/bank/expense',
             'roleContext' => SystemRole::CAPTAIN->value,
-            'roleLabel' => 'Captain',
+            'roleLabel' => trans('roles.captain'),
         ]);
     }
 
@@ -430,7 +429,7 @@ class BankController extends Controller
 
         if ($roleContext === SystemRole::BANKER->value) {
             if (!user_can(SystemRole::BANKER)) {
-                $this->addFlash('error', 'Unauthorized.');
+                $this->addFlash('error', trans('bank.errors.unauthorized'));
                 return $this->redirect('/bank');
             }
             $roleEnum = SystemRole::BANKER;
@@ -438,14 +437,14 @@ class BankController extends Controller
             $successRedirect = '/bank/banker';
         } elseif ($roleContext === SystemRole::CAPTAIN->value) {
             if (!user_can(SystemRole::CAPTAIN) && !user_can(SystemRole::BANKER)) {
-                $this->addFlash('error', 'Unauthorized.');
+                $this->addFlash('error', trans('bank.errors.unauthorized'));
                 return $this->redirect('/bank');
             }
             $roleEnum = SystemRole::CAPTAIN;
             $formRedirect = '/bank/captain/expense';
             $successRedirect = '/bank/captain';
         } else {
-            $this->addFlash('error', 'Invalid expense context.');
+            $this->addFlash('error', trans('bank.errors.invalid_expense_context'));
             return $this->redirect('/bank');
         }
 
@@ -456,7 +455,7 @@ class BankController extends Controller
         $notes = trim($_POST['notes'] ?? '');
 
         if ($amount <= 0) {
-            $this->addFlash('error', 'Invalid amount.');
+            $this->addFlash('error', trans('bank.errors.invalid_amount'));
             return $this->redirect($formRedirect);
         }
 
@@ -465,13 +464,13 @@ class BankController extends Controller
         if ($amount > $currentFunds) {
             $this->addFlash(
                 'error',
-                'Insufficient funds for this role. Available: ' . number_format($currentFunds, 0, ',', '.') . ' aUEC.'
+                trans('bank.errors.insufficient_role_funds', ['available' => number_format($currentFunds, 0, ',', '.')])
             );
             return $this->redirect($formRedirect);
         }
 
         $this->operationService->createExpense($user->getId(), $roleContext, $amount, $notes);
-        $this->addFlash('success', 'Expense log saved successfully.');
+        $this->addFlash('success', trans('bank.messages.expense_saved'));
 
         return $this->redirect($successRedirect);
     }
@@ -483,7 +482,7 @@ class BankController extends Controller
             return $this->redirect('/');
         }
         if (!user_can(SystemRole::MERCHANT) && !user_can(SystemRole::BANKER)) {
-            $this->addFlash('error', 'Unauthorized.');
+            $this->addFlash('error', trans('bank.errors.unauthorized'));
             return $this->redirect('/bank');
         }
 
@@ -500,7 +499,7 @@ class BankController extends Controller
             return $this->redirect('/');
         }
         if (!user_can(SystemRole::MERCHANT) && !user_can(SystemRole::BANKER)) {
-            $this->addFlash('error', 'Unauthorized.');
+            $this->addFlash('error', trans('bank.errors.unauthorized'));
             return $this->redirect('/bank');
         }
         
@@ -509,11 +508,11 @@ class BankController extends Controller
 
         $this->render('bank/transfer_form', [
             'backUrl' => '/bank/merchant',
-            'pageTitle' => 'Transfer Trade Funds',
+            'pageTitle' => trans('bank.transfer_trade_funds_title'),
             'cardTheme' => 'success',
             'taxPercentage' => $taxPercentage,
             'transferOptions' => [
-                'merchant_to_banker' => 'Merchant to Banker'
+                'merchant_to_banker' => trans('bank.transfer.merchant_to_banker')
             ],
             'userLists' => [
                 'merchant_to_banker' => $bankers
@@ -532,7 +531,7 @@ class BankController extends Controller
             return $this->redirect('/');
         }
         if (!user_can(SystemRole::MERCHANT) && !user_can(SystemRole::BANKER)) {
-            $this->addFlash('error', 'Unauthorized.');
+            $this->addFlash('error', trans('bank.errors.unauthorized'));
             return $this->redirect('/bank');
         }
 
@@ -541,8 +540,8 @@ class BankController extends Controller
         $operations = $this->operationService->getRoleHistoryOperations(SystemRole::MERCHANT->value, $user->id);
 
         $this->render('bank/history_view', [
-            'pageTitle' => 'Merchant History',
-            'cardTitle' => 'Merchant Role Operations',
+            'pageTitle' => trans('bank.merchant_history_title'),
+            'cardTitle' => trans('bank.merchant_history_card'),
             'operations' => $operations,
             'showRoles' => true
         ]);
@@ -570,19 +569,19 @@ class BankController extends Controller
             $sign = '+';
             
             if ($amount <= 0) {
-                $this->addFlash('error', 'Invalid amount.');
+                $this->addFlash('error', trans('bank.errors.invalid_amount'));
             } else {
                 $isBanker = user_can(SystemRole::BANKER);
                 if ($type === TransactionType::DONATION) {
                     $this->operationService->createUserIncome($user->getId(), $type, $amount, $notes, $isBanker);
                     if ($isBanker) {
-                        $this->addFlash('success', 'Donation auto-approved successfully.');
+                        $this->addFlash('success', trans('bank.messages.donation_auto_approved'));
                     } else {
-                        $this->addFlash('success', 'Donation submitted and waiting for confirmation.');
+                        $this->addFlash('success', trans('bank.messages.donation_pending'));
                     }
                 } else if ($type === TransactionType::EVENT_PROFIT) {
                     $this->operationService->createUserIncome($user->getId(), $type, $amount, $notes);
-                    $this->addFlash('success', 'Event profit submitted and waiting for confirmation.');
+                    $this->addFlash('success', trans('bank.messages.event_profit_pending'));
                 }
                 // Later handle captain/banker internal transfers
             }
@@ -762,13 +761,13 @@ class BankController extends Controller
                 $redirectAfterAction = $_SERVER['HTTP_REFERER'] ?? '/bank';
 
             if ($transactionId <= 0) {
-                $this->addFlash('error', 'Invalid transaction.');
+                $this->addFlash('error', trans('bank.errors.invalid_transaction'));
                 return $this->redirect('/bank');
             }
 
             $transaction = $this->transactionService->getTransactionById($transactionId);
             if (!$transaction) {
-                $this->addFlash('error', 'Transaction not found.');
+                $this->addFlash('error', trans('bank.errors.transaction_not_found'));
                 return $this->redirect('/bank');
             }
 
@@ -780,24 +779,24 @@ class BankController extends Controller
                 if ($isBanker || ($isCreator && $isPending)) {
                     try {
                         $this->operationService->deleteTransactionAndOperation($transactionId);
-                        $this->addFlash('success', $isBanker ? 'Transaction deleted.' : 'Transaction cancelled.');
+                        $this->addFlash('success', $isBanker ? trans('bank.messages.transaction_deleted') : trans('bank.messages.transaction_cancelled'));
                     } catch (\Exception $e) {
-                        $this->addFlash('error', 'Error: ' . $e->getMessage());
+                        $this->addFlash('error', trans('bank.errors.generic', ['message' => $e->getMessage()]));
                     }
                 } else {
-                    $this->addFlash('error', 'Unauthorized action.');
+                    $this->addFlash('error', trans('bank.errors.unauthorized_action'));
                 }
             } elseif ($action === 'approve') {
                 if (user_can(SystemRole::BANKER)) {
                     $targetUserId = (int)($_POST['target_user_id'] ?? $user->getId()); 
                     try {
                         $this->operationService->approveOperationAndTransactions($transactionId, $targetUserId, SystemRole::BANKER);
-                        $this->addFlash('success', 'Transaction approved.');
+                        $this->addFlash('success', trans('bank.messages.transaction_approved'));
                     } catch (\Exception $e) {
-                        $this->addFlash('error', 'Error: ' . $e->getMessage());
+                        $this->addFlash('error', trans('bank.errors.generic', ['message' => $e->getMessage()]));
                     }
                 } else {
-                    $this->addFlash('error', 'Missing Banker permission.');
+                    $this->addFlash('error', trans('bank.errors.missing_banker_permission'));
                 }
             }
         }
@@ -854,12 +853,12 @@ class BankController extends Controller
         }
         
         if ($amount <= 0) {
-            $this->addFlash('error', 'Invalid transfer amount.');
+            $this->addFlash('error', trans('bank.errors.invalid_transfer_amount'));
             return $this->redirect($errorUrl);
         }
         
         if (!$targetUserId) {
-            $this->addFlash('error', 'You must select a target user.');
+            $this->addFlash('error', trans('bank.errors.no_target_user'));
             return $this->redirect($errorUrl);
         }
 
@@ -869,24 +868,24 @@ class BankController extends Controller
 
             if ($type === 'banker_to_captain') {
                 if (!user_can(SystemRole::BANKER)) {
-                    throw new \Exception('Missing Banker permission.');
+                    throw new \Exception(trans('bank.errors.missing_banker_permission'));
                 }
                 $fromRole = SystemRole::BANKER;
                 $toRole = SystemRole::CAPTAIN;
             } elseif ($type === 'banker_to_merchant') {
                 if (!user_can(SystemRole::BANKER)) {
-                    throw new \Exception('Missing Banker permission.');
+                    throw new \Exception(trans('bank.errors.missing_banker_permission'));
                 }
                 $fromRole = SystemRole::BANKER;
                 $toRole = SystemRole::MERCHANT;
             } elseif ($type === 'merchant_to_banker') {
                 if (!user_can(SystemRole::MERCHANT)) {
-                    throw new \Exception('Missing Merchant permission.');
+                    throw new \Exception(trans('bank.errors.missing_merchant_permission'));
                 }
                 $fromRole = SystemRole::MERCHANT;
                 $toRole = SystemRole::BANKER;
             } else {
-                throw new \Exception('Invalid transfer type.');
+                throw new \Exception(trans('bank.errors.invalid_transfer_type'));
             }
 
             // Calculate Tax
@@ -905,15 +904,20 @@ class BankController extends Controller
             // Check if fromRole has enough funds
             $currentFunds = $this->transactionService->getUserRoleFunds($initiatorId, $fromRole);
             if ($expenseAmount > $currentFunds) {
-                throw new \Exception("Insufficient funds. Your personal {$fromRole->value} account needs " . number_format($expenseAmount, 0, ',', '.') . " aUEC (including " . number_format($taxAmount, 0, ',', '.') . " tax). Available: " . number_format($currentFunds, 0, ',', '.') . " aUEC.");
+                throw new \Exception(trans('bank.errors.insufficient_funds_detail', [
+                    'role' => $fromRole->value,
+                    'required' => number_format($expenseAmount, 0, ',', '.'),
+                    'tax' => number_format($taxAmount, 0, ',', '.'),
+                    'available' => number_format($currentFunds, 0, ',', '.'),
+                ]));
             }
 
             $this->operationService->executeTransfer($initiatorId, $fromRole, $toRole, $incomeAmount, $expenseAmount, $targetUserId, $notes);
-            $this->addFlash('success', 'Transfer completed successfully.');
+            $this->addFlash('success', trans('bank.messages.transfer_completed'));
             return $this->redirect($successUrl);
             
         } catch (\Exception $e) {
-            $this->addFlash('error', 'Transfer failed: ' . $e->getMessage());
+            $this->addFlash('error', trans('bank.errors.transfer_failed', ['message' => $e->getMessage()]));
             return $this->redirect($errorUrl);
         }
     }
@@ -1153,7 +1157,7 @@ class BankController extends Controller
         }
         $operationId = (int)($_GET['id'] ?? 0);
         if ($operationId <= 0) {
-            $this->addFlash('error', 'Invalid operation id.');
+            $this->addFlash('error', trans('bank.errors.invalid_operation_id'));
             $redirectUrl = $roleContext ? '/bank/' . $roleContext : '/bank';
             return $this->redirect($redirectUrl);
         }
@@ -1167,7 +1171,7 @@ class BankController extends Controller
                 default => null
             };
             if ($requiredRole !== null && !user_can($requiredRole)) {
-                $this->addFlash('error', 'Unauthorized.');
+                $this->addFlash('error', trans('bank.errors.unauthorized'));
                 return $this->redirect('/bank');
             }
         }

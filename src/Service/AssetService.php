@@ -139,11 +139,11 @@ class AssetService
     ): void {
         $asset = $this->getAssetById($assetId);
         if (!$asset || $asset->owner_id !== $initiatorId || $asset->role_context !== $initiatorRole) {
-            throw new \Exception("Unauthorized or asset not found.");
+            throw new \Exception(trans('assets.errors.unauthorized_or_not_found'));
         }
         
         if ($quantity > $asset->quantity || $quantity <= 0) {
-            throw new \Exception("Invalid quantity.");
+            throw new \Exception(trans('assets.errors.invalid_quantity'));
         }
 
         $this->db->beginTransaction();
@@ -174,17 +174,17 @@ class AssetService
     ): int {
         $asset = $this->getAssetById($assetId);
         if (!$asset) {
-            throw new \Exception("Asset not found.");
+            throw new \Exception(trans('assets.errors.not_found'));
         }
         // Squad requests bypass the is_shared check — the asset belongs to the squad Captain
         if (!$allowSquadRequest && !$asset->is_shared) {
-            throw new \Exception("Asset not available for request.");
+            throw new \Exception(trans('assets.errors.not_available'));
         }
         if ($allowSquadRequest && $asset->role_context !== SystemRole::CAPTAIN->value) {
-            throw new \Exception("Squad request only valid for Captain assets.");
+            throw new \Exception(trans('assets.errors.squad_captain_only'));
         }
         if ($quantity > $asset->quantity || $quantity <= 0) {
-            throw new \Exception("Invalid request quantity.");
+            throw new \Exception(trans('assets.errors.invalid_request_quantity'));
         }
 
         $this->db->beginTransaction();
@@ -219,22 +219,22 @@ class AssetService
     {
         $latest = $this->getLatestWorkflowLog($operationId);
         if (!$latest || $latest['request_type'] !== AssetRequestType::SHARED_REQUEST->value || $latest['status'] !== AssetStatus::PENDING->value) {
-            throw new \RuntimeException('Shared request not found or not in PENDING state.');
+            throw new \RuntimeException(trans('assets.errors.shared_not_pending'));
         }
 
         // Validate the current user is the asset owner (target of the request)
         $first = $this->getFirstWorkflowLog($operationId, AssetRequestType::SHARED_REQUEST);
         $normalizedOwnerRole = $ownerRole === '' ? null : $ownerRole;
         if ((int)$first['target_id'] !== $ownerId || $first['target_role_context'] !== $normalizedOwnerRole) {
-            throw new \RuntimeException('Only the asset owner can modify the requested quantity.');
+            throw new \RuntimeException(trans('assets.errors.owner_only_modify'));
         }
 
         $asset = $this->getAssetById((int)$first['asset_id']);
         if (!$asset) {
-            throw new \RuntimeException('Asset not found.');
+            throw new \RuntimeException(trans('assets.errors.not_found'));
         }
         if ($newQuantity <= 0 || $newQuantity > $asset->quantity) {
-            throw new \RuntimeException('Invalid quantity. Must be greater than 0 and not exceed available quantity.');
+            throw new \RuntimeException(trans('assets.errors.invalid_quantity_range'));
         }
 
         // Update the quantity on the first SHARED_REQUEST log
@@ -254,16 +254,16 @@ class AssetService
     {
         $latest = $this->getLatestWorkflowLog($operationId);
         if (!$latest || $latest['request_type'] !== AssetRequestType::SHARED_REQUEST->value) {
-            throw new \RuntimeException('Not a shared request.');
+            throw new \RuntimeException(trans('assets.errors.not_shared_request'));
         }
         if (!in_array($latest['status'], [AssetStatus::PENDING->value, AssetStatus::AVAILABLE->value], true)) {
-            throw new \RuntimeException('Shared request cannot be cancelled in its current state.');
+            throw new \RuntimeException(trans('assets.errors.shared_cancel_invalid_state'));
         }
 
         $first = $this->getFirstWorkflowLog($operationId, AssetRequestType::SHARED_REQUEST);
         $normalizedRequesterRole = $requesterRole === '' ? null : $requesterRole;
         if ((int)$first['initiator_id'] !== $requesterId || $first['initiator_role_context'] !== $normalizedRequesterRole) {
-            throw new \RuntimeException('Only the requester can cancel this request.');
+            throw new \RuntimeException(trans('assets.errors.requester_only_cancel'));
         }
 
         $this->db->beginTransaction();
@@ -295,16 +295,16 @@ class AssetService
     {
         $latest = $this->getLatestWorkflowLog($operationId);
         if (!$latest || $latest['request_type'] !== AssetRequestType::SHARED_REQUEST->value) {
-            throw new \RuntimeException('Not a shared request.');
+            throw new \RuntimeException(trans('assets.errors.not_shared_request'));
         }
         if (!in_array($latest['status'], [AssetStatus::PENDING->value, AssetStatus::AVAILABLE->value], true)) {
-            throw new \RuntimeException('Shared request cannot be denied in its current state.');
+            throw new \RuntimeException(trans('assets.errors.shared_deny_invalid_state'));
         }
 
         $first = $this->getFirstWorkflowLog($operationId, AssetRequestType::SHARED_REQUEST);
         $normalizedOwnerRole = $ownerRole === '' ? null : $ownerRole;
         if ((int)$first['target_id'] !== $ownerId || $first['target_role_context'] !== $normalizedOwnerRole) {
-            throw new \RuntimeException('Only the asset owner can deny this request.');
+            throw new \RuntimeException(trans('assets.errors.owner_only_deny'));
         }
 
         $this->db->beginTransaction();
@@ -507,7 +507,7 @@ class AssetService
     ): void {
         $asset = $this->getAssetById($assetId);
         if (!$asset) {
-            throw new \Exception("Asset not found.");
+            throw new \Exception(trans('assets.errors.not_found'));
         }
 
         // Clamp negative quantity to 0 (status will be set to EMPTY below)
@@ -527,7 +527,7 @@ class AssetService
         // equal to currentQty is a full move. Greater than currentQty is forbidden
         // here — user must edit qty first, separately.
         if ($locChanged && $qtyChanged && ($newQuantity - $currentQty) > 0.000001) {
-            throw new \Exception("Cannot increase quantity while moving location. Edit quantity separately first.");
+            throw new \Exception(trans('assets.errors.no_increase_on_move'));
         }
 
         $this->db->beginTransaction();
@@ -751,7 +751,7 @@ class AssetService
     {
         $asset = $this->getAssetById($assetId);
         if (!$asset) {
-            throw new \Exception("Asset not found.");
+            throw new \Exception(trans('assets.errors.not_found'));
         }
 
         $this->db->beginTransaction();
@@ -988,10 +988,10 @@ class AssetService
     ): void {
         $asset = $this->getAssetById($assetId);
         if (!$asset || $asset->owner_id !== $donorId || $asset->role_context !== null) {
-            throw new \Exception('Only Personal assets can be donated.');
+            throw new \Exception(trans('assets.errors.personal_only_donate'));
         }
         if ($quantity <= 0 || $quantity > $asset->quantity) {
-            throw new \Exception('Invalid donation quantity.');
+            throw new \Exception(trans('assets.errors.invalid_donation_quantity'));
         }
 
         $this->db->beginTransaction();
@@ -1084,10 +1084,10 @@ class AssetService
     {
         $log = $this->getLatestWorkflowLog($operationId);
         if (!$log || $log['request_type'] !== AssetRequestType::TRANSFER_OFFER->value || $log['status'] !== AssetStatus::PENDING->value) {
-            throw new \RuntimeException('Transfer offer not found or not in PENDING state.');
+            throw new \RuntimeException(trans('assets.errors.transfer_not_pending'));
         }
         if ((int)$log['target_id'] !== $userId) {
-            throw new \RuntimeException('Unauthorized.');
+            throw new \RuntimeException(trans('assets.errors.unauthorized'));
         }
         $this->logAction(
             (int)$log['asset_id'], $userId, $log['target_role_context'],
@@ -1105,7 +1105,7 @@ class AssetService
     {
         $latest = $this->getLatestWorkflowLog($operationId);
         if (!$latest) {
-            throw new \RuntimeException('No active workflow found for this operation.');
+            throw new \RuntimeException(trans('assets.errors.no_active_workflow'));
         }
         $first = $this->getFirstWorkflowLog($operationId, AssetRequestType::from($latest['request_type']));
 
@@ -1154,7 +1154,7 @@ class AssetService
                     $this->updateFirstWorkflowLogStatus($operationId, AssetRequestType::SHARED_REQUEST, AssetStatus::DENIED->value);
                     break;
                 default:
-                    throw new \RuntimeException('Unknown workflow type: ' . $latest['request_type']);
+                    throw new \RuntimeException(trans('assets.errors.unknown_workflow_type', ['type' => $latest['request_type']]));
             }
             (new \App\Service\OperationService())->updateOperationStatus(
                 $operationId,
@@ -1174,12 +1174,12 @@ class AssetService
     {
         $latest = $this->getLatestWorkflowLog($operationId);
         if (!$latest || $latest['status'] !== AssetStatus::CLAIMED->value) {
-            throw new \RuntimeException('Operation is not in CLAIMED state.');
+            throw new \RuntimeException(trans('assets.errors.not_claimed'));
         }
         $first = $this->getFirstWorkflowLog($operationId, AssetRequestType::from($latest['request_type']));
         $asset = $this->getAssetById((int)$first['asset_id']);
         if (!$asset) {
-            throw new \RuntimeException('Asset not found.');
+            throw new \RuntimeException(trans('assets.errors.not_found'));
         }
 
         // Default to source asset location if none provided
@@ -1253,7 +1253,7 @@ class AssetService
                 $this->updateFirstWorkflowLogStatus($operationId, AssetRequestType::DONATION, AssetStatus::COMPLETED->value);
 
             } else {
-                throw new \RuntimeException('Confirm transfer not applicable for: ' . $latest['request_type']);
+                throw new \RuntimeException(trans('assets.errors.confirm_transfer_not_applicable', ['type' => $latest['request_type']]));
             }
             (new \App\Service\OperationService())->updateOperationStatus(
                 $operationId,
@@ -1273,7 +1273,7 @@ class AssetService
     {
         $log = $this->getLatestWorkflowLog($operationId);
         if (!$log || $log['request_type'] !== AssetRequestType::DONATION->value || $log['status'] !== AssetStatus::PENDING->value) {
-            throw new \RuntimeException('Donation not found or no longer available.');
+            throw new \RuntimeException(trans('assets.errors.donation_unavailable'));
         }
         $this->logAction(
             (int)$log['asset_id'], $claimerId, $claimerRole,
@@ -1292,7 +1292,7 @@ class AssetService
     {
         $latest = $this->getLatestWorkflowLog($operationId);
         if (!$latest || $latest['request_type'] !== AssetRequestType::DONATION->value || $latest['status'] !== AssetStatus::CLAIMED->value) {
-            throw new \RuntimeException('No claim to cancel for this donation.');
+            throw new \RuntimeException(trans('assets.errors.no_claim_to_cancel'));
         }
 
         $this->db->beginTransaction();
@@ -1318,26 +1318,26 @@ class AssetService
     {
         $log = $this->getLatestWorkflowLog($operationId);
         if (!$log || $log['request_type'] !== AssetRequestType::SHARED_REQUEST->value || $log['status'] !== AssetStatus::PENDING->value) {
-            throw new \RuntimeException('Shared request not found or not in PENDING state.');
+            throw new \RuntimeException(trans('assets.errors.shared_not_pending'));
         }
         $asset = $this->getAssetById((int)$log['asset_id']);
         // Normalize null vs empty string for role_context comparison
         $normalizedOwnerRole = $ownerRole === '' ? null : $ownerRole;
         if (!$asset || $asset->owner_id !== $ownerId || $asset->role_context !== $normalizedOwnerRole) {
-            throw new \RuntimeException('You are not the asset owner.');
+            throw new \RuntimeException(trans('assets.errors.not_asset_owner'));
         }
 
         // If owner wants to modify the quantity, update the first SHARED_REQUEST log
         $finalQuantity = (float)$log['quantity'];
         if ($confirmedQuantity !== null) {
             if ($confirmedQuantity <= 0 || $confirmedQuantity > $asset->quantity) {
-                throw new \RuntimeException('Invalid confirmed quantity. Must be greater than 0 and not exceed available quantity.');
+                throw new \RuntimeException(trans('assets.errors.invalid_confirmed_quantity'));
             }
             $this->updateSharedRequestQuantity($operationId, $ownerId, $normalizedOwnerRole, $confirmedQuantity);
             $finalQuantity = $confirmedQuantity;
         } else {
             if ($asset->quantity < $finalQuantity) {
-                throw new \RuntimeException('Insufficient quantity available.');
+                throw new \RuntimeException(trans('assets.errors.insufficient_quantity'));
             }
         }
 
@@ -1359,16 +1359,16 @@ class AssetService
     {
         $latest = $this->getLatestWorkflowLog($operationId);
         if (!$latest || $latest['request_type'] !== AssetRequestType::SHARED_REQUEST->value || $latest['status'] !== AssetStatus::AVAILABLE->value) {
-            throw new \RuntimeException('Shared request not in AVAILABLE state.');
+            throw new \RuntimeException(trans('assets.errors.shared_not_available'));
         }
         $first = $this->getFirstWorkflowLog($operationId, AssetRequestType::SHARED_REQUEST);
         $normalizedRequesterRole = $requesterRole === '' ? null : $requesterRole;
         if ((int)$first['initiator_id'] !== $requesterId || $first['initiator_role_context'] !== $normalizedRequesterRole) {
-            throw new \RuntimeException('Unauthorized.');
+            throw new \RuntimeException(trans('assets.errors.unauthorized'));
         }
         $asset = $this->getAssetById((int)$first['asset_id']);
         if (!$asset || $asset->quantity < (float)$first['quantity']) {
-            throw new \RuntimeException('Asset quantity no longer sufficient.');
+            throw new \RuntimeException(trans('assets.errors.quantity_no_longer_sufficient'));
         }
 
         // Default to source asset location if none provided (for warehouse transfer)

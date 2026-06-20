@@ -362,7 +362,7 @@ class PaymentService
     {
         // Check if a payment already exists for this source operation
         if ($this->getExistingPaymentOperationId($sourceOperationId) !== null) {
-            throw new \RuntimeException('A payment operation already exists for this event operation.');
+            throw new \RuntimeException(trans('operations.payment_already_exists'));
         }
 
         // Get the source operation — populateManagerForOperation() resolves the manager
@@ -405,7 +405,7 @@ class PaymentService
                 OperationType::EVENT_PAYMENT->value,
                 OperationStatus::PENDING->value,
                 $userId,
-                'Event payment from operation #' . $sourceOperationId,
+                trans('operations.event_payment_description', ['id' => $sourceOperationId]),
                 $dbManagerRole,
                 $dbManagerUserId,
                 $sourceOperationId,
@@ -427,7 +427,7 @@ class PaymentService
                     TransactionType::EVENT_PAYOUT,
                     $payoutAmount,
                     '+',
-                    'Event payout to ' . $distribution['username'],
+                    trans('operations.event_payout_note', ['username' => $distribution['username']]),
                     TransactionStatus::PENDING,
                     $distribution['user_id'],
                     null,
@@ -443,7 +443,7 @@ class PaymentService
                     TransactionType::EVENT_PAYOUT,
                     $outgoingAmount,
                     '-',
-                    'Event payout to ' . $distribution['username'],
+                    trans('operations.event_payout_note', ['username' => $distribution['username']]),
                     TransactionStatus::PENDING,
                     $managerUserId,
                     $transactionRole,
@@ -462,7 +462,7 @@ class PaymentService
                     TransactionType::EVENT_WITHHOLDING,
                     $orgTax,
                     '+',
-                    'Org tax from event payment',
+                    trans('operations.org_tax_note'),
                     TransactionStatus::PENDING,
                     null,
                     SystemRole::BANKER,
@@ -476,7 +476,7 @@ class PaymentService
                     TransactionType::EVENT_PAYOUT,
                     $orgTax,
                     '-',
-                    'Org tax from event payment',
+                    trans('operations.org_tax_note'),
                     TransactionStatus::PENDING,
                     $managerUserId,
                     $transactionRole,

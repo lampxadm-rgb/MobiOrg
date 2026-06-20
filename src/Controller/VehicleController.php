@@ -30,7 +30,7 @@ class VehicleController extends Controller
         $allVehicles = $this->vehicleService->getAllVehicles();
         
         $this->render('user/vehicles', [
-            'title' => 'My Fleet',
+            'title' => trans('vehicles.my_fleet'),
             'pageTitle' => trans('vehicles.title'),
             'vehicles' => $vehicles,
             'allVehicles' => $allVehicles
@@ -43,7 +43,7 @@ class VehicleController extends Controller
         $vehicle = $this->vehicleService->getUserVehicle($user->id, $id);
         
         if (!$vehicle) {
-            $this->addFlash('error', 'Vehicle not found or you do not have permission to view it.');
+            $this->addFlash('error', trans('vehicles.errors.not_found'));
             $this->redirect('/vehicles');
         }
 
@@ -66,7 +66,7 @@ class VehicleController extends Controller
         }
 
         $this->render('user/vehicle_detail', [
-            'title' => 'Vehicle Details',
+            'title' => trans('vehicles.details_title'),
             'pageTitle' => htmlspecialchars($vehicle->vehicle_name),
             'vehicle' => $vehicle,
             'modelPath' => $modelPath
@@ -84,15 +84,15 @@ class VehicleController extends Controller
         $isPledge = isset($_POST['pledge']) ? true : false;
         
         if ($vehicleId <= 0) {
-            $this->addFlash('error', 'Invalid vehicle selected.');
+            $this->addFlash('error', trans('vehicles.errors.invalid_selection'));
             $this->redirect('/vehicles');
         }
         
         try {
             $this->vehicleService->addVehicle($user->id, $vehicleId, $isPledge);
-            $this->addFlash('success', 'Vehicle added successfully.');
+            $this->addFlash('success', trans('vehicles.messages.added'));
         } catch (Exception $e) {
-            $this->addFlash('error', 'Error adding vehicle: ' . $e->getMessage());
+            $this->addFlash('error', trans('vehicles.errors.add_failed', ['message' => $e->getMessage()]));
         }
         
         $this->redirect('/vehicles');
@@ -108,15 +108,15 @@ class VehicleController extends Controller
         $userVehicleId = (int)($_POST['user_vehicle_id'] ?? 0);
         
         if ($userVehicleId <= 0) {
-            $this->addFlash('error', 'Invalid vehicle selected.');
+            $this->addFlash('error', trans('vehicles.errors.invalid_selection'));
             $this->redirect('/vehicles');
         }
         
         try {
             $this->vehicleService->removeVehicle($user->id, $userVehicleId);
-            $this->addFlash('success', 'Vehicle removed successfully.');
+            $this->addFlash('success', trans('vehicles.messages.removed'));
         } catch (Exception $e) {
-            $this->addFlash('error', 'Error removing vehicle: ' . $e->getMessage());
+            $this->addFlash('error', trans('vehicles.errors.remove_failed', ['message' => $e->getMessage()]));
         }
         
         $this->redirect('/vehicles');
@@ -132,9 +132,9 @@ class VehicleController extends Controller
         
         try {
             $this->vehicleService->updateLoaners($user->id);
-            $this->addFlash('success', 'Loaners updated successfully.');
+            $this->addFlash('success', trans('vehicles.messages.loaners_updated'));
         } catch (Exception $e) {
-            $this->addFlash('error', 'Error updating loaners: ' . $e->getMessage());
+            $this->addFlash('error', trans('vehicles.errors.loaners_update_failed', ['message' => $e->getMessage()]));
         }
         
         $this->redirect('/vehicles');

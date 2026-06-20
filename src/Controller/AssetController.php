@@ -34,7 +34,7 @@ class AssetController extends Controller
     {
         if (!$this->authService->isAuthenticated()) {
             http_response_code(401);
-            echo "Unauthorized";
+            echo trans('assets.errors.unauthorized');
             exit;
         }
     }
@@ -45,7 +45,7 @@ class AssetController extends Controller
         $token = $_POST['csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
         if (empty($token) || $token !== ($_SESSION['csrf_token'] ?? '')) {
             http_response_code(403);
-            echo "Invalid CSRF Token";
+            echo trans('assets.errors.invalid_csrf');
             exit;
         }
     }
@@ -58,7 +58,7 @@ class AssetController extends Controller
             } elseif ($asset->asset_type === AssetType::COMMODITY) {
                 $asset->reference_item = $this->uexService->getCommodityById($asset->reference_id);
             }
-            $asset->name = $asset->reference_item ? $asset->reference_item->name : 'Unknown';
+            $asset->name = $asset->reference_item ? $asset->reference_item->name : trans('assets.unknown');
 
             if ($asset->location_type !== null && $asset->location_id !== null) {
                 $locName = $this->uexService->getLocationName($asset->location_type, $asset->location_id);
@@ -102,7 +102,7 @@ class AssetController extends Controller
         $personalAssets = $this->populateAssetReferences($personalAssets);
         
         $assetsData = [
-             'title' => trans('assets.personal_title') ?? 'Personal Hangar',
+             'title' => trans('assets.personal_title'),
              'assets' => $personalAssets,
              'role_context' => null,
              'include_empty' => $includeEmpty
@@ -145,7 +145,7 @@ class AssetController extends Controller
             }
             $isSquadView = true;
         } else {
-            $this->addFlash('error', 'Unauthorized.');
+            $this->addFlash('error', trans('assets.errors.unauthorized'));
             return $this->redirect('/assets');
         }
 
@@ -160,7 +160,7 @@ class AssetController extends Controller
 
         $title = $isSquadView
             ? trans('assets.squad_hangar_title')
-            : $sysRole->label() . ' Hangar';
+            : trans('assets.role_hangar', ['role' => $sysRole->label()]);
 
         $assetsData = [
             'title'        => $title,
@@ -229,7 +229,7 @@ class AssetController extends Controller
         }
 
         if (!$assetType || $referenceId <= 0 || $quantity <= 0 || empty($locationType) || $locationId <= 0) {
-            $this->addFlash('danger', 'Invalid data. Ensure all required fields including Location are compiled.');
+            $this->addFlash('danger', trans('assets.errors.invalid_data'));
             $this->redirect('/assets');
             return;
         }
@@ -246,9 +246,9 @@ class AssetController extends Controller
             );
 
             $this->assetService->addAsset($user->id, $roleContext, $referenceId, $assetType, $quantity, $quality, $notes, $locationType, $locationId, $operationId);
-            $this->addFlash('success', 'Asset added successfully.');
+            $this->addFlash('success', trans('assets.messages.added'));
         } catch (\Exception $e) {
-            $this->addFlash('danger', 'Error adding asset: ' . $e->getMessage());
+            $this->addFlash('danger', trans('assets.errors.add_failed', ['message' => $e->getMessage()]));
         }
 
         $this->redirect('/assets');
@@ -265,19 +265,19 @@ class AssetController extends Controller
             $asset = $this->assetService->getAssetById($assetId);
             
             if (!$asset) {
-                echo "<div class='alert alert-danger'>Asset not found.</div>";
+                echo "<div class='alert alert-danger'>" . trans('assets.errors.not_found') . "</div>";
                 return;
             }
 
             // Squad request: validate that the user has UNIT_ROLE and the asset belongs to a Captain in their squad
             if ($isSquadRequest) {
                 if (!user_can(SystemRole::UNIT_ROLE) || user_can(SystemRole::CAPTAIN)) {
-                    echo "<div class='alert alert-danger'>Unauthorized.</div>";
+                    echo "<div class='alert alert-danger'>" . trans('assets.errors.unauthorized') . "</div>";
                     return;
                 }
                 $squadCaptainInfo = $this->roleService->getCaptainForUserUnitRole($user->id);
                 if (!$squadCaptainInfo || (int)$squadCaptainInfo['id'] !== $asset->owner_id || $asset->role_context !== SystemRole::CAPTAIN->value) {
-                    echo "<div class='alert alert-danger'>Unauthorized.</div>";
+                    echo "<div class='alert alert-danger'>" . trans('assets.errors.unauthorized') . "</div>";
                     return;
                 }
             }
@@ -316,7 +316,7 @@ class AssetController extends Controller
             $operationId = $this->assetService->requestAsset($assetId, $user->id, $requesterRoleContext, $quantity, $note ?: null, $isSquadPost);
             $this->addFlash('success', trans('assets.request_sent'));
         } catch (\Exception $e) {
-            $this->addFlash('danger', 'Error sending request: ' . $e->getMessage());
+            $this->addFlash('danger', trans('assets.errors.request_failed', ['message' => $e->getMessage()]));
         }
 
         $this->redirect($isSquadPost ? '/assets/captain' : '/assets');
@@ -332,7 +332,7 @@ class AssetController extends Controller
             $asset = $this->assetService->getAssetById($assetId);
             
             if (!$asset || $asset->owner_id !== $user->id) {
-                echo "<div class='alert alert-danger'>Asset not found or unauthorized.</div>";
+                echo "<div class='alert alert-danger'>" . trans('assets.errors.not_found_or_unauthorized') . "</div>";
                 return;
             }
 
@@ -345,7 +345,7 @@ class AssetController extends Controller
             } elseif ($asset->asset_type === AssetType::COMMODITY) {
                 $asset->reference_item = $this->uexService->getCommodityById($asset->reference_id);
             }
-            $asset->name = $asset->reference_item ? $asset->reference_item->name : 'Unknown';
+            $asset->name = $asset->reference_item ? $asset->reference_item->name : trans('assets.unknown');
 
             $this->renderPartial('assets/_transfer_modal', [
                 'asset' => $asset,
@@ -394,9 +394,9 @@ class AssetController extends Controller
                 $notes,
                 $operationId
             );
-            $this->addFlash('success', 'Asset transferred successfully.');
+            $this->addFlash('success', trans('assets.messages.transferred'));
         } catch (\Exception $e) {
-            $this->addFlash('danger', 'Transfer failed: ' . $e->getMessage());
+            $this->addFlash('danger', trans('assets.errors.transfer_failed', ['message' => $e->getMessage()]));
         }
 
         $this->redirect('/assets');
@@ -416,11 +416,11 @@ class AssetController extends Controller
             $success = $this->assetService->updateAssetShareStatus($assetId, $user->id, null, $isShared);
             
             if ($success && $isShared) {
-                echo '<span class="badge bg-success" style="cursor:pointer;" hx-post="/assets/share" hx-vals=\'{"asset_id": ' . $assetId . ', "is_shared": 0}\' hx-target="#share-toggle-' . $assetId . '"><i class="bi bi-people-fill me-1"></i> Shared</span>';
+                echo '<span class="badge bg-success" style="cursor:pointer;" hx-post="/assets/share" hx-vals=\'{"asset_id": ' . $assetId . ', "is_shared": 0}\' hx-target="#share-toggle-' . $assetId . '"><i class="bi bi-people-fill me-1"></i> ' . trans('assets.shared') . '</span>';
             } elseif ($success && !$isShared) {
-                 echo '<span class="badge bg-secondary" style="cursor:pointer;" hx-post="/assets/share" hx-vals=\'{"asset_id": ' . $assetId . ', "is_shared": 1}\' hx-target="#share-toggle-' . $assetId . '"><i class="bi bi-lock-fill me-1"></i> Private</span>';
+                 echo '<span class="badge bg-secondary" style="cursor:pointer;" hx-post="/assets/share" hx-vals=\'{"asset_id": ' . $assetId . ', "is_shared": 1}\' hx-target="#share-toggle-' . $assetId . '"><i class="bi bi-lock-fill me-1"></i> ' . trans('assets.private') . '</span>';
             } else {
-                 echo '<span class="text-danger">Error</span>';
+                 echo '<span class="text-danger">' . trans('assets.error') . '</span>';
             }
         }
     }
@@ -433,7 +433,7 @@ class AssetController extends Controller
         
         $asset = $this->assetService->getAssetById($assetId);
         if (!$asset) {
-            $this->addFlash('error', 'Asset not found.');
+            $this->addFlash('error', trans('assets.errors.not_found'));
             return $this->redirect('/assets');
         }
 
@@ -449,7 +449,7 @@ class AssetController extends Controller
         }
 
         if (!$isAdmin && !$isAssetOwner) {
-            $this->addFlash('error', 'Unauthorized to edit this asset.');
+            $this->addFlash('error', trans('assets.errors.unauthorized_edit'));
             return $this->redirect('/assets');
         }
 
@@ -478,7 +478,7 @@ class AssetController extends Controller
                     $assetId, $quantity, $locationType, $locationId,
                     $user->id, $actorRole, $notes
                 );
-                $this->addFlash('success', 'Asset updated successfully.');
+                $this->addFlash('success', trans('assets.messages.updated'));
             } catch (\Exception $e) {
                 $this->addFlash('error', $e->getMessage());
             }
@@ -505,14 +505,14 @@ class AssetController extends Controller
 
         $asset = $this->assetService->getAssetById($assetId);
         if (!$asset) {
-            $this->addFlash('error', 'Asset not found.');
+            $this->addFlash('error', trans('assets.errors.not_found'));
             return $this->redirect('/assets');
         }
 
         $isAdmin = user_can(SystemRole::ADMIN);
 
         if (!$isAdmin) {
-            $this->addFlash('error', 'Unauthorized to delete this asset. Only admins can delete assets.');
+            $this->addFlash('error', trans('assets.errors.delete_admin_only'));
             return $this->redirect('/assets');
         }
 
@@ -521,7 +521,7 @@ class AssetController extends Controller
             $roleCtxForRedirect = $asset->role_context ?: null;
             try {
                 $this->assetService->deleteAsset($assetId, $user->id, SystemRole::ADMIN->value);
-                $this->addFlash('success', 'Asset deleted successfully.');
+                $this->addFlash('success', trans('assets.messages.deleted'));
                 return $this->redirect($roleCtxForRedirect ? '/assets/' . $roleCtxForRedirect : '/assets');
             } catch (\Exception $e) {
                 $this->addFlash('error', $e->getMessage());
@@ -544,14 +544,14 @@ class AssetController extends Controller
 
         $assetId = (int)($_GET['id'] ?? 0);
         if ($assetId <= 0) {
-            $this->addFlash('danger', 'Invalid asset ID.');
+            $this->addFlash('danger', trans('assets.errors.invalid_id'));
             $this->redirect($roleContext ? '/assets/' . $roleContext : '/assets');
             return;
         }
 
         $asset = $this->assetService->getAssetById($assetId);
         if (!$asset) {
-            $this->addFlash('danger', 'Asset not found.');
+            $this->addFlash('danger', trans('assets.errors.not_found'));
             $this->redirect($roleContext ? '/assets/' . $roleContext : '/assets');
             return;
         }
@@ -589,7 +589,7 @@ class AssetController extends Controller
         }
 
         if (!$canView) {
-            $this->addFlash('danger', 'Access denied.');
+            $this->addFlash('danger', trans('assets.errors.access_denied'));
             $this->redirect('/assets');
             return;
         }
@@ -618,7 +618,7 @@ class AssetController extends Controller
     {
         $this->requireAuth();
         if (!user_can(SystemRole::ADMIN)) {
-            $this->addFlash('danger', 'Unauthorized.');
+            $this->addFlash('danger', trans('assets.errors.unauthorized'));
             $this->redirect('/assets');
             return;
         }
@@ -668,11 +668,11 @@ class AssetController extends Controller
 
         $asset = $this->assetService->getAssetById($assetId);
         if (!$asset) {
-            echo "<div class='alert alert-danger'>Asset not found.</div>";
+            echo "<div class='alert alert-danger'>" . trans('assets.errors.not_found') . "</div>";
             return;
         }
         if ($asset->owner_id !== $user->id || $asset->role_context !== null) {
-            echo "<div class='alert alert-danger'>Only your Personal assets can be donated.</div>";
+            echo "<div class='alert alert-danger'>" . trans('assets.errors.personal_only_donate') . "</div>";
             return;
         }
 
@@ -695,9 +695,9 @@ class AssetController extends Controller
                     $user->id
                 );
                 $this->assetService->donateAsset($assetId, $user->id, $quantity, $notes ?: null, $operationId);
-                $this->addFlash('success', 'Donation submitted. A systemrole member will claim it soon.');
+                $this->addFlash('success', trans('assets.messages.donation_submitted'));
             } catch (\Exception $e) {
-                $this->addFlash('danger', 'Donation failed: ' . $e->getMessage());
+                $this->addFlash('danger', trans('assets.errors.donation_failed', ['message' => $e->getMessage()]));
             }
             return $this->redirect('/assets/history?id=' . $assetId);
         }

@@ -688,11 +688,11 @@ class OperationService
     ): int
     {
         if (!in_array($type, [TransactionType::EVENT_PROFIT, TransactionType::EVENT_OUTGO], true)) {
-            throw new \InvalidArgumentException('Invalid event transaction type.');
+            throw new \InvalidArgumentException(trans('operations.errors.invalid_event_type'));
         }
 
         if ($amount <= 0) {
-            throw new \InvalidArgumentException('Amount must be greater than zero.');
+            throw new \InvalidArgumentException(trans('operations.errors.amount_positive'));
         }
 
         $this->pdo->beginTransaction();
@@ -713,7 +713,7 @@ class OperationService
                 ]);
 
                 if (!$stmtCheck->fetchColumn()) {
-                    throw new \RuntimeException('Selected operation is invalid or not accessible.');
+                    throw new \RuntimeException(trans('operations.errors.invalid_operation_selected'));
                 }
             } else {
                 // EVENT operations: manager_role/manager_user_id assignment depends on the acting role.
@@ -920,19 +920,19 @@ class OperationService
     ): int {
         $ids = array_values(array_unique(array_filter(array_map('intval', $transactionIds), static fn(int $v): bool => $v > 0)));
         if (empty($ids)) {
-            throw new \RuntimeException('No valid transactions selected for batch approval.');
+            throw new \RuntimeException(trans('operations.errors.no_valid_transactions'));
         }
 
         $rows = $this->transactionService->getPendingEventTransactionsForBatch($operationId, $ids);
 
         if (empty($rows)) {
-            throw new \RuntimeException('No pending EVENT transactions found for batch approval.');
+            throw new \RuntimeException(trans('operations.errors.no_pending_event_transactions'));
         }
 
         $firstInitiatorId = (int)($rows[0]['initiator_user_id'] ?? 0);
         foreach ($rows as $row) {
             if ((int)($row['initiator_user_id'] ?? 0) !== $firstInitiatorId) {
-                throw new \RuntimeException('Batch approval requires transactions from the same initiator.');
+                throw new \RuntimeException(trans('operations.errors.batch_same_initiator'));
             }
         }
 

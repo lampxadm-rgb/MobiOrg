@@ -28,7 +28,7 @@ class ProfileController extends Controller
         // Se la richiesta NON è HTMX, carichiamo solo la shell vuota con lo spinner.
         // La shell conterrà un div che triggera nuovamente questa rotta via hx-get.
         if (!$this->isHtmx()) {
-            $this->render('user/profile_shell', ['pageTitle' => trans('general.home') . ' - Profile']);
+            $this->render('user/profile_shell', ['pageTitle' => trans('general.home') . ' - ' . trans('profile.title')]);
             return;
         }
 
@@ -96,10 +96,10 @@ class ProfileController extends Controller
             // Return a success indicator or just 200 OK.
             // HTMX can just swap the button state or do nothing.
             // We return 204 No Content typically, or a checkmark.
-            echo '<span class="text-success"><i class="bi bi-check-lg"></i> Saved</span>';
+            echo '<span class="text-success"><i class="bi bi-check-lg"></i> ' . trans('messages.saved_success') . '</span>';
         } else {
             http_response_code(400);
-            echo 'Error';
+            echo trans('general.error');
         }
     }
 }

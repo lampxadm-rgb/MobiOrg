@@ -16,12 +16,12 @@ class NotificationController extends Controller {
 
     public function subscribe() {
         if (!$this->authService->isAuthenticated()) {
-            return $this->jsonResponse(['success' => false, 'message' => 'Unauthorized'], 401);
+            return $this->jsonResponse(['success' => false, 'message' => trans('api.errors.unauthorized')], 401);
         }
 
         $input = json_decode(file_get_contents('php://input'), true);
         if (!$input || !isset($input['endpoint'])) {
-            return $this->jsonResponse(['success' => false, 'message' => 'Invalid data'], 400);
+            return $this->jsonResponse(['success' => false, 'message' => trans('api.errors.invalid_data')], 400);
         }
 
         $user = $this->authService->getCurrentUser();
@@ -34,13 +34,13 @@ class NotificationController extends Controller {
         if ($this->notificationService->saveSubscription($user->getId(), $endpoint, $p256dh, $auth)) {
             return $this->jsonResponse(['success' => true]);
         } else {
-            return $this->jsonResponse(['success' => false, 'message' => 'Failed to save subscription'], 500);
+            return $this->jsonResponse(['success' => false, 'message' => trans('api.errors.subscription_failed')], 500);
         }
     }
 
     public function getLatest() {
         if (!$this->authService->isAuthenticated()) {
-            return $this->jsonResponse(['success' => false, 'message' => 'Unauthorized'], 401);
+            return $this->jsonResponse(['success' => false, 'message' => trans('api.errors.unauthorized')], 401);
         }
 
         $user = $this->authService->getCurrentUser();
@@ -62,14 +62,14 @@ class NotificationController extends Controller {
 
     public function markRead() {
         if (!$this->authService->isAuthenticated()) {
-            return $this->jsonResponse(['success' => false, 'message' => 'Unauthorized'], 401);
+            return $this->jsonResponse(['success' => false, 'message' => trans('api.errors.unauthorized')], 401);
         }
 
         $input = json_decode(file_get_contents('php://input'), true);
         $notificationId = $input['notification_id'] ?? null;
 
         if (!$notificationId) {
-            return $this->jsonResponse(['success' => false, 'message' => 'Invalid ID'], 400);
+            return $this->jsonResponse(['success' => false, 'message' => trans('api.errors.invalid_id')], 400);
         }
 
         $user = $this->authService->getCurrentUser();
@@ -77,12 +77,12 @@ class NotificationController extends Controller {
             return $this->jsonResponse(['success' => true]);
         }
         
-        return $this->jsonResponse(['success' => false, 'message' => 'Could not mark as read'], 500);
+        return $this->jsonResponse(['success' => false, 'message' => trans('api.errors.could_not_mark_read')], 500);
     }
 
     public function markAllRead() {
         if (!$this->authService->isAuthenticated()) {
-            return $this->jsonResponse(['success' => false, 'message' => 'Unauthorized'], 401);
+            return $this->jsonResponse(['success' => false, 'message' => trans('api.errors.unauthorized')], 401);
         }
 
         $user = $this->authService->getCurrentUser();
@@ -90,6 +90,6 @@ class NotificationController extends Controller {
             return $this->jsonResponse(['success' => true]);
         }
         
-        return $this->jsonResponse(['success' => false, 'message' => 'Could not mark all as read'], 501);
+        return $this->jsonResponse(['success' => false, 'message' => trans('api.errors.could_not_mark_all_read')], 501);
     }
 }

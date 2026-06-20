@@ -15,26 +15,26 @@
 
                 <div class="position-relative my-4">
                     <hr>
-                    <span class="position-absolute top-50 start-50 translate-middle px-3 text-muted">OR</span>
+                    <span class="position-absolute top-50 start-50 translate-middle px-3 text-muted"><?= trans('login.or_divider') ?></span>
                 </div>
 
                 <!-- Classic Form -->
                 <form action="/login/password" method="POST">
     <?= csrf_field() ?>
                     <div class="mb-3">
-                        <label for="username" class="form-label" for="username">Username</label>
+                        <label for="username" class="form-label" for="username"><?= trans('login.username') ?></label>
                         <input type="text" class="form-control" id="username" name="username" required>
                     </div>
                     <div class="mb-3">
-                        <label for="password" class="form-label" for="password">Password</label>
+                        <label for="password" class="form-label" for="password"><?= trans('login.password') ?></label>
                         <input type="password" class="form-control" id="password" name="password" required>
                     </div>
                     <div class="mb-3 form-check">
                         <input type="checkbox" class="form-check-input" id="remember" name="remember">
-                        <label class="form-check-label" for="remember">Ricordami (30 giorni)</label>
+                        <label class="form-check-label" for="remember"><?= trans('login.remember_me') ?></label>
                     </div>
                     <div class="d-grid">
-                        <button type="submit" class="btn btn-primary">Accedi</button>
+                        <button type="submit" class="btn btn-primary"><?= trans('general.login') ?></button>
                     </div>
                 </form>
 

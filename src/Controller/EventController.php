@@ -90,7 +90,7 @@ class EventController extends Controller
 
         $this->render('events/index', [
             'events' => $events,
-            'title' => function_exists('trans') ? trans('events.title') : 'Lista Eventi',
+            'title' => trans('events.title'),
             'manageableCategories' => $manageableCategories,
             'manageableIds' => $manageableIds
         ]);
@@ -121,7 +121,7 @@ class EventController extends Controller
         $isPublished = !empty($event['discord_event_id']);
         if (!$isPublished) {
             if (!user_can(SystemRole::ADMIN) && (int)$event['creator_id'] !== $user->id) {
-                $this->addFlash('danger', 'Questo evento non è ancora stato pubblicato ed è visibile solo al suo creatore o agli amministratori.');
+                $this->addFlash('danger', trans('events.messages.not_published_view'));
                 $this->redirect('/events');
                 return;
             }
@@ -159,12 +159,12 @@ class EventController extends Controller
     public function signup(): void
     {
         if (!isset($_SESSION['user_id'])) {
-            $this->jsonResponse(['error' => 'Unauthorized'], 401);
+            $this->jsonResponse(['error' => trans('events.messages.unauthorized')], 401);
             return;
         }
         $user = $this->userService->find((int)$_SESSION['user_id']);
         if (!$user) {
-            $this->jsonResponse(['error' => 'Unauthorized'], 401);
+            $this->jsonResponse(['error' => trans('events.messages.unauthorized')], 401);
             return;
         }
 
@@ -175,7 +175,7 @@ class EventController extends Controller
             $this->eventService->signupUser($eventId, $user->id, $status);
             $this->jsonResponse(['success' => true]);
         } else {
-            $this->jsonResponse(['error' => 'Invalid data'], 400);
+            $this->jsonResponse(['error' => trans('events.messages.invalid_data')], 400);
         }
     }
 
@@ -188,7 +188,7 @@ class EventController extends Controller
         
         $categories = $this->getManageableCategories($user);
         if (empty($categories)) {
-            $this->addFlash('danger', 'Non hai i permessi per creare eventi.');
+            $this->addFlash('danger', trans('events.messages.no_create_permission'));
             $this->redirect('/events');
             return;
         }
@@ -197,7 +197,7 @@ class EventController extends Controller
         $locations = $uexService->getLocations();
 
         $this->render('events/form', [
-            'pageTitle' => trans('admin.create_event') ?? 'Crea Evento',
+            'pageTitle' => trans('events.create_event'),
             'categories' => $categories,
             'locations' => $locations
         ]);
@@ -214,7 +214,7 @@ class EventController extends Controller
             $data = $_POST;
 
             if (!in_array($data['category'], $manageableIds)) {
-                $this->addFlash('danger', 'Non hai i permessi per gestire questa categoria.');
+                $this->addFlash('danger', trans('events.messages.no_manage_category_permission'));
                 $this->redirect('/events');
                 return;
             }
@@ -253,11 +253,11 @@ class EventController extends Controller
 
             try {
                 $newId = $this->eventService->createEvent($data, $user->id);
-                $this->addFlash('success', 'Evento creato con successo. Attendere sincronizzazione bot.');
+                $this->addFlash('success', trans('events.messages.created_success'));
                 $this->redirect('/events/show?id=' . $newId);
                 return;
             } catch (\Exception $e) {
-                $this->addFlash('danger', 'Errore: ' . $e->getMessage());
+                $this->addFlash('danger', trans('events.messages.error', ['msg' => $e->getMessage()]));
             }
 
             $this->redirect('/events');
@@ -272,7 +272,7 @@ class EventController extends Controller
         $event = $this->eventService->getEventById($id);
 
         if (!$event) {
-            $this->addFlash('danger', 'Evento non trovato.');
+            $this->addFlash('danger', trans('events.messages.not_found'));
             $this->redirect('/events');
             return;
         }
@@ -282,13 +282,13 @@ class EventController extends Controller
         $manageableIds = array_map(fn($cat) => $cat->id, $categories);
 
         if (!in_array($event['category'], $manageableIds)) {
-            $this->addFlash('danger', 'Accesso negato a questo evento.');
+            $this->addFlash('danger', trans('events.messages.access_denied_event'));
             $this->redirect('/events');
             return;
         }
 
         if (!user_can(SystemRole::ADMIN) && (int)$event['creator_id'] !== $user->id) {
-            $this->addFlash('danger', 'Non hai i permessi per modificare questo evento (solo il creatore o un amministratore possono farlo).');
+            $this->addFlash('danger', trans('events.messages.no_edit_permission'));
             $this->redirect('/events');
             return;
         }
@@ -297,7 +297,7 @@ class EventController extends Controller
         $locations = $uexService->getLocations();
 
         $this->render('events/form', [
-            'pageTitle' => trans('admin.edit_event') ?? 'Modifica Evento',
+            'pageTitle' => trans('events.edit_event'),
             'categories' => $categories,
             'locations' => $locations,
             'event' => $event
@@ -323,19 +323,19 @@ class EventController extends Controller
 
             // Check old category
             if (!in_array($event['category'], $manageableIds)) {
-                $this->addFlash('danger', 'Non hai i permessi per gestire questo evento.');
+                $this->addFlash('danger', trans('events.messages.no_manage_event_permission'));
                 $this->redirect('/events');
                 return;
             }
             // Check new category
             if (!in_array($data['category'], $manageableIds)) {
-                $this->addFlash('danger', 'Non hai i permessi per spostare l\'evento in questa categoria.');
+                $this->addFlash('danger', trans('events.messages.no_move_category_permission'));
                 $this->redirect('/events');
                 return;
             }
 
             if (!user_can(SystemRole::ADMIN) && (int)$event['creator_id'] !== $user->id) {
-                $this->addFlash('danger', 'Non hai i permessi per modificare questo evento (solo il creatore o un amministratore possono farlo).');
+                $this->addFlash('danger', trans('events.messages.no_edit_permission'));
                 $this->redirect('/events');
                 return;
             }
@@ -370,11 +370,11 @@ class EventController extends Controller
 
             try {
                 $this->eventService->updateEvent($id, $data);
-                $this->addFlash('success', 'Evento aggiornato con successo. Attendere sincronizzazione bot.');
+                $this->addFlash('success', trans('events.messages.updated_success'));
                 $this->redirect('/events/show?id=' . $id);
                 return;
             } catch (\Exception $e) {
-                $this->addFlash('danger', 'Errore: ' . $e->getMessage());
+                $this->addFlash('danger', trans('events.messages.error', ['msg' => $e->getMessage()]));
             }
 
             $this->redirect('/events');
@@ -399,22 +399,22 @@ class EventController extends Controller
             $manageableIds = array_map(fn($cat) => $cat->id, $this->getManageableCategories($user));
 
             if (!in_array($event['category'], $manageableIds)) {
-                $this->addFlash('danger', 'Non hai i permessi per eliminare questo evento.');
+                $this->addFlash('danger', trans('events.messages.no_delete_permission'));
                 $this->redirect('/events');
                 return;
             }
 
             if (!user_can(SystemRole::ADMIN) && (int)$event['creator_id'] !== $user->id) {
-                $this->addFlash('danger', 'Non hai i permessi per eliminare questo evento (solo il creatore o un amministratore possono farlo).');
+                $this->addFlash('danger', trans('events.messages.no_delete_creator_permission'));
                 $this->redirect('/events');
                 return;
             }
 
             try {
                 $this->eventService->deleteEvent($id);
-                $this->addFlash('success', 'Evento eliminato con successo. Attendere sincronizzazione bot.');
+                $this->addFlash('success', trans('events.messages.deleted_success'));
             } catch (\Exception $e) {
-                $this->addFlash('danger', 'Errore: ' . $e->getMessage());
+                $this->addFlash('danger', trans('events.messages.error', ['msg' => $e->getMessage()]));
             }
 
             $this->redirect('/events');
@@ -424,7 +424,7 @@ class EventController extends Controller
     public function publish(): void
     {
         if (!isset($_SESSION['user_id'])) {
-            $this->addFlash('danger', 'Non autorizzato');
+            $this->addFlash('danger', trans('events.messages.unauthorized'));
             $this->redirect('/login');
             return;
         }
@@ -434,7 +434,7 @@ class EventController extends Controller
             $event = $this->eventService->getEventById($id);
 
             if (!$event) {
-                $this->addFlash('danger', 'Evento non trovato');
+                $this->addFlash('danger', trans('events.messages.not_found'));
                 $this->redirect('/events');
                 return;
             }
@@ -444,26 +444,26 @@ class EventController extends Controller
             $manageableIds = array_map(fn($cat) => $cat->id, $this->getManageableCategories($user));
 
             if (!in_array($event['category'], $manageableIds)) {
-                $this->addFlash('danger', 'Non hai i permessi per gestire questa categoria.');
+                $this->addFlash('danger', trans('events.messages.no_manage_category_permission'));
                 $this->redirect('/events');
                 return;
             }
 
             if (!user_can(SystemRole::ADMIN) && (int)$event['creator_id'] !== $user->id) {
-                $this->addFlash('danger', 'Non hai i permessi per pubblicare questo evento (solo il creatore o un amministratore possono farlo).');
+                $this->addFlash('danger', trans('events.messages.no_publish_permission'));
                 $this->redirect('/events');
                 return;
             }
 
             try {
                 $this->eventService->publishEventToDiscord($id);
-                $this->addFlash('success', 'Evento pubblicato con successo su Discord!');
+                $this->addFlash('success', trans('events.messages.published_success'));
             } catch (\Exception $e) {
-                $this->addFlash('danger', 'Errore: ' . $e->getMessage());
+                $this->addFlash('danger', trans('events.messages.error', ['msg' => $e->getMessage()]));
             }
             $this->redirect('/events/show?id=' . $id);
         } else {
-            $this->addFlash('danger', 'Richiesta non valida');
+            $this->addFlash('danger', trans('events.messages.invalid_request'));
             $this->redirect('/events');
         }
     }

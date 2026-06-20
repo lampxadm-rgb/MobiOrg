@@ -220,7 +220,7 @@ class UexService
         $describe_rows = $stmt_cols->fetchAll(PDO::FETCH_ASSOC);
         
         if (!$describe_rows) {
-            throw new Exception("Tabella $table non trovata nel DB.");
+            throw new Exception(trans('admin_uex.table_not_found', ['table' => $table]));
         }
 
         $db_columns = [];

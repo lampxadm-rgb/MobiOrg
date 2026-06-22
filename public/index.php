@@ -350,6 +350,14 @@ try {
         $controller = new \App\Controller\AssetController();
         $controller->shared();
 
+    } elseif ($requestUri === '/assets/org') {
+        $controller = new \App\Controller\AssetController();
+        $controller->orgView();
+
+    } elseif ($requestUri === '/assets/price') {
+        $controller = new \App\Controller\AssetController();
+        $controller->priceEdit();
+
     } elseif (preg_match('#^/assets/(storekeeper|banker|captain|merchant)$#', $requestUri, $matches)) {
         $controller = new \App\Controller\AssetController();
         $controller->roleView($matches[1]);

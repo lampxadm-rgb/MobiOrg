@@ -709,6 +709,14 @@ return [
     'personal_title' => 'Hangar Personale',
     'role_hangar' => 'Hangar :role',
     'all_assets' => 'Tutti gli Asset',
+    'org_warehouse' => 'Magazzino Org',
+    'banker_warehouse' => 'Magazzino Banker',
+    'storekeeper_warehouse' => 'Magazzino Storekeeper',
+    'price_auec' => 'Prezzo (aUEC)',
+    'price_credits' => 'Prezzo (Crediti)',
+    'configure_price' => 'Configura Prezzo',
+    'price_hint' => 'Imposta 0 per richiedere all\'owner dell\'asset di fornire un prezzo.',
+    'owner' => 'Proprietario',
     'messages' => 
     [
       'added' => 'Asset aggiunto con successo.',
@@ -716,6 +724,7 @@ return [
       'updated' => 'Asset aggiornato con successo.',
       'deleted' => 'Asset eliminato con successo.',
       'donation_submitted' => 'Donazione inviata. Un membro systemrole la reclamerà a breve.',
+      'price_updated' => 'Prezzo aggiornato con successo.',
     ],
     'errors' => 
     [
@@ -769,6 +778,7 @@ return [
       'quantity_positive' => 'La quantità deve essere positiva.',
       'not_shared_request' => 'Non è una richiesta di condivisione.',
       'unknown_action' => 'Azione asset sconosciuta: :action',
+      'price_update_failed' => 'Impossibile aggiornare il prezzo: :message',
     ],
   ],
   'common' =>

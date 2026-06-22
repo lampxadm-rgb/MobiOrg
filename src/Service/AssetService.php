@@ -14,6 +14,7 @@ use App\Enum\OperationType;
 use App\Enum\SystemRole;
 use App\Model\Asset;
 use App\Model\AssetLog;
+use App\Model\AssetPrice;
 
 class AssetService
 {
@@ -1471,6 +1472,72 @@ class AssetService
         $stmt->bindValue(':roleContext', $roleContext);
         $stmt->execute();
         return array_map(fn($row) => new Asset($row), $stmt->fetchAll(\PDO::FETCH_ASSOC));
+    }
+
+    /**
+     * Get price for a specific asset from asset_price table.
+     * Returns a default AssetPrice (0 auec, 0 credits) if no price is configured yet.
+     * @return AssetPrice
+     */
+    public function getAssetPriceForAsset(AssetType $type, int $referenceId): AssetPrice
+    {
+        $sql = "SELECT * FROM asset_price WHERE type = :type AND reference_id = :referenceId";
+        $stmt = $this->db->prepare($sql);
+        $stmt->bindValue(':type', $type->value);
+        $stmt->bindValue(':referenceId', $referenceId, \PDO::PARAM_INT);
+        $stmt->execute();
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if (!$row) {
+            // No price configured yet — return default of 0 (owner should provide a price)
+            return new AssetPrice([
+                'id' => 0,
+                'type' => $type->value,
+                'reference_id' => $referenceId,
+                'auec' => 0,
+                'credits' => 0,
+            ]);
+        }
+        return new AssetPrice($row);
+    }
+
+    /**
+     * Get all asset prices, indexed by "{type}_{referenceId}".
+     * Assets without a configured price are not included; callers should
+     * treat a missing key as a default of 0 for both auec and credits.
+     * @return array<string, AssetPrice>
+     */
+    /**
+     * Insert or update a price for a given asset reference (Item/Commodity).
+     * Uses UPSERT (ON CONFLICT) on the unique (type, reference_id) constraint.
+     */
+    public function upsertAssetPrice(AssetType $type, int $referenceId, ?int $auec, ?int $credits): AssetPrice
+    {
+        $sql = "INSERT INTO asset_price (type, reference_id, auec, credits)
+                VALUES (:type, :referenceId, :auec, :credits)
+                ON CONFLICT (type, reference_id)
+                DO UPDATE SET auec = EXCLUDED.auec, credits = EXCLUDED.credits
+                RETURNING *";
+        $stmt = $this->db->prepare($sql);
+        $stmt->bindValue(':type', $type->value);
+        $stmt->bindValue(':referenceId', $referenceId, \PDO::PARAM_INT);
+        $stmt->bindValue(':auec', $auec, $auec === null ? \PDO::PARAM_NULL : \PDO::PARAM_INT);
+        $stmt->bindValue(':credits', $credits, $credits === null ? \PDO::PARAM_NULL : \PDO::PARAM_INT);
+        $stmt->execute();
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        return new AssetPrice($row);
+    }
+
+    public function getAllAssetPrices(): array
+    {
+        $sql = "SELECT * FROM asset_price";
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute();
+        $prices = [];
+        foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $price = new AssetPrice($row);
+            $prices[$price->type->value . '_' . $price->reference_id] = $price;
+        }
+        return $prices;
     }
 
     /**

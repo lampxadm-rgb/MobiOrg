@@ -181,6 +181,33 @@ class AssetController extends Controller
         ]);
     }
 
+    /**
+     * Org Warehouse view: read-only browse of all BANKER and STOREKEEPER assets.
+     * Accessible to ALL authenticated users regardless of role.
+     */
+    public function orgView(): void
+    {
+        $this->requireAuth();
+        $user = clone $this->authService->getCurrentUser();
+        $includeEmpty = isset($_GET['include_empty']) && $_GET['include_empty'] === '1';
+
+        $bankerAssets = $this->assetService->getAssetsForRoleContext(SystemRole::BANKER->value, $includeEmpty);
+        $bankerAssets = $this->populateAssetReferences($bankerAssets);
+
+        $storekeeperAssets = $this->assetService->getAssetsForRoleContext(SystemRole::STOREKEEPER->value, $includeEmpty);
+        $storekeeperAssets = $this->populateAssetReferences($storekeeperAssets);
+
+        $prices = $this->assetService->getAllAssetPrices();
+
+        $this->render('assets/org_view', [
+            'user'               => $user,
+            'bankerAssets'       => $bankerAssets,
+            'storekeeperAssets'  => $storekeeperAssets,
+            'prices'             => $prices,
+            'includeEmpty'       => $includeEmpty,
+        ]);
+    }
+
     public function add()
     {
         $this->requireAuth();
@@ -704,6 +731,53 @@ class AssetController extends Controller
 
         $asset = $this->populateAssetReferences([$asset])[0];
         $this->renderPartial('assets/_donate_modal', ['asset' => $asset]);
+    }
+
+    /**
+     * Configure/edit price for an asset reference (Item/Commodity).
+     * GET: renders modal partial. POST: upserts price via AssetService.
+     * Only accessible by BANKER role.
+     */
+    public function priceEdit(): void
+    {
+        $this->requireAuth();
+        if (!user_can(SystemRole::BANKER)) {
+            echo "<div class='alert alert-danger'>" . trans('assets.errors.unauthorized') . "</div>";
+            return;
+        }
+
+        $assetId = (int)($_REQUEST['id'] ?? 0);
+        $asset = $this->assetService->getAssetById($assetId);
+        if (!$asset) {
+            echo "<div class='alert alert-danger'>" . trans('assets.errors.not_found') . "</div>";
+            return;
+        }
+
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            // Show modal — fetch current price if exists
+            $currentPrice = $this->assetService->getAssetPriceForAsset($asset->asset_type, $asset->reference_id);
+            // Populate references so the asset name is available in the modal
+            $assets = $this->populateAssetReferences([$asset]);
+            $asset = $assets[0];
+            $this->renderPartial('assets/_price_modal', [
+                'asset' => $asset,
+                'currentPrice' => $currentPrice,
+            ]);
+            return;
+        }
+
+        // POST: save price
+        $this->requireCsrfValid();
+        $auec = isset($_POST['auec']) && $_POST['auec'] !== '' ? (int)$_POST['auec'] : null;
+        $credits = isset($_POST['credits']) && $_POST['credits'] !== '' ? (int)$_POST['credits'] : null;
+
+        try {
+            $this->assetService->upsertAssetPrice($asset->asset_type, $asset->reference_id, $auec, $credits);
+            $this->addFlash('success', trans('assets.messages.price_updated'));
+        } catch (\Exception $e) {
+            $this->addFlash('danger', trans('assets.errors.price_update_failed', ['message' => $e->getMessage()]));
+        }
+        $this->redirect('/assets/banker');
     }
 
     public function operation(?string $roleContext = null)

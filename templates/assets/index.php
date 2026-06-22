@@ -25,19 +25,18 @@ $asset_add_url = '/assets/add';
             </a>
         </div>
 
-        <!-- Requests 
+        <!-- Org Warehouse (All authenticated users) -->
         <div class="col-6 col-md-4 col-lg-2">
-            <a href="/assets/requests" class="card h-100 text-decoration-none text-dark shadow-sm admin-card">
+            <a href="/assets/org" class="card h-100 text-decoration-none text-dark shadow-sm admin-card border-primary">
                 <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
-                    <div class="mb-lg-3 mb-sm-2 text-info">
-                        <i class="bi bi-bell-fill" style="font-size: 2.5rem;"></i>
+                    <div class="mb-lg-3 mb-sm-2 text-primary">
+                        <i class="bi bi-shop" style="font-size: 2.5rem;"></i>
                     </div>
-                    <h6 class="card-title text-info fw-bold mb-lg-2 mb-sm-1">Requests</h6>
+                    <h6 class="card-title text-primary fw-bold mb-lg-2 mb-sm-1"><?= trans('assets.org_warehouse') ?></h6>
                 </div>
             </a>
-        </div> -->
+        </div>
 
-        
         <?php if (user_can(SystemRole::ADMIN)): ?>
         <div class="col-6 col-md-4 col-lg-2">
             <a href="/assets/admin" class="card h-100 text-decoration-none text-dark shadow-sm admin-card border-primary">

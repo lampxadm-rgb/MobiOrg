@@ -1,0 +1,138 @@
+<?php
+/**
+ * @var App\Model\User|null $user
+ * @var array $bankerAssets       Array of Asset objects (role_context = banker)
+ * @var array $storekeeperAssets  Array of Asset objects (role_context = storekeeper)
+ * @var array $prices             Array<string, AssetPrice> indexed by "{type}_{referenceId}"
+ * @var bool $includeEmpty
+ */
+use App\Enum\AssetStatus;
+use App\Enum\AssetType;
+use App\Enum\SystemRole;
+use App\Model\AssetPrice;
+
+$includeEmpty = $includeEmpty ?? false;
+$prices = $prices ?? [];
+?>
+<div class="container-fluid p-0">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <a href="/assets" class="btn btn-outline-secondary me-2"><i class="bi bi-arrow-left"></i> <?= trans('general.back') ?></a>
+            <h2 class="text-primary m-0 d-inline-block align-middle"><i class="bi bi-shop me-2"></i><?= trans('assets.org_warehouse') ?></h2>
+        </div>
+    </div>
+
+    <!-- Bootstrap 5 Nav Tabs -->
+    <ul class="nav nav-tabs mb-3" id="orgWarehouseTabs" role="tablist">
+        <li class="nav-item" role="presentation">
+            <button class="nav-link active" id="banker-tab" data-bs-toggle="tab" data-bs-target="#banker-pane" type="button" role="tab" aria-controls="banker-pane" aria-selected="true">
+                <i class="bi bi-briefcase-fill me-1"></i><?= trans('assets.banker_warehouse') ?>
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link" id="storekeeper-tab" data-bs-toggle="tab" data-bs-target="#storekeeper-pane" type="button" role="tab" aria-controls="storekeeper-pane" aria-selected="false">
+                <i class="bi bi-box2-fill me-1"></i><?= trans('assets.storekeeper_warehouse') ?>
+            </button>
+        </li>
+    </ul>
+
+    <div class="tab-content" id="orgWarehouseTabsContent">
+        <!-- BANKER Tab -->
+        <div class="tab-pane fade show active" id="banker-pane" role="tabpanel" aria-labelledby="banker-tab" tabindex="0">
+            <div class="card shadow-sm border-0 mb-4">
+                <div class="card-header">
+                    <h5 class="mb-0 text-primary fw-bold"><i class="bi bi-briefcase-fill me-2"></i><?= trans('assets.banker_warehouse') ?></h5>
+                </div>
+                <div class="card-body p-0">
+                    <?php if (empty($bankerAssets)): ?>
+                        <p class="text-muted mb-0 p-3"><?= trans('assets.no_operations') ?></p>
+                    <?php else: ?>
+                        <div class="table-responsive">
+                            <table class="table table-hover align-middle mb-0">
+                                <thead>
+                                    <tr>
+                                        <th><?= trans('assets.asset') ?></th>
+                                        <th><?= trans('common.type') ?></th>
+                                        <th><?= trans('assets.quantity') ?></th>
+                                        <th><?= trans('assets.status') ?></th>
+                                        <th><?= trans('assets.owner') ?></th>
+                                        <th><?= trans('assets.price_auec') ?></th>
+                                        <th><?= trans('assets.price_credits') ?></th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <?php foreach ($bankerAssets as $asset): ?>
+                                        <?php
+                                            $priceKey = $asset->asset_type->value . '_' . $asset->reference_id;
+                                            $price = $prices[$priceKey] ?? null;
+                                            $auec = $price ? (int)$price->auec : 0;
+                                            $credits = $price ? (int)$price->credits : 0;
+                                        ?>
+                                        <tr class="<?= ($asset->status ?? '') === AssetStatus::EMPTY->value ? 'table-secondary opacity-75' : '' ?>">
+                                            <td class="fw-bold">
+                                                <?= htmlspecialchars($asset->name ?? trans('assets.unknown')) ?>
+                                                <?php if (($asset->status ?? '') === AssetStatus::EMPTY->value): ?>
+                                                    <span class="badge bg-secondary ms-1"><?= htmlspecialchars(AssetStatus::EMPTY->label()) ?></span>
+                                                <?php endif; ?>
+                                            </td>
+                                            <td><span class="badge bg-primary text-white"><?= htmlspecialchars($asset->asset_type->value) ?></span></td>
+                                            <td><?= htmlspecialchars((string)$asset->quantity) ?></td>
+                                            <td><?= htmlspecialchars($asset->status ?? '—') ?></td>
+                                            <td><?= htmlspecialchars($asset->owner_username ?? '—') ?></td>
+                                            <td><?= htmlspecialchars(number_format($auec, 0, ',', '.')) ?></td>
+                                            <td><?= htmlspecialchars(number_format($credits, 0, ',', '.')) ?></td>
+                                        </tr>
+                                    <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                        </div>
+                    <?php endif; ?>
+                </div>
+            </div>
+        </div>
+
+        <!-- STOREKEEPER Tab -->
+        <div class="tab-pane fade" id="storekeeper-pane" role="tabpanel" aria-labelledby="storekeeper-tab" tabindex="0">
+            <div class="card shadow-sm border-0 mb-4">
+                <div class="card-header">
+                    <h5 class="mb-0 text-primary fw-bold"><i class="bi bi-box2-fill me-2"></i><?= trans('assets.storekeeper_warehouse') ?></h5>
+                </div>
+                <div class="card-body p-0">
+                    <?php if (empty($storekeeperAssets)): ?>
+                        <p class="text-muted mb-0 p-3"><?= trans('assets.no_operations') ?></p>
+                    <?php else: ?>
+                        <div class="table-responsive">
+                            <table class="table table-hover align-middle mb-0">
+                                <thead>
+                                    <tr>
+                                        <th><?= trans('assets.asset') ?></th>
+                                        <th><?= trans('common.type') ?></th>
+                                        <th><?= trans('assets.quantity') ?></th>
+                                        <th><?= trans('assets.status') ?></th>
+                                        <th><?= trans('assets.owner') ?></th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <?php foreach ($storekeeperAssets as $asset): ?>
+                                        <tr class="<?= ($asset->status ?? '') === AssetStatus::EMPTY->value ? 'table-secondary opacity-75' : '' ?>">
+                                            <td class="fw-bold">
+                                                <?= htmlspecialchars($asset->name ?? trans('assets.unknown')) ?>
+                                                <?php if (($asset->status ?? '') === AssetStatus::EMPTY->value): ?>
+                                                    <span class="badge bg-secondary ms-1"><?= htmlspecialchars(AssetStatus::EMPTY->label()) ?></span>
+                                                <?php endif; ?>
+                                            </td>
+                                            <td><span class="badge bg-primary text-white"><?= htmlspecialchars($asset->asset_type->value) ?></span></td>
+                                            <td><?= htmlspecialchars((string)$asset->quantity) ?></td>
+                                            <td><?= htmlspecialchars($asset->status ?? '—') ?></td>
+                                            <td><?= htmlspecialchars($asset->owner_username ?? '—') ?></td>
+                                        </tr>
+                                    <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                        </div>
+                    <?php endif; ?>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

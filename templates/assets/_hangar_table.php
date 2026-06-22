@@ -2,6 +2,8 @@
 /**
  * @var array $assetsData
  */
+use App\Enum\SystemRole;
+
 $_hangarRoleCtx = $assetsData['role_context'] ?? null;
 $_historyBase   = $_hangarRoleCtx
     ? '/assets/' . $_hangarRoleCtx . '/history'
@@ -65,6 +67,11 @@ $_historyBase   = $_hangarRoleCtx
                                     <a href="<?= $_historyBase ?>?id=<?= $asset->id ?>" class="btn btn-sm btn-outline-info text-dark" title="Dettagli / Gestisci">
                                         <i class="bi bi-gear-fill me-1"></i> Dettagli
                                     </a>
+                                    <?php if ($_hangarRoleCtx === SystemRole::BANKER->value): ?>
+                                    <button class="btn btn-sm btn-outline-warning ms-1" hx-get="/assets/price?id=<?= $asset->id ?>" hx-target="#modal-container" title="<?= trans('assets.configure_price') ?>">
+                                        <i class="bi bi-tag-fill me-1"></i> <?= trans('assets.configure_price') ?>
+                                    </button>
+                                    <?php endif; ?>
                                 </td>
                                 <?php elseif (!empty($isSquadView) && ($asset->status ?? '') !== 'EMPTY'): ?>
                                 <td class="text-end">

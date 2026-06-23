@@ -50,6 +50,75 @@ class AssetController extends Controller
         }
     }
 
+    /**
+     * Derive the return path for asset modals/actions from the current request.
+     *
+     * Priority:
+     *  1. Explicit `$_GET['from']` (passed by modal-opening buttons)
+     *  2. `$_POST['return_path']` (from a submitted form)
+     *  3. Parse the HTTP referer for a known /assets/{role} path
+     *  4. Parse the current REQUEST_URI for a known /assets/{role} path
+     *  5. Default to `/assets`
+     *
+     * The result is always validated to start with `/assets` to prevent open redirects.
+     */
+    private function deriveAssetReturnPath(): string
+    {
+        // 1. Explicit `from` query param (set by modal-opening buttons)
+        $candidate = trim((string)($_GET['from'] ?? ''));
+
+        // 2. POST return_path
+        if ($candidate === '') {
+            $candidate = trim((string)($_POST['return_path'] ?? ''));
+        }
+
+        // 3. Parse referer
+        if ($candidate === '') {
+            $candidate = $this->extractAssetsPath((string)($_SERVER['HTTP_REFERER'] ?? ''));
+        }
+
+        // 4. Parse current REQUEST_URI
+        if ($candidate === '') {
+            $candidate = $this->extractAssetsPath((string)($_SERVER['REQUEST_URI'] ?? ''));
+        }
+
+        // 5. Default
+        if ($candidate === '') {
+            $candidate = '/assets';
+        }
+
+        return $candidate;
+    }
+
+    /**
+     * Extract a valid /assets or /assets/{role} path from a URL.
+     * Returns '' if no valid assets path is found.
+     */
+    private function extractAssetsPath(string $url): string
+    {
+        if ($url === '') {
+            return '';
+        }
+        $path = parse_url($url, PHP_URL_PATH) ?: '';
+        if (preg_match('#^(/assets(?:/(?:admin|banker|captain|merchant|storekeeper|shared))?)($|/)#', $path, $m)) {
+            return $m[1];
+        }
+        return '';
+    }
+
+    /**
+     * Validate and sanitize a return path submitted via POST.
+     * Falls back to $default if invalid/missing.
+     */
+    private function resolveReturnPath(string $default = '/assets'): string
+    {
+        $returnPath = trim((string)($_POST['return_path'] ?? ''));
+        if ($returnPath === '' || !str_starts_with($returnPath, '/assets')) {
+            return $default;
+        }
+        return $returnPath;
+    }
+
     private function populateAssetReferences(array $assets): array
     {
         foreach ($assets as $asset) {
@@ -224,7 +293,8 @@ class AssetController extends Controller
                  'roleContext' => $roleContext,
                  'items' => $items,
                  'commodities' => $commodities,
-                 'locations' => $locations
+                 'locations' => $locations,
+                 'returnPath' => $this->deriveAssetReturnPath(),
              ]);
              return;
         }
@@ -278,7 +348,7 @@ class AssetController extends Controller
             $this->addFlash('danger', trans('assets.errors.add_failed', ['message' => $e->getMessage()]));
         }
 
-        $this->redirect('/assets');
+        $this->redirect($this->resolveReturnPath('/assets'));
     }
 
     public function request()
@@ -315,6 +385,7 @@ class AssetController extends Controller
                 $asset->reference_commodity = $this->uexService->getCommodityById($asset->reference_id);
             }
 
+            $returnPath = $this->deriveAssetReturnPath();
             require __DIR__ . '/../../templates/assets/_request_modal.php';
             return;
         }
@@ -346,7 +417,7 @@ class AssetController extends Controller
             $this->addFlash('danger', trans('assets.errors.request_failed', ['message' => $e->getMessage()]));
         }
 
-        $this->redirect($isSquadPost ? '/assets/captain' : '/assets');
+        $this->redirect($this->resolveReturnPath($isSquadPost ? '/assets/captain' : '/assets'));
     }
 
     public function transfer()
@@ -377,7 +448,8 @@ class AssetController extends Controller
             $this->renderPartial('assets/_transfer_modal', [
                 'asset' => $asset,
                 'users' => $users,
-                'roles' => $roles
+                'roles' => $roles,
+                'returnPath' => $this->deriveAssetReturnPath(),
             ]);
             return;
         }
@@ -426,7 +498,7 @@ class AssetController extends Controller
             $this->addFlash('danger', trans('assets.errors.transfer_failed', ['message' => $e->getMessage()]));
         }
 
-        $this->redirect('/assets');
+        $this->redirect($this->resolveReturnPath('/assets'));
     }
 
     public function toggleShare()
@@ -512,7 +584,16 @@ class AssetController extends Controller
             $historyBase = $asset->role_context
                 ? '/assets/' . $asset->role_context . '/history'
                 : '/assets/history';
-            return $this->redirect($historyBase . '?id=' . $assetId);
+            $defaultReturn = $historyBase . '?id=' . $assetId;
+            $resolvedReturn = $this->resolveReturnPath($defaultReturn);
+            // Ensure the return path always carries the asset id when it
+            // points to a history page. The submitted return_path may have
+            // been captured without the query string (older modals), which
+            // would cause history() to reject it with "invalid asset ID".
+            if (preg_match('#^/assets(?:/[a-z]+)?/history$#', parse_url($resolvedReturn, PHP_URL_PATH) ?: '') && !str_contains($resolvedReturn, 'id=')) {
+                $resolvedReturn .= (str_contains($resolvedReturn, '?') ? '&' : '?') . 'id=' . $assetId;
+            }
+            return $this->redirect($resolvedReturn);
         }
 
         $asset = $this->populateAssetReferences([$asset])[0];
@@ -520,7 +601,8 @@ class AssetController extends Controller
 
         $this->renderPartial('assets/_edit_modal', [
             'asset' => $asset,
-            'locations' => $locations
+            'locations' => $locations,
+            'returnPath' => $this->deriveAssetReturnPath(),
         ]);
     }
 
@@ -546,22 +628,29 @@ class AssetController extends Controller
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $this->requireCsrfValid();
             $roleCtxForRedirect = $asset->role_context ?: null;
+            $defaultRedirect = $roleCtxForRedirect ? '/assets/' . $roleCtxForRedirect : '/assets';
             try {
                 $this->assetService->deleteAsset($assetId, $user->id, SystemRole::ADMIN->value);
                 $this->addFlash('success', trans('assets.messages.deleted'));
-                return $this->redirect($roleCtxForRedirect ? '/assets/' . $roleCtxForRedirect : '/assets');
+                return $this->redirect($this->resolveReturnPath($defaultRedirect));
             } catch (\Exception $e) {
                 $this->addFlash('error', $e->getMessage());
                 $historyBase = $roleCtxForRedirect
                     ? '/assets/' . $roleCtxForRedirect . '/history'
                     : '/assets/history';
-                return $this->redirect($historyBase . '?id=' . $assetId);
+                $defaultReturn = $historyBase . '?id=' . $assetId;
+                $resolvedReturn = $this->resolveReturnPath($defaultReturn);
+                if (preg_match('#^/assets(?:/[a-z]+)?/history$#', parse_url($resolvedReturn, PHP_URL_PATH) ?: '') && !str_contains($resolvedReturn, 'id=')) {
+                    $resolvedReturn .= (str_contains($resolvedReturn, '?') ? '&' : '?') . 'id=' . $assetId;
+                }
+                return $this->redirect($resolvedReturn);
             }
         }
 
         $asset = $this->populateAssetReferences([$asset])[0];
         $this->renderPartial('assets/_delete_modal', [
-            'asset' => $asset
+            'asset' => $asset,
+            'returnPath' => $this->deriveAssetReturnPath(),
         ]);
     }
 
@@ -726,11 +815,14 @@ class AssetController extends Controller
             } catch (\Exception $e) {
                 $this->addFlash('danger', trans('assets.errors.donation_failed', ['message' => $e->getMessage()]));
             }
-            return $this->redirect('/assets/history?id=' . $assetId);
+            return $this->redirect($this->resolveReturnPath('/assets/history?id=' . $assetId));
         }
 
         $asset = $this->populateAssetReferences([$asset])[0];
-        $this->renderPartial('assets/_donate_modal', ['asset' => $asset]);
+        $this->renderPartial('assets/_donate_modal', [
+            'asset' => $asset,
+            'returnPath' => $this->deriveAssetReturnPath(),
+        ]);
     }
 
     /**
@@ -762,6 +854,7 @@ class AssetController extends Controller
             $this->renderPartial('assets/_price_modal', [
                 'asset' => $asset,
                 'currentPrice' => $currentPrice,
+                'returnPath' => $this->deriveAssetReturnPath(),
             ]);
             return;
         }
@@ -770,14 +863,19 @@ class AssetController extends Controller
         $this->requireCsrfValid();
         $auec = isset($_POST['auec']) && $_POST['auec'] !== '' ? (int)$_POST['auec'] : null;
         $credits = isset($_POST['credits']) && $_POST['credits'] !== '' ? (int)$_POST['credits'] : null;
+        $paymentMethod = $_POST['payment_method'] ?? 'none';
+        $allowedMethods = ['auec', 'credits', 'both', 'none'];
+        if (!in_array($paymentMethod, $allowedMethods, true)) {
+            $paymentMethod = 'none';
+        }
 
         try {
-            $this->assetService->upsertAssetPrice($asset->asset_type, $asset->reference_id, $auec, $credits);
+            $this->assetService->upsertAssetPrice($asset->asset_type, $asset->reference_id, $auec, $credits, $paymentMethod);
             $this->addFlash('success', trans('assets.messages.price_updated'));
         } catch (\Exception $e) {
             $this->addFlash('danger', trans('assets.errors.price_update_failed', ['message' => $e->getMessage()]));
         }
-        $this->redirect('/assets/banker');
+        $this->redirect($this->resolveReturnPath('/assets/banker'));
     }
 
     /**
@@ -812,6 +910,7 @@ class AssetController extends Controller
 
             $price = $this->assetService->getAssetPriceForAsset($asset->asset_type, $asset->reference_id);
 
+            $returnPath = $this->deriveAssetReturnPath();
             require __DIR__ . '/../../templates/assets/_purchase_modal.php';
             return;
         }
@@ -821,8 +920,8 @@ class AssetController extends Controller
         $assetId = (int)($_POST['asset_id'] ?? 0);
         $quantity = (float)($_POST['quantity'] ?? 1);
         $notes = trim($_POST['notes'] ?? '');
-        $payWithCredits = isset($_POST['pay_credits']);
-        $payWithAuec = isset($_POST['pay_auec']);
+        $payWithCredits = isset($_POST['pay_credits']) || ($_POST['payment_choice'] ?? '') === 'credits';
+        $payWithAuec = isset($_POST['pay_auec']) || ($_POST['payment_choice'] ?? '') === 'auec';
         $requesterRoleContext = $_POST['role_context'] ?? null;
         if ($requesterRoleContext === '') {
             $requesterRoleContext = null;
@@ -831,6 +930,46 @@ class AssetController extends Controller
         $asset = $this->assetService->getAssetById($assetId);
         if ($asset && $asset->asset_type === AssetType::ITEM) {
             $quantity = (float)floor($quantity);
+        }
+
+        // Enforce payment_method rules from the configured price
+        if ($asset) {
+            $price = $this->assetService->getAssetPriceForAsset($asset->asset_type, $asset->reference_id);
+            $paymentMethod = $price->payment_method ?? 'none';
+
+            if ($paymentMethod === 'auec') {
+                if (!$payWithAuec) {
+                    $this->addFlash('danger', trans('assets.errors.payment_method_auec_only'));
+                    $this->redirect($this->resolveReturnPath('/assets/shared'));
+                    return;
+                }
+                $payWithCredits = false;
+            } elseif ($paymentMethod === 'credits') {
+                if (!$payWithCredits) {
+                    $this->addFlash('danger', trans('assets.errors.payment_method_credits_only'));
+                    $this->redirect($this->resolveReturnPath('/assets/shared'));
+                    return;
+                }
+                $payWithAuec = false;
+            } elseif ($paymentMethod === 'both') {
+                if (!$payWithCredits || !$payWithAuec) {
+                    $this->addFlash('danger', trans('assets.errors.payment_method_requires_both'));
+                    $this->redirect($this->resolveReturnPath('/assets/shared'));
+                    return;
+                }
+            } else {
+                // 'none' — exactly one payment method required (not both)
+                if ($payWithCredits && $payWithAuec) {
+                    $this->addFlash('danger', trans('assets.errors.payment_method_only_one'));
+                    $this->redirect($this->resolveReturnPath('/assets/shared'));
+                    return;
+                }
+                if (!$payWithCredits && !$payWithAuec) {
+                    $this->addFlash('danger', trans('assets.errors.invalid_payment_method'));
+                    $this->redirect($this->resolveReturnPath('/assets/shared'));
+                    return;
+                }
+            }
         }
 
         try {
@@ -848,7 +987,7 @@ class AssetController extends Controller
             $this->addFlash('danger', trans('assets.errors.request_failed', ['message' => $e->getMessage()]));
         }
 
-        $this->redirect('/assets/shared');
+        $this->redirect($this->resolveReturnPath('/assets/shared'));
     }
 
     public function operation(?string $roleContext = null)

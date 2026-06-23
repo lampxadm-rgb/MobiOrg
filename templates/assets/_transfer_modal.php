@@ -17,6 +17,7 @@ use App\Enum\SystemRole;
             <form method="POST" action="/assets/transfer">
                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                 <input type="hidden" name="asset_id" value="<?= $asset->id ?>">
+                <input type="hidden" name="return_path" value="<?= htmlspecialchars($returnPath ?? '') ?>">
                 
                 <div class="modal-body">
                     <p class="mb-3">

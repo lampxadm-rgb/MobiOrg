@@ -280,7 +280,8 @@ class AssetService
                     $creditCost,
                     \App\Enum\CreditSourceType::ASSET_PURCHASE->value,
                     $operationId,
-                    trans('credits.asset_purchase_note', ['quantity' => $quantity, 'asset' => $asset->name ?? ''])
+                    trans('credits.asset_purchase_note', ['quantity' => $quantity, 'asset' => $asset->name ?? '']),
+                    $operationId
                 );
             }
 
@@ -1120,6 +1121,18 @@ class AssetService
     }
 
     /**
+     * Check whether the asset workflow for an operation has reached COMPLETED state.
+     *
+     * Used by OperationService to determine if Phase 3 (receipt confirmation)
+     * has been completed before finalising the operation in Phase 4.
+     */
+    public function isAssetWorkflowCompleted(int $operationId): bool
+    {
+        $latest = $this->getLatestWorkflowLog($operationId);
+        return $latest !== null && $latest['status'] === AssetStatus::COMPLETED->value;
+    }
+
+    /**
      * Get the first (original) workflow log for an operation and request_type.
      * @return array<string, mixed>|null
      */
@@ -1588,6 +1601,7 @@ class AssetService
                 'reference_id' => $referenceId,
                 'auec' => 0,
                 'credits' => 0,
+                'payment_method' => 'none',
             ]);
         }
         return new AssetPrice($row);
@@ -1603,18 +1617,19 @@ class AssetService
      * Insert or update a price for a given asset reference (Item/Commodity).
      * Uses UPSERT (ON CONFLICT) on the unique (type, reference_id) constraint.
      */
-    public function upsertAssetPrice(AssetType $type, int $referenceId, ?int $auec, ?int $credits): AssetPrice
+    public function upsertAssetPrice(AssetType $type, int $referenceId, ?int $auec, ?int $credits, string $paymentMethod = 'none'): AssetPrice
     {
-        $sql = "INSERT INTO asset_price (type, reference_id, auec, credits)
-                VALUES (:type, :referenceId, :auec, :credits)
+        $sql = "INSERT INTO asset_price (type, reference_id, auec, credits, payment_method)
+                VALUES (:type, :referenceId, :auec, :credits, :paymentMethod)
                 ON CONFLICT (type, reference_id)
-                DO UPDATE SET auec = EXCLUDED.auec, credits = EXCLUDED.credits
+                DO UPDATE SET auec = EXCLUDED.auec, credits = EXCLUDED.credits, payment_method = EXCLUDED.payment_method
                 RETURNING *";
         $stmt = $this->db->prepare($sql);
         $stmt->bindValue(':type', $type->value);
         $stmt->bindValue(':referenceId', $referenceId, \PDO::PARAM_INT);
         $stmt->bindValue(':auec', $auec, $auec === null ? \PDO::PARAM_NULL : \PDO::PARAM_INT);
         $stmt->bindValue(':credits', $credits, $credits === null ? \PDO::PARAM_NULL : \PDO::PARAM_INT);
+        $stmt->bindValue(':paymentMethod', $paymentMethod, \PDO::PARAM_STR);
         $stmt->execute();
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);
         return new AssetPrice($row);
@@ -1920,7 +1935,8 @@ class AssetService
                     $creditCost,
                     \App\Enum\CreditSourceType::ASSET_PURCHASE->value,
                     $operationId,
-                    trans('credits.asset_purchase_note', ['quantity' => $quantity, 'asset' => $asset->name ?? ''])
+                    trans('credits.asset_purchase_note', ['quantity' => $quantity, 'asset' => $asset->name ?? '']),
+                    $operationId
                 );
             }
 
@@ -2029,8 +2045,16 @@ class AssetService
 
         $this->db->beginTransaction();
         try {
-            // 1. Upsert the asset price
-            $this->upsertAssetPrice($asset->asset_type, $asset->reference_id, $auecPrice > 0 ? $auecPrice : null, $creditsPrice > 0 ? $creditsPrice : null);
+            // 1. Upsert the asset price — preserve the existing payment_method
+            //    configured by the banker (do NOT overwrite it with 'none')
+            $currentPrice = $this->getAssetPriceForAsset($asset->asset_type, $asset->reference_id);
+            $this->upsertAssetPrice(
+                $asset->asset_type,
+                $asset->reference_id,
+                $auecPrice > 0 ? $auecPrice : null,
+                $creditsPrice > 0 ? $creditsPrice : null,
+                $currentPrice->payment_method ?? 'none'
+            );
 
             // 2. Update the confirmed quantity on the first PURCHASE log
             $stmt = $this->db->prepare(
@@ -2042,52 +2066,44 @@ class AssetService
             $stmt->execute([':qty' => $confirmedQuantity, ':op' => $operationId, ':rt' => AssetRequestType::PURCHASE->value]);
 
             // 3. Handle aUEC transaction: create or update amount
+            //    The existence of a pending aUEC transaction (created in Phase 1)
+            //    indicates the user chose to pay with aUEC. No need for pay_auec column.
             $auecCost = (int)round($auecPrice * $confirmedQuantity);
             $existingTx = $this->findPendingAuecTransactionForOperation($operationId);
-            if ($auecCost > 0) {
+            if ($existingTx && $auecCost > 0) {
                 $transactionService = new \App\Service\TransactionService();
-                if ($existingTx) {
-                    if ((int)$existingTx['amount'] !== $auecCost) {
-                        $transactionService->updateTransactionAmount((int)$existingTx['id'], $auecCost);
-                    }
-                } else {
-                    $transactionService->createTransaction(
-                        (int)$first['initiator_id'],
-                        \App\Enum\TransactionType::ASSET_PURCHASE,
-                        $auecCost,
-                        '+',
-                        $notes ?? trans('assets.purchase_title'),
-                        \App\Enum\TransactionStatus::PENDING,
-                        $ownerId,
-                        SystemRole::BANKER,
-                        $first['initiator_role_context'] !== null ? SystemRole::tryFrom($first['initiator_role_context']) : null,
-                        $operationId
-                    );
+                if ((int)$existingTx['amount'] !== $auecCost) {
+                    $transactionService->updateTransactionAmount((int)$existingTx['id'], $auecCost);
                 }
-            } elseif ($existingTx) {
-                // Price changed to 0 aUEC — delete the pending transaction
+            } elseif ($existingTx && $auecCost <= 0) {
+                // aUEC cost became 0 — delete the pending transaction
                 (new \App\Service\TransactionService())->deleteTransaction((int)$existingTx['id']);
             }
+            // If no existing transaction and auecCost > 0, the user did not choose aUEC
+            // in Phase 1, so we do NOT create one.
 
             // 4. Handle credits: if cost changed, recreate the PENDING row
+            //    The existence of a pending credit row (created in Phase 1)
+            //    indicates the user chose to pay with credits. No need for pay_credits column.
             $creditCost = round($creditsPrice * $confirmedQuantity, 2);
             $existingCreditId = $this->findPendingCreditForOperation($operationId);
-            if ($creditCost > 0) {
-                if ($existingCreditId !== null) {
-                    // Delete and recreate with new amount
-                    $this->creditService->rejectCredit($existingCreditId);
-                }
+            if ($existingCreditId !== null && $creditCost > 0) {
+                // Delete and recreate with new amount
+                $this->creditService->rejectCredit($existingCreditId);
                 $this->creditService->spendCredits(
                     (int)$first['initiator_id'],
                     $creditCost,
                     \App\Enum\CreditSourceType::ASSET_PURCHASE->value,
                     $operationId,
-                    trans('credits.asset_purchase_note', ['quantity' => $confirmedQuantity, 'asset' => $asset->name ?? ''])
+                    trans('credits.asset_purchase_note', ['quantity' => $confirmedQuantity, 'asset' => $asset->name ?? '']),
+                    $operationId
                 );
-            } elseif ($existingCreditId !== null) {
-                // Credits price removed — refund
+            } elseif ($existingCreditId !== null && $creditCost <= 0) {
+                // Credits cost became 0 — refund the existing pending credit
                 $this->creditService->rejectCredit($existingCreditId);
             }
+            // If no existing credit row and creditCost > 0, the user did not choose credits
+            // in Phase 1, so we do NOT create one.
 
             // 5. Log APPROVE and move workflow to AVAILABLE
             $this->logAction(

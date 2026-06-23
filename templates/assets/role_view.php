@@ -20,7 +20,8 @@ $roleColorMapping = [
 ];
 $color = $roleColorMapping[strtolower($assetsData['role_context'])] ?? 'primary';
 $roleCtx = $assetsData['role_context'];
-$asset_add_url = $isSquadView ? null : '/assets/add?role_context=' . htmlspecialchars($roleCtx);
+$_currentPath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/assets/' . htmlspecialchars($roleCtx);
+$asset_add_url = $isSquadView ? null : '/assets/add?role_context=' . htmlspecialchars($roleCtx) . '&from=' . urlencode($_currentPath);
 $pendingOperations = $pendingOperations ?? [];
 ?>
 <div class="container-fluid p-0">

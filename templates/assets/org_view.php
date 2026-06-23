@@ -13,6 +13,8 @@ use App\Model\AssetPrice;
 
 $includeEmpty = $includeEmpty ?? false;
 $prices = $prices ?? [];
+$_currentPath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/assets/org';
+$_fromParam   = urlencode($_currentPath);
 ?>
 <div class="container-fluid p-0">
     <div class="d-flex justify-content-between align-items-center mb-4">
@@ -85,7 +87,7 @@ $prices = $prices ?? [];
                                             <td class="text-end">
                                                 <?php if (($asset->quantity > 0) && (($asset->status ?? '') !== AssetStatus::EMPTY->value)): ?>
                                                     <button type="button" class="btn btn-sm btn-primary"
-                                                        hx-get="/assets/purchase?id=<?= (int)$asset->id ?>"
+                                                        hx-get="/assets/purchase?id=<?= (int)$asset->id ?>&from=<?= $_fromParam ?>"
                                                         hx-target="#modal-container">
                                                         <i class="bi bi-cart3 me-1"></i><?= trans('assets.purchase') ?>
                                                     </button>

@@ -13,6 +13,7 @@
             <form method="POST" action="/assets/delete">
                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                 <input type="hidden" name="id" value="<?= $asset->id ?>">
+                <input type="hidden" name="return_path" value="<?= htmlspecialchars($returnPath ?? '') ?>">
                 
                 <div class="modal-body">
                     <p>Are you sure you want to completely remove <strong><?= htmlspecialchars($asset->name) ?></strong>?</p>

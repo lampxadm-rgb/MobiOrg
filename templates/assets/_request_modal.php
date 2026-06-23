@@ -9,6 +9,7 @@
                 <div class="modal-body">
                     <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                     <input type="hidden" name="asset_id" value="<?= htmlspecialchars((string)$asset->id) ?>">
+                    <input type="hidden" name="return_path" value="<?= htmlspecialchars($returnPath ?? '') ?>">
                     <?php if (!empty($isSquadRequest)): ?>
                     <input type="hidden" name="squad" value="1">
                     <?php endif; ?>

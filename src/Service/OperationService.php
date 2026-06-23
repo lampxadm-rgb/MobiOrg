@@ -11,6 +11,8 @@ use App\Service\AssetService;
 use App\Service\CreditService;
 use App\Enum\TransactionType;
 use App\Enum\TransactionStatus;
+use App\Enum\CreditSourceType;
+use App\Enum\CreditStatus;
 
 class OperationService
 {
@@ -226,6 +228,7 @@ class OperationService
 
         $transactions = $this->transactionService->getTransactionsByOperationId($operationId);
         $assetLogs = $this->assetService->getOperationLogs($operationId);
+        $creditMovements = $this->creditService->getCreditsByOperationId($operationId);
 
         $this->populateManagerForOperation($operation, $transactions);
 
@@ -255,6 +258,7 @@ class OperationService
             'operation'   => $operation,
             'transactions' => $transactions,
             'asset_logs'  => $assetLogs,
+            'credit_movements' => $creditMovements,
         ];
     }
 
@@ -674,7 +678,14 @@ class OperationService
 
             // When a DONATION is auto-approved (banker), award credits immediately.
             if ($type === TransactionType::DONATION && $autoApproveBanker) {
-                $this->awardDonationCredits($userId, $transactionId, (float)$amount);
+                $this->awardDonationCredits($userId, $transactionId, (float)$amount, $operationId);
+            }
+
+            // When a DONATION is NOT auto-approved, create a PENDING credit row
+            // that will be confirmed when the banker approves the transaction
+            // (mirrors the asset purchase PENDING credit pattern).
+            if ($type === TransactionType::DONATION && !$autoApproveBanker) {
+                $this->createPendingDonationCredit($userId, $transactionId, (float)$amount, $operationId);
             }
 
             $this->pdo->commit();
@@ -890,11 +901,13 @@ class OperationService
             $forceNullRole = ($targetRole === null);
             $this->transactionService->updateTransactionStatus($transactionId, TransactionStatus::COMPLETED, $targetUserId, $targetRole, $forceNullRole);
 
-            // Only update operation status to COMPLETED for non-EVENT transactions
-            // EVENT transactions keep the operation in PENDING state for banker review
+            // Only update operation status to COMPLETED for non-EVENT, non-ASSET_PURCHASE transactions.
+            // EVENT transactions keep the operation in PENDING state for banker review.
+            // ASSET_PURCHASE transactions are managed by the asset workflow phases (see below).
+            $isAssetPurchaseTransaction = ($transactionType === TransactionType::ASSET_PURCHASE->value);
             if ($operationId) {
-                if (!$isEventTransaction) {
-                    // For non-EVENT transactions (DONATION, PAYOUT, etc.), mark operation as COMPLETED
+                if (!$isEventTransaction && !$isAssetPurchaseTransaction) {
+                    // For non-EVENT, non-ASSET_PURCHASE transactions (DONATION, PAYOUT, etc.), mark operation as COMPLETED
                     $stmtOp = $this->pdo->prepare("UPDATE operations SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?");
                     $stmtOp->execute([OperationStatus::COMPLETED->value, $operationId]);
 
@@ -907,18 +920,36 @@ class OperationService
                 }
             }
 
-            // Award donation credits when a DONATION transaction is confirmed.
-            // The initiator is the user who made the donation.
+            // Confirm donation credits when a DONATION transaction is confirmed.
+            // Try to confirm an existing PENDING credit row first (created at
+            // donation submission time).  If no PENDING row exists (edge case:
+            // legacy donation created before this change), fall back to creating
+            // a CONFIRMED row directly.
             if ($transactionType === TransactionType::DONATION->value && $transaction !== null) {
                 $donationUserId = (int)$transaction->initiator_user_id;
-                $this->awardDonationCredits($donationUserId, $transactionId, (float)$originalAmount);
+                $confirmed = $this->confirmPendingDonationCreditForTransaction($transactionId);
+                if (!$confirmed) {
+                    $this->awardDonationCredits($donationUserId, $transactionId, (float)$originalAmount, $operationId);
+                }
             }
 
             // Phase 4 of ASSET_PURCHASE: when the banker confirms the aUEC
-            // payment transaction, also confirm any PENDING credit rows
-            // (ASSET_PURCHASE) that belong to the same operation.
-            if ($transactionType === TransactionType::ASSET_PURCHASE->value && $operationId) {
-                $this->confirmPendingCreditsForOperation($operationId);
+            // payment transaction, only complete the operation if the asset
+            // workflow has already reached COMPLETED state (Phase 3 done).
+            // If Phase 3 hasn't happened yet, just mark the transaction as
+            // COMPLETED and leave the operation PENDING — credits will be
+            // confirmed and the operation completed in Phase 3.
+            if ($isAssetPurchaseTransaction && $operationId) {
+                if ($this->assetService->isAssetWorkflowCompleted($operationId)) {
+                    // Phase 3 (receipt) already done → confirm any remaining
+                    // PENDING credits and complete the operation.
+                    $this->confirmPendingCreditsForOperation($operationId);
+
+                    $stmtOp = $this->pdo->prepare("UPDATE operations SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?");
+                    $stmtOp->execute([OperationStatus::COMPLETED->value, $operationId]);
+                }
+                // else: Phase 3 hasn't happened yet — transaction is confirmed
+                // but operation stays PENDING. Credits will be confirmed in Phase 3.
             }
 
             $this->pdo->commit();
@@ -938,7 +969,7 @@ class OperationService
      * confirmed.  Duplicate rows for the same transaction are prevented inside
      * CreditService::addConfirmedDonationCredit().
      */
-    private function awardDonationCredits(int $userId, int $transactionId, float $amountAuec): void
+    private function awardDonationCredits(int $userId, int $transactionId, float $amountAuec, ?int $operationId = null): void
     {
         if ($userId <= 0 || $transactionId <= 0 || $amountAuec <= 0) {
             return;
@@ -953,8 +984,110 @@ class OperationService
             $userId,
             $transactionId,
             $credits,
-            trans('credits.donation_note', ['amount' => number_format($amountAuec, 0, '', '.')])
+            trans('credits.donation_note', ['amount' => number_format($amountAuec, 0, '', '.')]),
+            $operationId
         );
+    }
+
+    /**
+     * Create a PENDING DONATION_CREDIT row for a donation awaiting banker
+     * approval.  Mirrors the asset purchase pattern where credits are PENDING
+     * until confirmed.
+     */
+    private function createPendingDonationCredit(int $userId, int $transactionId, float $amountAuec, int $operationId): void
+    {
+        if ($userId <= 0 || $transactionId <= 0 || $amountAuec <= 0) {
+            return;
+        }
+
+        $credits = $this->creditService->calculateDonationCredits($userId, $amountAuec);
+        if ($credits <= 0) {
+            return;
+        }
+
+        // Check if a credit row already exists for this transaction (avoid duplicates)
+        if ($this->creditService->hasDonationCreditForTransaction($transactionId)) {
+            return;
+        }
+
+        $this->creditService->addDonationCredit(
+            $userId,
+            $transactionId,
+            $credits,
+            trans('credits.donation_note', ['amount' => number_format($amountAuec, 0, '', '.')]),
+            $operationId
+        );
+    }
+
+    /**
+     * Confirm a PENDING DONATION_CREDIT row for a transaction.
+     * Returns true if a row was found and confirmed, false otherwise.
+     */
+    private function confirmPendingDonationCreditForTransaction(int $transactionId): bool
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT id FROM user_credits
+            WHERE source_type = :type AND source_id = :tid AND status = :pending
+            LIMIT 1
+        ");
+        $stmt->execute([
+            ':type' => CreditSourceType::DONATION_CREDIT->value,
+            ':tid' => $transactionId,
+            ':pending' => CreditStatus::PENDING->value,
+        ]);
+        $id = $stmt->fetchColumn();
+        if ($id === false) {
+            return false;
+        }
+        $this->creditService->confirmCredit((int)$id);
+        return true;
+    }
+
+    /**
+     * Reject (delete) any PENDING DONATION_CREDIT row for a transaction.
+     * Safe to call when no pending row exists.
+     */
+    private function rejectPendingDonationCreditForTransaction(int $transactionId): void
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT id FROM user_credits
+            WHERE source_type = :type AND source_id = :tid AND status = :pending
+            LIMIT 1
+        ");
+        $stmt->execute([
+            ':type' => CreditSourceType::DONATION_CREDIT->value,
+            ':tid' => $transactionId,
+            ':pending' => CreditStatus::PENDING->value,
+        ]);
+        $id = $stmt->fetchColumn();
+        if ($id !== false) {
+            $this->creditService->rejectCredit((int)$id);
+        }
+    }
+
+    /**
+     * Reject all PENDING DONATION_CREDIT rows for all transactions in an
+     * operation.  Used when the entire operation is deleted.
+     */
+    private function rejectPendingDonationCreditsForOperation(int $operationId): void
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT uc.id
+            FROM user_credits uc
+            INNER JOIN bank_transactions bt ON uc.source_id = bt.id
+            WHERE uc.source_type = :type
+              AND uc.status = :pending
+              AND bt.operation_id = :opId
+        ");
+        $stmt->execute([
+            ':type' => CreditSourceType::DONATION_CREDIT->value,
+            ':pending' => CreditStatus::PENDING->value,
+            ':opId' => $operationId,
+        ]);
+        $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+        foreach ($rows as $row) {
+            $this->creditService->rejectCredit((int)$row['id']);
+        }
     }
 
     /**
@@ -1154,6 +1287,10 @@ class OperationService
     {
         $this->pdo->beginTransaction();
         try {
+            // Reject any PENDING donation credit rows for transactions in this
+            // operation before deleting the transactions themselves.
+            $this->rejectPendingDonationCreditsForOperation($operationId);
+
             $this->transactionService->deleteTransactionsByOperationId($operationId);
 
             $stmtOp = $this->pdo->prepare("DELETE FROM operations WHERE id = ?");
@@ -1177,6 +1314,10 @@ class OperationService
             if (!$this->transactionService->transactionExistsInOperation($transactionId, $operationId)) {
                 throw new \RuntimeException('Transaction not found in this operation.');
             }
+
+            // Reject any PENDING donation credit row for this transaction
+            // before deleting the transaction itself.
+            $this->rejectPendingDonationCreditForTransaction($transactionId);
 
             $this->transactionService->deleteTransaction($transactionId);
 

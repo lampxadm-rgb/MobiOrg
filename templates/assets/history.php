@@ -5,6 +5,12 @@ $backUrl      = $roleContext ? '/assets/' . htmlspecialchars($roleContext) : '/a
 $opBasePath   = $roleContext
     ? '/assets/' . htmlspecialchars($roleContext) . '/operation'
     : '/assets/operation';
+// Preserve the full request URI (path + query string) so that the `from`
+// parameter carries the asset id when opening modals. Without the query
+// string, the return path loses ?id=XX and the history() handler rejects it
+// with "invalid asset ID" after a successful edit.
+$_currentPath = $_SERVER['REQUEST_URI'] ?? '/';
+$_fromParam   = urlencode($_currentPath);
 ?>
 <div class="container mt-4">
     <div class="d-flex justify-content-between align-items-center mb-4">
@@ -27,22 +33,22 @@ $opBasePath   = $roleContext
                 </div>
             <?php endif; ?>
             <?php if ($canDonate && $roleContext !== 'admin'): ?>
-                <button class="btn btn-sm btn-outline-success" hx-get="/assets/donate?id=<?= $asset->id ?>" hx-target="#modal-container" title="<?= trans('assets.donate_to_org') ?>">
+                <button class="btn btn-sm btn-outline-success" hx-get="/assets/donate?id=<?= $asset->id ?>&from=<?= $_fromParam ?>" hx-target="#modal-container" title="<?= trans('assets.donate_to_org') ?>">
                     <i class="bi bi-gift me-1"></i> <?= trans('assets.donate') ?>
                 </button>
             <?php endif; ?>
             <?php if ($canTransfer): ?>
-            <button class="btn btn-sm btn-warning text-dark" hx-get="/assets/transfer?id=<?= $asset->id ?>" hx-target="#modal-container" title="<?= trans('assets.transfer') ?>">
+            <button class="btn btn-sm btn-warning text-dark" hx-get="/assets/transfer?id=<?= $asset->id ?>&from=<?= $_fromParam ?>" hx-target="#modal-container" title="<?= trans('assets.transfer') ?>">
                 <i class="bi bi-send me-1"></i> <?= trans('assets.transfer') ?>
             </button>
             <?php endif; ?>
             <?php if ($canModify): ?>
-            <button class="btn btn-sm btn-primary" hx-get="/assets/edit?id=<?= $asset->id ?>" hx-target="#modal-container" title="<?= trans('assets.edit') ?>">
+            <button class="btn btn-sm btn-primary" hx-get="/assets/edit?id=<?= $asset->id ?>&from=<?= $_fromParam ?>" hx-target="#modal-container" title="<?= trans('assets.edit') ?>">
                 <i class="bi bi-pencil me-1"></i> <?= trans('assets.edit') ?>
             </button>
             <?php endif; ?>
             <?php if ($canDelete ?? false): ?>
-            <button class="btn btn-sm btn-danger ms-auto" hx-get="/assets/delete?id=<?= $asset->id ?>" hx-target="#modal-container" title="<?= trans('assets.delete') ?>">
+            <button class="btn btn-sm btn-danger ms-auto" hx-get="/assets/delete?id=<?= $asset->id ?>&from=<?= $_fromParam ?>" hx-target="#modal-container" title="<?= trans('assets.delete') ?>">
                 <i class="bi bi-trash me-1"></i> <?= trans('assets.delete') ?>
             </button>
             <?php endif; ?>

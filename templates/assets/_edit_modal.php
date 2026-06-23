@@ -15,6 +15,7 @@ $step = ($asset->asset_type === \App\Enum\AssetType::ITEM) ? '1' : '0.001';
             <form method="POST" action="/assets/edit">
                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                 <input type="hidden" name="id" value="<?= $asset->id ?>">
+                <input type="hidden" name="return_path" value="<?= htmlspecialchars($returnPath ?? '') ?>">
                 <input type="hidden" name="notes" value="">
 
                 <div class="modal-body">

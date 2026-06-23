@@ -13,6 +13,7 @@ class AssetPrice
     public int $reference_id;
     public ?int $auec;
     public ?int $credits;
+    public string $payment_method;
 
     public function __construct(array $data)
     {
@@ -21,5 +22,6 @@ class AssetPrice
         $this->reference_id = (int)($data['reference_id'] ?? 0);
         $this->auec = isset($data['auec']) ? (int)$data['auec'] : null;
         $this->credits = isset($data['credits']) ? (int)$data['credits'] : null;
+        $this->payment_method = (string)($data['payment_method'] ?? 'none');
     }
 }

@@ -14,6 +14,7 @@ class UserCredit
     public float $amount;
     public string $source_type;
     public ?int $source_id = null;
+    public ?int $operation_id = null;
     public string $status;
     public ?string $note = null;
     public ?string $created_at = null;
@@ -29,6 +30,7 @@ class UserCredit
         if (isset($data['amount'])) $this->amount = (float)$data['amount'];
         $this->source_type = $data['source_type'] ?? CreditSourceType::OTHER->value;
         $this->source_id = isset($data['source_id']) ? (int)$data['source_id'] : null;
+        $this->operation_id = isset($data['operation_id']) ? (int)$data['operation_id'] : null;
         $this->status = $data['status'] ?? CreditStatus::PENDING->value;
         $this->note = $data['note'] ?? null;
         $this->created_at = $data['created_at'] ?? null;

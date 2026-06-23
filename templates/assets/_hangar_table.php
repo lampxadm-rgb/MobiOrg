@@ -8,6 +8,8 @@ $_hangarRoleCtx = $assetsData['role_context'] ?? null;
 $_historyBase   = $_hangarRoleCtx
     ? '/assets/' . $_hangarRoleCtx . '/history'
     : '/assets/history';
+$_currentPath   = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/assets';
+$_fromParam     = urlencode($_currentPath);
 ?>
 <div class="card shadow-sm border-0 mb-4">
     <div class="card-header d-flex justify-content-between align-items-center">
@@ -68,14 +70,14 @@ $_historyBase   = $_hangarRoleCtx
                                         <i class="bi bi-gear-fill me-1"></i> <?= trans('assets.details') ?>
                                     </a>
                                     <?php if ($_hangarRoleCtx === SystemRole::BANKER->value): ?>
-                                    <button class="btn btn-sm btn-outline-warning ms-1" hx-get="/assets/price?id=<?= $asset->id ?>" hx-target="#modal-container" title="<?= trans('assets.configure_price') ?>">
+                                    <button class="btn btn-sm btn-outline-warning ms-1" hx-get="/assets/price?id=<?= $asset->id ?>&from=<?= $_fromParam ?>" hx-target="#modal-container" title="<?= trans('assets.configure_price') ?>">
                                         <i class="bi bi-tag-fill me-1"></i> <?= trans('assets.configure_price') ?>
                                     </button>
                                     <?php endif; ?>
                                 </td>
                                 <?php elseif (!empty($isSquadView) && ($asset->status ?? '') !== 'EMPTY'): ?>
                                 <td class="text-end">
-                                    <button class="btn btn-sm btn-outline-primary" hx-get="/assets/request?id=<?= $asset->id ?>&squad=1" hx-target="#modal-container">
+                                    <button class="btn btn-sm btn-outline-primary" hx-get="/assets/request?id=<?= $asset->id ?>&squad=1&from=<?= $_fromParam ?>" hx-target="#modal-container">
                                         <i class="bi bi-send me-1"></i> <?= trans('assets.ask_transfer') ?>
                                     </button>
                                 </td>

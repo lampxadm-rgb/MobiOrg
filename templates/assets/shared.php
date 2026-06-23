@@ -2,6 +2,8 @@
 /**
  * @var \App\Model\Asset[] $sharedAssets
  */
+$_currentPath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/assets/shared';
+$_fromParam   = urlencode($_currentPath);
 ?>
 
 <div class="d-flex justify-content-between align-items-center mb-4">
@@ -37,7 +39,7 @@
                         </p>
                         <div class="text-end">
                             <button class="btn btn-sm btn-outline-primary"
-                                    hx-get="/assets/request?id=<?= $asset->id ?>"
+                                    hx-get="/assets/request?id=<?= $asset->id ?>&from=<?= $_fromParam ?>"
                                     hx-target="#modal-container">
                                 <i class="bi bi-send me-1"></i><?= trans('assets.ask_transfer') ?>
                             </button>

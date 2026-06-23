@@ -60,7 +60,10 @@ class CreditService
     }
 
     /**
-     * Pending balance: only pending ASSET_PURCHASE rows (spending in awaiting).
+     * Pending balance: sum of all PENDING credit rows (asset purchases + donation credits).
+     *
+     * ASSET_PURCHASE rows are negative (credits being spent, awaiting confirmation).
+     * DONATION_CREDIT rows are positive (credits earned from donations, awaiting banker approval).
      *
      * Legacy EVENT_CREDIT PENDING rows are ignored — events are now computed
      * dynamically and never produce pending ledger rows.
@@ -72,12 +75,13 @@ class CreditService
             FROM user_credits
             WHERE user_id = :uid
               AND status = :status
-              AND source_type = :purchase
+              AND source_type IN (:purchase, :donation)
         ");
         $stmt->execute([
             ':uid' => $userId,
             ':status' => CreditStatus::PENDING->value,
             ':purchase' => CreditSourceType::ASSET_PURCHASE->value,
+            ':donation' => CreditSourceType::DONATION_CREDIT->value,
         ]);
         return (float)$stmt->fetchColumn();
     }
@@ -282,6 +286,26 @@ class CreditService
     }
 
     /**
+     * Get all credit rows associated with an operation, newest first.
+     * Joins users table to get the username.
+     *
+     * @return UserCredit[]
+     */
+    public function getCreditsByOperationId(int $operationId): array
+    {
+        $sql = "
+            SELECT uc.*, u.username
+            FROM user_credits uc
+            LEFT JOIN users u ON uc.user_id = u.id
+            WHERE uc.operation_id = :opId
+            ORDER BY uc.created_at DESC
+        ";
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute([':opId' => $operationId]);
+        return $stmt->fetchAll(PDO::FETCH_CLASS | PDO::FETCH_PROPS_LATE, UserCredit::class, [[]]);
+    }
+
+    /**
      * Credit history for a user, newest first.
      *
      * @return UserCredit[]
@@ -322,7 +346,7 @@ class CreditService
     /**
      * Create a DONATION_CREDIT row in PENDING status. Returns the new row ID.
      */
-    public function addDonationCredit(int $userId, int $transactionId, float $amount, ?string $note = null): int
+    public function addDonationCredit(int $userId, int $transactionId, float $amount, ?string $note = null, ?int $operationId = null): int
     {
         return $this->insertCredit(
             $userId,
@@ -330,7 +354,8 @@ class CreditService
             CreditSourceType::DONATION_CREDIT,
             $transactionId,
             CreditStatus::PENDING,
-            $note
+            $note,
+            $operationId
         );
     }
 
@@ -342,7 +367,7 @@ class CreditService
      * available to the user.  Returns the new row ID, or 0 when a credit row
      * for the same transaction already exists (duplicate prevention).
      */
-    public function addConfirmedDonationCredit(int $userId, int $transactionId, float $amount, ?string $note = null): int
+    public function addConfirmedDonationCredit(int $userId, int $transactionId, float $amount, ?string $note = null, ?int $operationId = null): int
     {
         if ($this->hasDonationCreditForTransaction($transactionId)) {
             return 0;
@@ -354,7 +379,8 @@ class CreditService
             CreditSourceType::DONATION_CREDIT,
             $transactionId,
             CreditStatus::CONFIRMED,
-            $note
+            $note,
+            $operationId
         );
     }
 
@@ -381,7 +407,7 @@ class CreditService
     /**
      * Create a spend row (negative amount) in PENDING status. Returns the new row ID.
      */
-    public function spendCredits(int $userId, float $amount, string $sourceType, int $sourceId, ?string $note = null): int
+    public function spendCredits(int $userId, float $amount, string $sourceType, int $sourceId, ?string $note = null, ?int $operationId = null): int
     {
         $type = CreditSourceType::tryFrom($sourceType) ?? CreditSourceType::OTHER;
         return $this->insertCredit(
@@ -390,7 +416,8 @@ class CreditService
             $type,
             $sourceId,
             CreditStatus::PENDING,
-            $note
+            $note,
+            $operationId
         );
     }
 
@@ -571,13 +598,14 @@ class CreditService
         CreditSourceType $sourceType,
         ?int $sourceId,
         CreditStatus $status,
-        ?string $note
+        ?string $note,
+        ?int $operationId = null
     ): int {
         $stmt = $this->pdo->prepare("
             INSERT INTO user_credits
-                (user_id, amount, source_type, source_id, status, note)
+                (user_id, amount, source_type, source_id, status, note, operation_id)
             VALUES
-                (:user_id, :amount, :source_type, :source_id, :status, :note)
+                (:user_id, :amount, :source_type, :source_id, :status, :note, :operation_id)
         ");
         $stmt->execute([
             ':user_id' => $userId,
@@ -586,6 +614,7 @@ class CreditService
             ':source_id' => $sourceId,
             ':status' => $status->value,
             ':note' => $note,
+            ':operation_id' => $operationId,
         ]);
         return (int)$this->pdo->lastInsertId();
     }

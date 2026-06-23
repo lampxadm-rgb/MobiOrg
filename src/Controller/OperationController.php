@@ -179,6 +179,7 @@ class OperationController extends Controller
             'operation'        => $context['detail']['operation'],
             'transactions'     => $context['detail']['transactions'],
             'assetLogs'        => $context['detail']['asset_logs'] ?? [],
+            'creditMovements'  => $context['detail']['credit_movements'] ?? [],
             'relatedEvents'    => $context['relatedEvents'],
             'sellGroupEvents'  => $context['sellGroupEvents'],
             'unassignedEvents' => $context['unassignedEvents'],

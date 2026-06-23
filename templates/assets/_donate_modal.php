@@ -10,6 +10,7 @@ $maxQty = $asset->quantity;
   <div class="modal-dialog">
     <form method="post" action="/assets/donate?id=<?= $asset->id ?>">
       <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+      <input type="hidden" name="return_path" value="<?= htmlspecialchars($returnPath ?? '') ?>">
       <div class="modal-content">
         <div class="modal-header">
           <h5 class="modal-title" id="donateModalLabel">

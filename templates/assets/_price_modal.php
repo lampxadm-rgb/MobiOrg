@@ -19,6 +19,7 @@ $creditsVal = ($currentPrice && $currentPrice->credits) ? $currentPrice->credits
             <form hx-post="/assets/price" hx-target="#modal-container">
                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                 <input type="hidden" name="id" value="<?= $asset->id ?>">
+                <input type="hidden" name="return_path" value="<?= htmlspecialchars($returnPath ?? '') ?>">
 
                 <div class="modal-body">
                     <p class="mb-3">
@@ -42,6 +43,16 @@ $creditsVal = ($currentPrice && $currentPrice->credits) ? $currentPrice->credits
                             <input type="hidden" name="credits" id="credits_hidden" value="<?= htmlspecialchars((string)$creditsVal) ?>">
                             <span class="input-group-text">UEC</span>
                         </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label fw-bold"><?= trans('assets.payment_method') ?></label>
+                        <select class="form-select" name="payment_method">
+                            <option value="none" <?= ($currentPrice->payment_method ?? 'none') === 'none' ? 'selected' : '' ?>><?= trans('assets.payment_method_none') ?></option>
+                            <option value="auec" <?= ($currentPrice->payment_method ?? 'none') === 'auec' ? 'selected' : '' ?>><?= trans('assets.payment_method_auec') ?></option>
+                            <option value="credits" <?= ($currentPrice->payment_method ?? 'none') === 'credits' ? 'selected' : '' ?>><?= trans('assets.payment_method_credits') ?></option>
+                            <option value="both" <?= ($currentPrice->payment_method ?? 'none') === 'both' ? 'selected' : '' ?>><?= trans('assets.payment_method_both') ?></option>
+                        </select>
                     </div>
 
                     <div class="form-text">

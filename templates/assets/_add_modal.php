@@ -16,6 +16,7 @@
             <form method="POST" action="/assets/add" id="add-asset-form">
                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                 <input type="hidden" name="role_context" value="<?= htmlspecialchars($roleContext ?? '') ?>">
+                <input type="hidden" name="return_path" value="<?= htmlspecialchars($returnPath ?? '') ?>">
                 
                 <div class="modal-body">
                     <input type="hidden" name="asset_type" id="hiddenAssetType" value="">

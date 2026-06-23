@@ -15,6 +15,7 @@ use App\Enum\SystemRole;
 
 $assetLogs = $assetLogs ?? [];
 $transactions = $transactions ?? [];
+$creditMovements = $creditMovements ?? [];
 $relatedEvents = $relatedEvents ?? [];
 $sellGroupEvents = $sellGroupEvents ?? [];
 $unassignedEvents = $unassignedEvents ?? [];
@@ -132,6 +133,10 @@ if ($isEventOp && $hasCompletedTransactions) {
     
     <?php if ($hasAssetLogs): ?>
         <?php include __DIR__ . '/_asset_logs.php'; ?>
+    <?php endif; ?>
+    
+    <?php if (!empty($creditMovements)): ?>
+        <?php include __DIR__ . '/_credit_movements.php'; ?>
     <?php endif; ?>
     
     <?php if ($canManage || $canDelete || $canManageAsTargetBanker || $canDeleteAsTargetBanker): ?>

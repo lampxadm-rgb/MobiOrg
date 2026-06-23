@@ -13,6 +13,7 @@ $hasCredits = $credits > 0;
 $priceNotSet = !$hasAuec && !$hasCredits;
 $step = ($asset->asset_type === AssetType::ITEM) ? '1' : '0.001';
 $min = ($asset->asset_type === AssetType::ITEM) ? '1' : '0.001';
+$paymentMethod = $price->payment_method ?? 'none';
 ?>
 <div class="modal fade" id="purchaseModal" tabindex="-1" data-bs-backdrop="static">
     <div class="modal-dialog">
@@ -25,6 +26,7 @@ $min = ($asset->asset_type === AssetType::ITEM) ? '1' : '0.001';
                 <div class="modal-body">
                     <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                     <input type="hidden" name="asset_id" value="<?= htmlspecialchars((string)$asset->id) ?>">
+                    <input type="hidden" name="return_path" value="<?= htmlspecialchars($returnPath ?? '') ?>">
 
                     <div class="mb-3">
                         <label class="form-label"><?= trans('assets.asset') ?></label>
@@ -58,23 +60,68 @@ $min = ($asset->asset_type === AssetType::ITEM) ? '1' : '0.001';
                     <div class="mb-3">
                         <label class="form-label"><?= trans('assets.purchase_method') ?></label>
                         <div class="d-flex flex-column gap-2">
-                            <?php if ($hasCredits): ?>
-                            <div class="form-check">
-                                <input class="form-check-input" type="checkbox" name="pay_credits" id="payCredits" value="1" checked>
-                                <label class="form-check-label" for="payCredits">
-                                    <?= trans('assets.pay_with_credits') ?>
-                                    <small class="text-muted" id="creditsCostLabel"></small>
-                                </label>
-                            </div>
-                            <?php endif; ?>
-                            <?php if ($hasAuec): ?>
-                            <div class="form-check">
-                                <input class="form-check-input" type="checkbox" name="pay_auec" id="payAuec" value="1" <?= $hasCredits ? '' : 'checked' ?>>
-                                <label class="form-check-label" for="payAuec">
-                                    <?= trans('assets.pay_with_auec') ?>
-                                    <small class="text-muted" id="auecCostLabel"></small>
-                                </label>
-                            </div>
+                            <?php if ($paymentMethod === 'auec'): ?>
+                                <?php if ($hasAuec): ?>
+                                <input type="hidden" name="pay_auec" value="1">
+                                <div class="form-check">
+                                    <input class="form-check-input" type="checkbox" checked disabled>
+                                    <label class="form-check-label">
+                                        <?= trans('assets.pay_with_auec') ?>
+                                        <small class="text-muted" id="auecCostLabel"></small>
+                                    </label>
+                                </div>
+                                <?php endif; ?>
+                            <?php elseif ($paymentMethod === 'credits'): ?>
+                                <?php if ($hasCredits): ?>
+                                <input type="hidden" name="pay_credits" value="1">
+                                <div class="form-check">
+                                    <input class="form-check-input" type="checkbox" checked disabled>
+                                    <label class="form-check-label">
+                                        <?= trans('assets.pay_with_credits') ?>
+                                        <small class="text-muted" id="creditsCostLabel"></small>
+                                    </label>
+                                </div>
+                                <?php endif; ?>
+                            <?php elseif ($paymentMethod === 'both'): ?>
+                                <?php if ($hasCredits): ?>
+                                <input type="hidden" name="pay_credits" value="1">
+                                <div class="form-check">
+                                    <input class="form-check-input" type="checkbox" checked disabled>
+                                    <label class="form-check-label">
+                                        <?= trans('assets.pay_with_credits') ?>
+                                        <small class="text-muted" id="creditsCostLabel"></small>
+                                    </label>
+                                </div>
+                                <?php endif; ?>
+                                <?php if ($hasAuec): ?>
+                                <input type="hidden" name="pay_auec" value="1">
+                                <div class="form-check">
+                                    <input class="form-check-input" type="checkbox" checked disabled>
+                                    <label class="form-check-label">
+                                        <?= trans('assets.pay_with_auec') ?>
+                                        <small class="text-muted" id="auecCostLabel"></small>
+                                    </label>
+                                </div>
+                                <?php endif; ?>
+                            <?php else: ?>
+                                <?php if ($hasCredits): ?>
+                                <div class="form-check">
+                                    <input class="form-check-input" type="radio" name="payment_choice" id="payCredits" value="credits" checked>
+                                    <label class="form-check-label" for="payCredits">
+                                        <?= trans('assets.pay_with_credits') ?>
+                                        <small class="text-muted" id="creditsCostLabel"></small>
+                                    </label>
+                                </div>
+                                <?php endif; ?>
+                                <?php if ($hasAuec): ?>
+                                <div class="form-check">
+                                    <input class="form-check-input" type="radio" name="payment_choice" id="payAuec" value="auec" <?= $hasCredits ? '' : 'checked' ?>>
+                                    <label class="form-check-label" for="payAuec">
+                                        <?= trans('assets.pay_with_auec') ?>
+                                        <small class="text-muted" id="auecCostLabel"></small>
+                                    </label>
+                                </div>
+                                <?php endif; ?>
                             <?php endif; ?>
                         </div>
                     </div>

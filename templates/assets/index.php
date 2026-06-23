@@ -6,7 +6,8 @@
  */
 use App\Enum\SystemRole;
 
-$asset_add_url = '/assets/add';
+$_currentPath   = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/assets';
+$asset_add_url  = '/assets/add?from=' . urlencode($_currentPath);
 ?>
 <div class="container-fluid p-0">
     <!-- Assets Header -->

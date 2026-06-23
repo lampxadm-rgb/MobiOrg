@@ -18,32 +18,32 @@ $_historyBase   = $_hangarRoleCtx
                 $toggleUrl = '?include_empty=' . ($isIncludeEmpty ? '0' : '1');
             ?>
             <a href="<?= $toggleUrl ?>" class="btn <?= $isIncludeEmpty ? 'btn-info' : 'btn-outline-info' ?> me-2">
-                <i class="bi bi-eye<?= $isIncludeEmpty ? '' : '-slash' ?> me-1"></i> Empty Assets
+                <i class="bi bi-eye<?= $isIncludeEmpty ? '' : '-slash' ?> me-1"></i> <?= trans('assets.empty_assets') ?>
             </a>
             <?php if (isset($asset_add_url)): ?>
                 <button class="btn btn-primary" hx-get="<?= $asset_add_url ?>" hx-target="#modal-container">
-                    <i class="bi bi-plus-lg me-1"></i> Add Asset
+                    <i class="bi bi-plus-lg me-1"></i> <?= trans('assets.add_asset') ?>
                 </button>
             <?php endif; ?>
         </div>
     </div>
     <div class="card-body p-0">
         <?php if (empty($assetsData['assets'])): ?>
-            <p class="text-muted mb-0">No assets found in this hangar.</p>
+            <p class="text-muted mb-0"><?= trans('assets.no_assets_found') ?></p>
         <?php else: ?>
             <div class="table-responsive">
                 <table class="table table-hover align-middle mb-0">
                     <thead>
                         <tr>
-                            <th>Name</th>
-                            <th>Type</th>
-                            <th>Quantity</th>
-                            <th>Quality</th>
-                            <th>Location</th>
+                            <th><?= trans('assets.name') ?></th>
+                            <th><?= trans('common.type') ?></th>
+                            <th><?= trans('assets.quantity') ?></th>
+                            <th><?= trans('assets.quality') ?></th>
+                            <th><?= trans('assets.location') ?></th>
                             <?php if (empty($isSquadView)): ?>
-                            <th class="text-end">Actions</th>
+                            <th class="text-end"><?= trans('common.actions') ?></th>
                             <?php elseif (!empty($isSquadView)): ?>
-                            <th class="text-end"><?= trans('assets.ask_transfer') ?? 'Ask Transfer' ?></th>
+                            <th class="text-end"><?= trans('assets.ask_transfer') ?></th>
                             <?php endif; ?>
                         </tr>
                     </thead>
@@ -53,19 +53,19 @@ $_historyBase   = $_hangarRoleCtx
                                 <td class="fw-bold">
                                     <?= htmlspecialchars($asset->name) ?>
                                     <?php if (($asset->status ?? '') === \App\Enum\AssetStatus::EMPTY->value): ?>
-                                        <span class="badge bg-secondary ms-1">Empty</span>
+                                        <span class="badge bg-secondary ms-1"><?= trans('assets.empty_badge') ?></span>
                                     <?php endif; ?>
                                 </td>
                                 <td><span class="badge bg-primary text-white"><?= htmlspecialchars($asset->asset_type->value ?? $asset->asset_type) ?></span></td>
                                 <td><?= htmlspecialchars((string)$asset->quantity) ?></td>
-                                <td><?= htmlspecialchars($asset->quality ?? 'Unknown') ?></td>
+                                <td><?= htmlspecialchars($asset->quality ?? trans('assets.unknown')) ?></td>
                                 <td>
-                                    <?= htmlspecialchars($asset->location_name ?? 'Unknown') ?>
+                                    <?= htmlspecialchars($asset->location_name ?? trans('assets.unknown')) ?>
                                 </td>
                                 <?php if (empty($isSquadView)): ?>
                                 <td class="text-end">
-                                    <a href="<?= $_historyBase ?>?id=<?= $asset->id ?>" class="btn btn-sm btn-outline-info text-dark" title="Dettagli / Gestisci">
-                                        <i class="bi bi-gear-fill me-1"></i> Dettagli
+                                    <a href="<?= $_historyBase ?>?id=<?= $asset->id ?>" class="btn btn-sm btn-outline-info text-dark" title="<?= trans('assets.details_manage') ?>">
+                                        <i class="bi bi-gear-fill me-1"></i> <?= trans('assets.details') ?>
                                     </a>
                                     <?php if ($_hangarRoleCtx === SystemRole::BANKER->value): ?>
                                     <button class="btn btn-sm btn-outline-warning ms-1" hx-get="/assets/price?id=<?= $asset->id ?>" hx-target="#modal-container" title="<?= trans('assets.configure_price') ?>">
@@ -76,7 +76,7 @@ $_historyBase   = $_hangarRoleCtx
                                 <?php elseif (!empty($isSquadView) && ($asset->status ?? '') !== 'EMPTY'): ?>
                                 <td class="text-end">
                                     <button class="btn btn-sm btn-outline-primary" hx-get="/assets/request?id=<?= $asset->id ?>&squad=1" hx-target="#modal-container">
-                                        <i class="bi bi-send me-1"></i> <?= trans('assets.ask_transfer') ?? 'Ask Transfer' ?>
+                                        <i class="bi bi-send me-1"></i> <?= trans('assets.ask_transfer') ?>
                                     </button>
                                 </td>
                                 <?php endif; ?>

@@ -780,6 +780,77 @@ class AssetController extends Controller
         $this->redirect('/assets/banker');
     }
 
+    /**
+     * Purchase an asset from the BANKER hangar (Phase 1).
+     * GET: renders the purchase modal partial.
+     * POST: calls AssetService::purchaseAsset() and redirects.
+     */
+    public function purchase(): void
+    {
+        $this->requireAuth();
+        $user = clone $this->authService->getCurrentUser();
+
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            $assetId = (int)($_GET['id'] ?? 0);
+            $asset = $this->assetService->getAssetById($assetId);
+            if (!$asset) {
+                echo "<div class='alert alert-danger'>" . trans('assets.errors.not_found') . "</div>";
+                return;
+            }
+            if ($asset->role_context !== SystemRole::BANKER->value) {
+                echo "<div class='alert alert-danger'>" . trans('assets.errors.not_banker_asset') . "</div>";
+                return;
+            }
+
+            // Populate reference name
+            if ($asset->asset_type === AssetType::ITEM) {
+                $asset->reference_item = $this->uexService->getItemById($asset->reference_id);
+            } elseif ($asset->asset_type === AssetType::COMMODITY) {
+                $asset->reference_commodity = $this->uexService->getCommodityById($asset->reference_id);
+            }
+            $asset->name = ($asset->reference_item?->name ?? $asset->reference_commodity?->name) ?: trans('assets.unknown');
+
+            $price = $this->assetService->getAssetPriceForAsset($asset->asset_type, $asset->reference_id);
+
+            require __DIR__ . '/../../templates/assets/_purchase_modal.php';
+            return;
+        }
+
+        // POST: process purchase
+        $this->requireCsrfValid();
+        $assetId = (int)($_POST['asset_id'] ?? 0);
+        $quantity = (float)($_POST['quantity'] ?? 1);
+        $notes = trim($_POST['notes'] ?? '');
+        $payWithCredits = isset($_POST['pay_credits']);
+        $payWithAuec = isset($_POST['pay_auec']);
+        $requesterRoleContext = $_POST['role_context'] ?? null;
+        if ($requesterRoleContext === '') {
+            $requesterRoleContext = null;
+        }
+
+        $asset = $this->assetService->getAssetById($assetId);
+        if ($asset && $asset->asset_type === AssetType::ITEM) {
+            $quantity = (float)floor($quantity);
+        }
+
+        try {
+            $this->assetService->purchaseAsset(
+                $assetId,
+                $user->id,
+                $requesterRoleContext,
+                $quantity,
+                $notes ?: null,
+                $payWithCredits,
+                $payWithAuec
+            );
+            $this->addFlash('success', trans('assets.purchase_success'));
+        } catch (\Exception $e) {
+            $this->addFlash('danger', trans('assets.errors.request_failed', ['message' => $e->getMessage()]));
+        }
+
+        $this->redirect('/assets/shared');
+    }
+
     public function operation(?string $roleContext = null)
     {
         $this->requireAuth();

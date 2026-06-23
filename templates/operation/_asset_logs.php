@@ -102,6 +102,22 @@ $senderSysRole     = SystemRole::tryFrom($senderRoleContext);
 $isSender          = ($currentUserId === $senderId);
 $hasSenderRole     = $senderSysRole && user_can($senderSysRole);
 
+// --- PURCHASE: first log identifies the original requester and owner ---
+$firstPurchaseLog = null;
+foreach ($assetLogs as $_al) {
+    if (($_al->request_type ?? '') === AssetRequestType::PURCHASE->value) {
+        $firstPurchaseLog = $_al;
+        break;
+    }
+}
+$purchaseRequesterId = (int)($firstPurchaseLog?->initiator_id ?? 0);
+$purchaseOwnerId    = (int)($firstPurchaseLog?->target_id ?? 0);
+$purchaseOwnerRole  = (string)($firstPurchaseLog?->target_role_context ?? '');
+$isPurchaseRequester = ($currentUserId === $purchaseRequesterId);
+$isPurchaseOwner     = ($currentUserId === $purchaseOwnerId);
+$purchaseOwnerSysRole = SystemRole::tryFrom($purchaseOwnerRole);
+$hasPurchaseOwnerRole = $purchaseOwnerSysRole && user_can($purchaseOwnerSysRole);
+
 // Extract active role context from URL
 $activeRoleContext = null;
 if (preg_match('#/assets/(storekeeper|banker|captain|merchant)(?:/|$)#i', $currentUri, $m) || preg_match('#/assets/(storekeeper|banker|captain|merchant)(?:/|$)#i', $backUrl, $m)) {
@@ -133,6 +149,8 @@ if ($firstTransferLog?->asset_id) {
     $sourceAsset = (new \App\Service\AssetService())->getAssetById((int)$firstDonationLog->asset_id);
 } elseif ($firstSharedLog?->asset_id) {
     $sourceAsset = (new \App\Service\AssetService())->getAssetById((int)$firstSharedLog->asset_id);
+} elseif ($firstPurchaseLog?->asset_id) {
+    $sourceAsset = (new \App\Service\AssetService())->getAssetById((int)$firstPurchaseLog->asset_id);
 }
 if ($sourceAsset && $sourceAsset->location_type && $sourceAsset->location_id) {
     $sourceAssetLocationValue = $sourceAsset->location_type . '-' . $sourceAsset->location_id;
@@ -721,7 +739,133 @@ $statusColors = [
                                     </form>
                             <?php
                                     endif;
-                                endif;
+                                // ─────────────────────────────────────────────────────────
+                                // PURCHASE — PENDING (BUY row) → Owner confirms availability + price
+                                // ─────────────────────────────────────────────────────────
+                                elseif ($workflowType === AssetRequestType::PURCHASE->value && $workflowStatus === AssetStatus::PENDING->value
+                                    && $logActionVal === AssetAction::BUY->value):
+                                    // Requester: Cancel
+                                    if ($isPurchaseRequester):
+                            ?>
+                                    <form method="post" action="/operation/manage" class="d-inline">
+                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                        <input type="hidden" name="action" value="asset_cancel_purchase">
+                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                                        <button type="submit" class="btn btn-sm btn-outline-warning"
+                                            data-confirm="<?= trans('assets.confirm_cancel_request') ?? 'Are you sure?' ?>" data-confirm-btn-class="btn-warning" data-confirm-btn-text="<?= trans('assets.cancel_request') ?? 'Cancel' ?>" data-confirm-title="<?= trans('assets.cancel_request') ?? 'Cancel' ?>">
+                                            <i class="bi bi-x-circle me-1"></i><?= trans('assets.cancel_request') ?? 'Cancel Request' ?>
+                                        </button>
+                                    </form>
+                            <?php
+                                    endif;
+                                    // Owner (BANKER): Confirm availability + set/edit price
+                                    $isPurchaseOwnerOfAsset = ($viewContext === 'personal' && $isPurchaseOwner)
+                                        || ($viewContext === 'role' && $hasPurchaseOwnerRole)
+                                        || ($viewContext === 'admin');
+                                    if ($isPurchaseOwnerOfAsset):
+                                        // Fetch current asset price
+                                        $purchaseAsset = $firstPurchaseLog ? (new \App\Service\AssetService())->getAssetById((int)$firstPurchaseLog->asset_id) : null;
+                                        $purchasePrice = null;
+                                        if ($purchaseAsset) {
+                                            $purchasePrice = (new \App\Service\AssetService())->getAssetPriceForAsset($purchaseAsset->asset_type, $purchaseAsset->reference_id);
+                                        }
+                                        $curAuec = $purchasePrice ? (int)($purchasePrice->auec ?? 0) : 0;
+                                        $curCredits = $purchasePrice ? (int)($purchasePrice->credits ?? 0) : 0;
+                                        $maxQty = $purchaseAsset ? (float)$purchaseAsset->quantity : 999;
+                                        $stepQty = ($purchaseAsset && $purchaseAsset->asset_type === \App\Enum\AssetType::ITEM) ? '1' : '0.001';
+                            ?>
+                                    <form method="post" action="/operation/manage" class="d-inline-flex gap-2 align-items-center flex-wrap">
+                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                        <input type="hidden" name="action" value="asset_approve_purchase">
+                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+
+                                        <input type="number" name="confirmed_quantity" class="form-control form-control-sm" style="width:5rem;" min="<?= $stepQty === '1' ? '1' : '0.001' ?>" step="<?= $stepQty ?>" max="<?= htmlspecialchars((string)$maxQty) ?>" value="<?= htmlspecialchars((string)($firstPurchaseLog->quantity ?? 1)) ?>" title="<?= trans('assets.confirm_quantity') ?? 'Confirm quantity' ?>">
+
+                                        <div class="input-group input-group-sm" style="width:auto;">
+                                            <span class="input-group-text">aUEC</span>
+                                            <input type="number" name="auec_price" class="form-control" style="width:6rem;" min="0" value="<?= $curAuec > 0 ? (string)$curAuec : '' ?>" placeholder="0">
+                                        </div>
+                                        <div class="input-group input-group-sm" style="width:auto;">
+                                            <span class="input-group-text"><?= trans('assets.price_credits') ?></span>
+                                            <input type="number" name="credits_price" class="form-control" style="width:6rem;" min="0" value="<?= $curCredits > 0 ? (string)$curCredits : '' ?>" placeholder="0">
+                                        </div>
+
+                                        <button type="submit" class="btn btn-sm btn-primary">
+                                            <span class="spinner-grow spinner-grow-sm me-1 d-none" aria-hidden="true"></span>
+                                            <i class="bi bi-check-lg me-1"></i><?= trans('assets.confirm_available') ?? 'Confirm' ?>
+                                        </button>
+                                    </form>
+                                    <form method="post" action="/operation/manage" class="d-inline ms-1">
+                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                        <input type="hidden" name="action" value="asset_cancel_purchase">
+                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                                        <button type="submit" class="btn btn-sm btn-outline-danger"
+                                            data-confirm="<?= trans('assets.confirm_deny') ?? 'Deny?' ?>" data-confirm-btn-class="btn-danger" data-confirm-btn-text="<?= trans('assets.deny') ?? 'Deny' ?>" data-confirm-title="<?= trans('assets.deny') ?? 'Deny' ?>">
+                                            <i class="bi bi-x-lg me-1"></i><?= trans('assets.deny') ?? 'Deny' ?>
+                                        </button>
+                                    </form>
+                            <?php
+                                    endif;
+                                // ─────────────────────────────────────────────────────────
+                                // PURCHASE — AVAILABLE (APPROVE row) → Requester confirms receipt
+                                // ─────────────────────────────────────────────────────────
+                                elseif ($workflowType === AssetRequestType::PURCHASE->value && $workflowStatus === AssetStatus::AVAILABLE->value
+                                    && $logActionVal === AssetAction::APPROVE->value
+                                    && (($viewContext === 'personal' && $isPurchaseRequester)
+                                        || ($viewContext === 'admin'))):
+                            ?>
+                                    <form method="post" action="/operation/manage" class="d-inline-flex gap-2 align-items-center flex-wrap" id="purchase-receipt-form-<?= (int)$operation->id ?>">
+                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                        <input type="hidden" name="action" value="asset_confirm_receipt_purchase">
+                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                                        <input type="hidden" name="use_immediately" id="purchase_use_immediately_<?= (int)$operation->id ?>" value="0">
+
+                                        <div class="form-check form-switch me-2">
+                                            <input class="form-check-input" type="checkbox" role="switch" id="purchase_use_immediately_switch_<?= (int)$operation->id ?>" onchange="var locSelect = document.getElementById('purchase_location_select_<?= (int)$operation->id ?>'); document.getElementById('purchase_use_immediately_<?= (int)$operation->id ?>').value = this.checked ? '1' : '0'; locSelect.closest('.purchase-location-group').style.display = this.checked ? 'none' : '';">
+                                            <label class="form-check-label small" for="purchase_use_immediately_switch_<?= (int)$operation->id ?>"><?= trans('assets.use_immediately') ?? 'Use Immediately' ?></label>
+                                        </div>
+
+                                        <div class="purchase-location-group">
+                                            <select name="location" id="purchase_location_select_<?= (int)$operation->id ?>" class="form-select form-select-sm" style="width:auto;">
+                                                <?php if ($sourceAssetLocationValue): ?>
+                                                <option value=""><?= trans('assets.same_as_source') ?? 'Same as source' ?> (<?= htmlspecialchars($sourceAssetLocationName ?? '') ?>)</option>
+                                                <?php else: ?>
+                                                <option value=""><?= trans('assets.select_location') ?? 'Select location' ?>…</option>
+                                                <?php endif; ?>
+                                                <?php foreach ((new \App\Service\UexService())->getLocations() as $loc): ?>
+                                                    <option value="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>" <?= ($sourceAssetLocationValue === $loc['type'] . '-' . $loc['id']) ? 'selected' : '' ?>>
+                                                        [<?= htmlspecialchars($loc['group_label'] ?? ucfirst($loc['type'])) ?>]
+                                                        <?= htmlspecialchars($loc['name']) ?>
+                                                    </option>
+                                                <?php endforeach; ?>
+                                            </select>
+                                        </div>
+                                        <button type="submit" class="btn btn-sm btn-success">
+                                            <span class="spinner-grow spinner-grow-sm me-1 d-none" aria-hidden="true"></span>
+                                            <i class="bi bi-check2-all me-1"></i><?= trans('assets.confirm_receipt') ?? 'Confirm Receipt' ?>
+                                        </button>
+                                    </form>
+                                    <form method="post" action="/operation/manage" class="d-inline ms-1">
+                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                        <input type="hidden" name="action" value="asset_cancel_purchase">
+                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                                        <button type="submit" class="btn btn-sm btn-outline-warning"
+                                            data-confirm="<?= trans('assets.confirm_cancel_request') ?? 'Are you sure?' ?>" data-confirm-btn-class="btn-warning" data-confirm-btn-text="<?= trans('assets.cancel_request') ?? 'Cancel' ?>" data-confirm-title="<?= trans('assets.cancel_request') ?? 'Cancel' ?>">
+                                            <i class="bi bi-x-circle me-1"></i><?= trans('assets.cancel_request') ?? 'Cancel' ?>
+                                        </button>
+                                    </form>
+                            <?php
+                                    endif;
                             else:
                                 // Not a workflow row or operation not pending
                             ?>

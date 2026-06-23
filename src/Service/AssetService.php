@@ -19,10 +19,75 @@ use App\Model\AssetPrice;
 class AssetService
 {
     private \PDO $db;
+    private CreditService $creditService;
 
-    public function __construct()
+    public function __construct(?CreditService $creditService = null)
     {
         $this->db = Database::getInstance()->getConnection();
+        $this->creditService = $creditService ?? new CreditService();
+    }
+
+    /**
+     * Calculate the credit cost for requesting a given quantity of an asset.
+     *
+     * Uses the AssetPrice.credits value (per-unit cost) from the asset_price
+     * table. Returns 0.0 when no price is configured (free asset).
+     */
+    public function getAssetCreditCost(Asset $asset, float $quantity): float
+    {
+        if ($asset->asset_type === null) {
+            return 0.0;
+        }
+        $price = $this->getAssetPriceForAsset($asset->asset_type, $asset->reference_id);
+        $unitCredits = (float)($price->credits ?? 0);
+        if ($unitCredits <= 0) {
+            return 0.0;
+        }
+        return round($unitCredits * $quantity, 2);
+    }
+
+    /**
+     * Find the PENDING user_credits row associated with an asset operation.
+     * Returns the credit row id, or null when no pending row exists.
+     */
+    private function findPendingCreditForOperation(int $operationId): ?int
+    {
+        $stmt = $this->db->prepare(
+            "SELECT id FROM user_credits
+             WHERE source_type = :type AND source_id = :opId AND status = :pending
+             LIMIT 1"
+        );
+        $stmt->execute([
+            ':type' => \App\Enum\CreditSourceType::ASSET_PURCHASE->value,
+            ':opId' => $operationId,
+            ':pending' => \App\Enum\CreditStatus::PENDING->value,
+        ]);
+        $id = $stmt->fetchColumn();
+        return $id !== false ? (int)$id : null;
+    }
+
+    /**
+     * Reject (delete) any PENDING credit row associated with an operation.
+     * Safe to call when no pending row exists.
+     */
+    private function rejectPendingCreditForOperation(int $operationId): void
+    {
+        $creditId = $this->findPendingCreditForOperation($operationId);
+        if ($creditId !== null) {
+            $this->creditService->rejectCredit($creditId);
+        }
+    }
+
+    /**
+     * Confirm any PENDING credit row associated with an operation.
+     * Safe to call when no pending row exists.
+     */
+    private function confirmPendingCreditForOperation(int $operationId): void
+    {
+        $creditId = $this->findPendingCreditForOperation($operationId);
+        if ($creditId !== null) {
+            $this->creditService->confirmCredit($creditId);
+        }
     }
 
     /**
@@ -188,6 +253,12 @@ class AssetService
             throw new \Exception(trans('assets.errors.invalid_request_quantity'));
         }
 
+        // --- Credit check: verify the requester can afford this asset ---
+        $creditCost = $this->getAssetCreditCost($asset, $quantity);
+        if ($creditCost > 0 && !$this->creditService->hasSufficientCredits($requesterId, $creditCost)) {
+            throw new \Exception(trans('credits.insufficient'));
+        }
+
         $this->db->beginTransaction();
         try {
             $operationService = new \App\Service\OperationService();
@@ -201,6 +272,17 @@ class AssetService
             );
 
             $this->logAction($assetId, $requesterId, $requesterRole, $asset->owner_id, $asset->role_context, AssetAction::REQUEST, $quantity, $notes, $operationId, AssetRequestType::SHARED_REQUEST, AssetStatus::PENDING, false);
+
+            // --- Credit spend: create PENDING row for this request (anti-duplicate) ---
+            if ($creditCost > 0 && $this->findPendingCreditForOperation($operationId) === null) {
+                $this->creditService->spendCredits(
+                    $requesterId,
+                    $creditCost,
+                    \App\Enum\CreditSourceType::ASSET_PURCHASE->value,
+                    $operationId,
+                    trans('credits.asset_purchase_note', ['quantity' => $quantity, 'asset' => $asset->name ?? ''])
+                );
+            }
 
             $this->db->commit();
             return $operationId;
@@ -278,6 +360,9 @@ class AssetService
             );
             $this->updateFirstWorkflowLogStatus($operationId, AssetRequestType::SHARED_REQUEST, AssetStatus::CANCELLED->value);
 
+            // --- Credit refund: reject the PENDING spend row for this request ---
+            $this->rejectPendingCreditForOperation($operationId);
+
             (new \App\Service\OperationService())->forceUpdateOperationStatus(
                 $operationId,
                 \App\Enum\OperationStatus::CANCELLED
@@ -318,6 +403,9 @@ class AssetService
                 $operationId, AssetRequestType::SHARED_REQUEST, AssetStatus::DENIED, false
             );
             $this->updateFirstWorkflowLogStatus($operationId, AssetRequestType::SHARED_REQUEST, AssetStatus::DENIED->value);
+
+            // --- Credit refund: reject the PENDING spend row for this request ---
+            $this->rejectPendingCreditForOperation($operationId);
 
             (new \App\Service\OperationService())->forceUpdateOperationStatus(
                 $operationId,
@@ -1153,6 +1241,8 @@ class AssetService
                     );
                     // Update the original SHARED_REQUEST log from PENDING to DENIED
                     $this->updateFirstWorkflowLogStatus($operationId, AssetRequestType::SHARED_REQUEST, AssetStatus::DENIED->value);
+                    // --- Credit refund: reject the PENDING spend row for this request ---
+                    $this->rejectPendingCreditForOperation($operationId);
                     break;
                 default:
                     throw new \RuntimeException(trans('assets.errors.unknown_workflow_type', ['type' => $latest['request_type']]));
@@ -1424,6 +1514,9 @@ class AssetService
 
             // 4. Update original SHARED_REQUEST log to COMPLETED
             $this->updateFirstWorkflowLogStatus($operationId, AssetRequestType::SHARED_REQUEST, AssetStatus::COMPLETED->value);
+
+            // --- Credit confirm: finalize the PENDING spend row for this request ---
+            $this->confirmPendingCreditForOperation($operationId);
 
             (new \App\Service\OperationService())->updateOperationStatus(
                 $operationId,
@@ -1736,5 +1829,525 @@ class AssetService
         $stmt = $this->db->prepare($sql);
         $stmt->execute();
         return $stmt->fetchAll(\PDO::FETCH_ASSOC);
+    }
+
+    // ==================================================================
+    //  ASSET PURCHASE WORKFLOW (BANKER hangar → user, paid with aUEC/credits)
+    //  Phases: 1) request  2) owner approves availability+price
+    //          3) user confirms receipt  3a) auto-complete if no aUEC
+    //          4) banker confirms aUEC payment receipt
+    // ==================================================================
+
+    /**
+     * Phase 1 — User requests to purchase an asset from the BANKER hangar.
+     *
+     * Creates an ASSET_PURCHASE operation (PENDING), a BUY asset_log,
+     * a PENDING credit spend row (if paying with credits), and a PENDING
+     * bank transaction (if paying with aUEC).
+     *
+     * @return int Operation ID
+     */
+    public function purchaseAsset(
+        int $assetId,
+        int $requesterId,
+        ?string $requesterRole,
+        float $quantity,
+        ?string $notes,
+        bool $payWithCredits,
+        bool $payWithAuec
+    ): int {
+        $asset = $this->getAssetById($assetId);
+        if (!$asset) {
+            throw new \Exception(trans('assets.errors.not_found'));
+        }
+        if ($asset->role_context !== SystemRole::BANKER->value) {
+            throw new \Exception(trans('assets.errors.not_banker_asset'));
+        }
+        if ($quantity > $asset->quantity || $quantity <= 0) {
+            throw new \Exception(trans('assets.errors.invalid_request_quantity'));
+        }
+        if (!$payWithCredits && !$payWithAuec) {
+            throw new \Exception(trans('assets.errors.no_payment_method'));
+        }
+
+        $price = $this->getAssetPriceForAsset($asset->asset_type, $asset->reference_id);
+        $auecUnit = (int)($price->auec ?? 0);
+        $creditsUnit = (int)($price->credits ?? 0);
+
+        $creditCost = 0.0;
+        $auecCost = 0;
+
+        if ($payWithCredits) {
+            $creditCost = round($creditsUnit * $quantity, 2);
+            if ($creditCost > 0 && !$this->creditService->hasSufficientCredits($requesterId, $creditCost)) {
+                throw new \Exception(trans('credits.insufficient'));
+            }
+        }
+        if ($payWithAuec) {
+            $auecCost = (int)round($auecUnit * $quantity);
+        }
+
+        $this->db->beginTransaction();
+        try {
+            $operationService = new \App\Service\OperationService();
+            $operationId = $operationService->createAssetOperation(
+                $requesterId,
+                OperationType::ASSET_PURCHASE,
+                OperationStatus::PENDING,
+                $notes ?? 'Asset purchase request',
+                $asset->role_context,
+                $asset->owner_id
+            );
+
+            $this->logAction(
+                $assetId,
+                $requesterId,
+                $requesterRole,
+                $asset->owner_id,
+                $asset->role_context,
+                AssetAction::BUY,
+                $quantity,
+                $notes,
+                $operationId,
+                AssetRequestType::PURCHASE,
+                AssetStatus::PENDING,
+                false
+            );
+
+            if ($payWithCredits && $creditCost > 0) {
+                $this->creditService->spendCredits(
+                    $requesterId,
+                    $creditCost,
+                    \App\Enum\CreditSourceType::ASSET_PURCHASE->value,
+                    $operationId,
+                    trans('credits.asset_purchase_note', ['quantity' => $quantity, 'asset' => $asset->name ?? ''])
+                );
+            }
+
+            if ($payWithAuec && $auecCost > 0) {
+                $transactionService = new \App\Service\TransactionService();
+                $transactionService->createTransaction(
+                    $requesterId,
+                    \App\Enum\TransactionType::ASSET_PURCHASE,
+                    $auecCost,
+                    '+',
+                    $notes ?? trans('assets.purchase_title'),
+                    \App\Enum\TransactionStatus::PENDING,
+                    $asset->owner_id,
+                    SystemRole::BANKER,
+                    $requesterRole !== null ? SystemRole::tryFrom($requesterRole) : null,
+                    $operationId
+                );
+            }
+
+            $this->db->commit();
+            return $operationId;
+        } catch (\Exception $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Find the PENDING aUEC bank transaction for an asset purchase operation.
+     * Returns the transaction row as array, or null.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function findPendingAuecTransactionForOperation(int $operationId): ?array
+    {
+        $stmt = $this->db->prepare(
+            "SELECT * FROM bank_transactions
+             WHERE operation_id = :op
+               AND transaction_type = :type
+               AND status = :pending
+             ORDER BY id ASC LIMIT 1"
+        );
+        $stmt->execute([
+            ':op' => $operationId,
+            ':type' => \App\Enum\TransactionType::ASSET_PURCHASE->value,
+            ':pending' => \App\Enum\TransactionStatus::PENDING->value,
+        ]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        return $row ?: null;
+    }
+
+    /**
+     * Check whether an asset purchase operation has any PENDING aUEC transaction.
+     */
+    private function hasPendingAuecTransaction(int $operationId): bool
+    {
+        return $this->findPendingAuecTransactionForOperation($operationId) !== null;
+    }
+
+    /**
+     * Phase 2 — BANKER/owner confirms availability and sets/updates the price.
+     *
+     * - Updates asset_price if auec/credits changed or were missing
+     * - Creates or updates the PENDING aUEC transaction if amount changed
+     * - Recreates the PENDING credit row if the credit cost changed
+     * - Moves the workflow log from PENDING → AVAILABLE
+     */
+    public function approvePurchaseByOwner(
+        int $operationId,
+        int $ownerId,
+        float $confirmedQuantity,
+        ?int $auecPrice,
+        ?int $creditsPrice,
+        ?string $notes
+    ): void {
+        $latest = $this->getLatestWorkflowLog($operationId);
+        if (!$latest || $latest['request_type'] !== AssetRequestType::PURCHASE->value) {
+            throw new \RuntimeException(trans('assets.errors.not_purchase'));
+        }
+        if ($latest['status'] !== AssetStatus::PENDING->value) {
+            throw new \RuntimeException(trans('assets.errors.purchase_not_pending'));
+        }
+
+        $first = $this->getFirstWorkflowLog($operationId, AssetRequestType::PURCHASE);
+        $normalizedOwnerRole = $latest['target_role_context'] === '' ? null : $latest['target_role_context'];
+        if ((int)$first['target_id'] !== $ownerId || $first['target_role_context'] !== $normalizedOwnerRole) {
+            throw new \RuntimeException(trans('assets.errors.owner_only_modify'));
+        }
+
+        $asset = $this->getAssetById((int)$first['asset_id']);
+        if (!$asset) {
+            throw new \RuntimeException(trans('assets.errors.not_found'));
+        }
+        if ($confirmedQuantity <= 0 || $confirmedQuantity > $asset->quantity) {
+            throw new \RuntimeException(trans('assets.errors.invalid_quantity_range'));
+        }
+
+        // Validate that at least one price is set (>0) — owner must configure a price
+        $auecPrice = $auecPrice ?? 0;
+        $creditsPrice = $creditsPrice ?? 0;
+        if ($auecPrice <= 0 && $creditsPrice <= 0) {
+            throw new \RuntimeException(trans('assets.set_price_required'));
+        }
+
+        $this->db->beginTransaction();
+        try {
+            // 1. Upsert the asset price
+            $this->upsertAssetPrice($asset->asset_type, $asset->reference_id, $auecPrice > 0 ? $auecPrice : null, $creditsPrice > 0 ? $creditsPrice : null);
+
+            // 2. Update the confirmed quantity on the first PURCHASE log
+            $stmt = $this->db->prepare(
+                "UPDATE asset_logs SET quantity = :qty
+                 WHERE id = (SELECT id FROM asset_logs
+                             WHERE operation_id = :op AND request_type = :rt
+                             ORDER BY id ASC LIMIT 1)"
+            );
+            $stmt->execute([':qty' => $confirmedQuantity, ':op' => $operationId, ':rt' => AssetRequestType::PURCHASE->value]);
+
+            // 3. Handle aUEC transaction: create or update amount
+            $auecCost = (int)round($auecPrice * $confirmedQuantity);
+            $existingTx = $this->findPendingAuecTransactionForOperation($operationId);
+            if ($auecCost > 0) {
+                $transactionService = new \App\Service\TransactionService();
+                if ($existingTx) {
+                    if ((int)$existingTx['amount'] !== $auecCost) {
+                        $transactionService->updateTransactionAmount((int)$existingTx['id'], $auecCost);
+                    }
+                } else {
+                    $transactionService->createTransaction(
+                        (int)$first['initiator_id'],
+                        \App\Enum\TransactionType::ASSET_PURCHASE,
+                        $auecCost,
+                        '+',
+                        $notes ?? trans('assets.purchase_title'),
+                        \App\Enum\TransactionStatus::PENDING,
+                        $ownerId,
+                        SystemRole::BANKER,
+                        $first['initiator_role_context'] !== null ? SystemRole::tryFrom($first['initiator_role_context']) : null,
+                        $operationId
+                    );
+                }
+            } elseif ($existingTx) {
+                // Price changed to 0 aUEC — delete the pending transaction
+                (new \App\Service\TransactionService())->deleteTransaction((int)$existingTx['id']);
+            }
+
+            // 4. Handle credits: if cost changed, recreate the PENDING row
+            $creditCost = round($creditsPrice * $confirmedQuantity, 2);
+            $existingCreditId = $this->findPendingCreditForOperation($operationId);
+            if ($creditCost > 0) {
+                if ($existingCreditId !== null) {
+                    // Delete and recreate with new amount
+                    $this->creditService->rejectCredit($existingCreditId);
+                }
+                $this->creditService->spendCredits(
+                    (int)$first['initiator_id'],
+                    $creditCost,
+                    \App\Enum\CreditSourceType::ASSET_PURCHASE->value,
+                    $operationId,
+                    trans('credits.asset_purchase_note', ['quantity' => $confirmedQuantity, 'asset' => $asset->name ?? ''])
+                );
+            } elseif ($existingCreditId !== null) {
+                // Credits price removed — refund
+                $this->creditService->rejectCredit($existingCreditId);
+            }
+
+            // 5. Log APPROVE and move workflow to AVAILABLE
+            $this->logAction(
+                (int)$first['asset_id'],
+                $ownerId,
+                $latest['target_role_context'],
+                (int)$first['initiator_id'],
+                $first['initiator_role_context'],
+                AssetAction::APPROVE,
+                $confirmedQuantity,
+                $notes,
+                $operationId,
+                AssetRequestType::PURCHASE,
+                AssetStatus::AVAILABLE,
+                false
+            );
+
+            $this->db->commit();
+        } catch (\Exception $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Phase 3 — Requester confirms receipt of the purchased asset.
+     *
+     * - Deducts quantity from the BANKER asset
+     * - If useImmediately: logs TRANSFER COMPLETED, no new asset
+     * - If location selected: creates asset in requester hangar via addAsset()
+     * - Confirms the PENDING credit row
+     * - If no PENDING aUEC transaction: completes the operation (Phase 3a)
+     * - If PENDING aUEC transaction exists: operation stays PENDING for Phase 4
+     */
+    public function confirmPurchaseReceipt(
+        int $operationId,
+        int $requesterId,
+        bool $useImmediately,
+        ?string $locationType,
+        ?int $locationId
+    ): void {
+        $latest = $this->getLatestWorkflowLog($operationId);
+        if (!$latest || $latest['request_type'] !== AssetRequestType::PURCHASE->value) {
+            throw new \RuntimeException(trans('assets.errors.not_purchase'));
+        }
+        if ($latest['status'] !== AssetStatus::AVAILABLE->value) {
+            throw new \RuntimeException(trans('assets.errors.purchase_not_available'));
+        }
+
+        $first = $this->getFirstWorkflowLog($operationId, AssetRequestType::PURCHASE);
+        $normalizedRequesterRole = $first['initiator_role_context'] === '' ? null : $first['initiator_role_context'];
+        if ((int)$first['initiator_id'] !== $requesterId) {
+            throw new \RuntimeException(trans('assets.errors.unauthorized'));
+        }
+
+        $asset = $this->getAssetById((int)$first['asset_id']);
+        if (!$asset || $asset->quantity < (float)$first['quantity']) {
+            throw new \RuntimeException(trans('assets.errors.quantity_no_longer_sufficient'));
+        }
+
+        // Default to source asset location if none provided
+        if (!$useImmediately && ($locationType === null || $locationId === null)) {
+            $locationType = $asset->location_type;
+            $locationId = $asset->location_id;
+        }
+
+        $this->db->beginTransaction();
+        try {
+            // 1. Deduct quantity from the BANKER asset
+            $this->db->prepare('UPDATE assets SET quantity = quantity - :qty WHERE id = :id')
+                ->execute([':qty' => $first['quantity'], ':id' => $first['asset_id']]);
+            $this->db->prepare("UPDATE assets SET quantity = 0, status = '" . AssetStatus::EMPTY->value . "' WHERE quantity <= 0 AND id = :id")
+                ->execute([':id' => $first['asset_id']]);
+
+            if ($useImmediately) {
+                $this->logAction(
+                    (int)$first['asset_id'],
+                    (int)$first['target_id'],
+                    $first['target_role_context'],
+                    $requesterId,
+                    $normalizedRequesterRole,
+                    AssetAction::TRANSFER,
+                    (float)$first['quantity'],
+                    'Purchased asset used immediately',
+                    $operationId,
+                    AssetRequestType::PURCHASE,
+                    AssetStatus::COMPLETED,
+                    false
+                );
+            } else {
+                // Log TRANSFER as PENDING first
+                $this->logAction(
+                    (int)$first['asset_id'],
+                    (int)$first['target_id'],
+                    $first['target_role_context'],
+                    $requesterId,
+                    $normalizedRequesterRole,
+                    AssetAction::TRANSFER,
+                    (float)$first['quantity'],
+                    'Purchased asset receipt confirmed',
+                    $operationId,
+                    AssetRequestType::PURCHASE,
+                    AssetStatus::PENDING,
+                    false
+                );
+
+                // Add asset to requester hangar
+                $this->addAsset(
+                    $requesterId,
+                    $normalizedRequesterRole,
+                    $asset->reference_id,
+                    $asset->asset_type,
+                    (float)$first['quantity'],
+                    $asset->quality,
+                    'Purchased asset received',
+                    $locationType,
+                    $locationId,
+                    $operationId,
+                    false,
+                    (int)$first['asset_id']
+                );
+
+                // Update TRANSFER log to COMPLETED
+                $this->updateLatestWorkflowLogStatus($operationId, AssetStatus::COMPLETED->value);
+            }
+
+            // 2. Update original PURCHASE log to COMPLETED
+            $this->updateFirstWorkflowLogStatus($operationId, AssetRequestType::PURCHASE, AssetStatus::COMPLETED->value);
+
+            // 3. Confirm the PENDING credit row
+            $this->confirmPendingCreditForOperation($operationId);
+
+            // 4. Check for PENDING aUEC transaction
+            $operationService = new \App\Service\OperationService();
+            if (!$this->hasPendingAuecTransaction($operationId)) {
+                // Phase 3a: no aUEC payment → auto-complete
+                $operationService->forceUpdateOperationStatus($operationId, OperationStatus::COMPLETED);
+            }
+            // else: operation stays PENDING for Phase 4 (banker confirms aUEC receipt)
+
+            $this->db->commit();
+        } catch (\Exception $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Cancel a purchase request by the requester (Phases 1-2, before receipt).
+     * Refunds credits (reject PENDING row) and deletes the PENDING aUEC transaction.
+     */
+    public function cancelPurchaseByRequester(int $operationId, int $requesterId): void
+    {
+        $latest = $this->getLatestWorkflowLog($operationId);
+        if (!$latest || $latest['request_type'] !== AssetRequestType::PURCHASE->value) {
+            throw new \RuntimeException(trans('assets.errors.not_purchase'));
+        }
+        if (!in_array($latest['status'], [AssetStatus::PENDING->value, AssetStatus::AVAILABLE->value], true)) {
+            throw new \RuntimeException(trans('assets.errors.purchase_cancel_invalid_state'));
+        }
+
+        $first = $this->getFirstWorkflowLog($operationId, AssetRequestType::PURCHASE);
+        if ((int)$first['initiator_id'] !== $requesterId) {
+            throw new \RuntimeException(trans('assets.errors.requester_only_cancel'));
+        }
+
+        $this->db->beginTransaction();
+        try {
+            $this->logAction(
+                (int)$first['asset_id'],
+                $requesterId,
+                $first['initiator_role_context'],
+                (int)$first['target_id'],
+                $first['target_role_context'],
+                AssetAction::DENY,
+                (float)$first['quantity'],
+                'Purchase cancelled by requester',
+                $operationId,
+                AssetRequestType::PURCHASE,
+                AssetStatus::CANCELLED,
+                false
+            );
+            $this->updateFirstWorkflowLogStatus($operationId, AssetRequestType::PURCHASE, AssetStatus::CANCELLED->value);
+
+            // Refund credits
+            $this->rejectPendingCreditForOperation($operationId);
+
+            // Delete PENDING aUEC transaction
+            $existingTx = $this->findPendingAuecTransactionForOperation($operationId);
+            if ($existingTx) {
+                (new \App\Service\TransactionService())->deleteTransaction((int)$existingTx['id']);
+            }
+
+            (new \App\Service\OperationService())->forceUpdateOperationStatus($operationId, OperationStatus::CANCELLED);
+            $this->db->commit();
+        } catch (\Exception $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Cancel/deny a purchase by the owner (Phases 1-2, before receipt).
+     * Refunds credits and deletes the PENDING aUEC transaction.
+     */
+    public function cancelPurchaseByOwner(int $operationId, int $ownerId): void
+    {
+        $latest = $this->getLatestWorkflowLog($operationId);
+        if (!$latest || $latest['request_type'] !== AssetRequestType::PURCHASE->value) {
+            throw new \RuntimeException(trans('assets.errors.not_purchase'));
+        }
+        if (!in_array($latest['status'], [AssetStatus::PENDING->value, AssetStatus::AVAILABLE->value], true)) {
+            throw new \RuntimeException(trans('assets.errors.purchase_cancel_invalid_state'));
+        }
+
+        $first = $this->getFirstWorkflowLog($operationId, AssetRequestType::PURCHASE);
+        if ((int)$first['target_id'] !== $ownerId) {
+            throw new \RuntimeException(trans('assets.errors.owner_only_deny'));
+        }
+
+        $this->db->beginTransaction();
+        try {
+            $this->logAction(
+                (int)$first['asset_id'],
+                $ownerId,
+                $first['target_role_context'],
+                (int)$first['initiator_id'],
+                $first['initiator_role_context'],
+                AssetAction::DENY,
+                (float)$first['quantity'],
+                'Purchase denied by owner',
+                $operationId,
+                AssetRequestType::PURCHASE,
+                AssetStatus::DENIED,
+                false
+            );
+            $this->updateFirstWorkflowLogStatus($operationId, AssetRequestType::PURCHASE, AssetStatus::DENIED->value);
+
+            // Refund credits
+            $this->rejectPendingCreditForOperation($operationId);
+
+            // Delete PENDING aUEC transaction
+            $existingTx = $this->findPendingAuecTransactionForOperation($operationId);
+            if ($existingTx) {
+                (new \App\Service\TransactionService())->deleteTransaction((int)$existingTx['id']);
+            }
+
+            (new \App\Service\OperationService())->forceUpdateOperationStatus($operationId, OperationStatus::CANCELLED);
+            $this->db->commit();
+        } catch (\Exception $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
     }
 }

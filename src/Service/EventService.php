@@ -12,10 +12,12 @@ use PDO;
 class EventService
 {
     private PDO $db;
+    private CreditService $creditService;
 
-    public function __construct()
+    public function __construct(?CreditService $creditService = null)
     {
         $this->db = Database::getInstance()->getConnection();
+        $this->creditService = $creditService ?? new CreditService();
     }
 
     /**
@@ -1019,6 +1021,9 @@ class EventService
 
             $this->db->prepare("UPDATE discord_events SET attendance_checked = 1 WHERE id = ?")->execute([$eventId]);
 
+            // Hook: generate PENDING credit rows for eligible participants
+            $this->generateEventCredits($eventId);
+
             // Fetch fresh event data for the bot
             $parts = $this->getEventParticipants($eventId);
             $stmt_json = $this->db->prepare("SELECT published_assignments_data, published_squads_data, published_useful_vehicle_ids, c.allow_join, c.allow_maybe, c.allow_decline, c.allow_remove FROM discord_events e LEFT JOIN discord_events_category c ON e.category = c.id WHERE e.id = ?");
@@ -1047,6 +1052,76 @@ class EventService
         }
 
         return ['processed' => count($events), 'finalized_events' => $finalized_events];
+    }
+
+    /**
+     * Generate PENDING EVENT_CREDIT rows for all eligible participants of a finalized event.
+     *
+     * Eligibility:
+     *   - signup status = 'accepted'
+     *   - minutes_present > 0
+     *   - category roles do NOT contain "unit_role"
+     *   - no existing user_credits row for the same (userId, eventId) pair
+     *
+     * Called automatically after attendance_checked is set to 1.
+     */
+    public function generateEventCredits(int $eventId): void
+    {
+        $participants = $this->getFinalizedEventParticipants($eventId);
+
+        foreach ($participants as $p) {
+            $userId = (int)$p['user_id'];
+
+            // Skip if a credit row already exists for this user+event
+            if ($this->eventCreditExists($userId, $eventId)) {
+                continue;
+            }
+
+            $amount = $this->creditService->calculateEventCredits($userId, $eventId);
+            if ($amount > 0) {
+                $note = trans('events.credit_note', ['event' => $eventId]);
+                $this->creditService->addEventCredit($userId, $eventId, $amount, $note);
+            }
+        }
+    }
+
+    /**
+     * Confirm all PENDING EVENT_CREDIT rows for a given event.
+     *
+     * Should be called when the event is fully finalized (e.g. after payments
+     * are processed, or manually by an admin).
+     */
+    public function confirmEventCredits(int $eventId): void
+    {
+        $stmt = $this->db->prepare("
+            SELECT id
+            FROM user_credits
+            WHERE source_type = 'EVENT_CREDIT'
+              AND source_id = :eid
+              AND status = 'PENDING'
+        ");
+        $stmt->execute([':eid' => $eventId]);
+
+        foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $creditId) {
+            $this->creditService->confirmCredit((int)$creditId);
+        }
+    }
+
+    /**
+     * Check whether an EVENT_CREDIT row already exists for a user+event pair.
+     */
+    private function eventCreditExists(int $userId, int $eventId): bool
+    {
+        $stmt = $this->db->prepare("
+            SELECT 1
+            FROM user_credits
+            WHERE user_id = :uid
+              AND source_type = 'EVENT_CREDIT'
+              AND source_id = :eid
+            LIMIT 1
+        ");
+        $stmt->execute([':uid' => $userId, ':eid' => $eventId]);
+        return (bool)$stmt->fetchColumn();
     }
 
     /**

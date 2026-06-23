@@ -132,6 +132,10 @@ try {
         $controller = new \App\Controller\AdminEventController();
         $controller->saveVoiceChannels(); // Save Voice Channels for Presence
 
+    } elseif ($requestUri === '/admin/events/confirm-credits') {
+        $controller = new \App\Controller\AdminEventController();
+        $controller->confirmCredits(); // Confirm PENDING event credits
+
     } elseif ($requestUri === '/api/bot/sync-roles') {
         $controller = new \App\Controller\Api\BotController();
         $controller->syncRoles();
@@ -255,6 +259,18 @@ try {
              http_response_code(405);
         }
 
+    } elseif ($requestUri === '/profile/credits') {
+        $controller = new \App\Controller\ProfileController();
+        $controller->credits();
+
+    } elseif ($requestUri === '/profile/credits-widget') {
+        $controller = new \App\Controller\ProfileController();
+        $controller->creditsWidget();
+
+    } elseif ($requestUri === '/admin/credits/adjust') {
+        $controller = new \App\Controller\ProfileController();
+        $controller->adminAdjustCredits();
+
     // --- VEHICLES ---
     } elseif ($requestUri === '/vehicles') {
         $service = new \App\Service\UserVehicleService();
@@ -357,6 +373,10 @@ try {
     } elseif ($requestUri === '/assets/price') {
         $controller = new \App\Controller\AssetController();
         $controller->priceEdit();
+
+    } elseif ($requestUri === '/assets/purchase') {
+        $controller = new \App\Controller\AssetController();
+        $controller->purchase();
 
     } elseif (preg_match('#^/assets/(storekeeper|banker|captain|merchant)$#', $requestUri, $matches)) {
         $controller = new \App\Controller\AssetController();
@@ -504,6 +524,15 @@ try {
         $controller = new \App\Controller\AdminLoadoutFpsController();
         $controller->delete((int)$matches[1]);
         
+    // --- MEMBERS ---
+    } elseif ($requestUri === '/members') {
+        $controller = new \App\Controller\UserController();
+        $controller->index();
+
+    } elseif ($requestUri === '/members/list') {
+        $controller = new \App\Controller\UserController();
+        $controller->renderList();
+
     } else {
         http_response_code(404);
         echo "404 Not Found";

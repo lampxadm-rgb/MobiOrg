@@ -8,6 +8,7 @@ use App\Enum\SystemRole;
 use App\Enum\OperationType;
 use App\Enum\OperationStatus;
 use App\Service\AssetService;
+use App\Service\CreditService;
 use App\Enum\TransactionType;
 use App\Enum\TransactionStatus;
 
@@ -17,13 +18,15 @@ class OperationService
     private TransactionService $transactionService;
     private UserService $userService;
     private AssetService $assetService;
+    private CreditService $creditService;
 
-    public function __construct(?TransactionService $transactionService = null, ?UserService $userService = null, ?AssetService $assetService = null)
+    public function __construct(?TransactionService $transactionService = null, ?UserService $userService = null, ?AssetService $assetService = null, ?CreditService $creditService = null)
     {
         $this->pdo = Database::getInstance()->getConnection();
         $this->transactionService = $transactionService ?? new TransactionService();
         $this->userService = $userService ?? new UserService();
         $this->assetService = $assetService ?? new AssetService();
+        $this->creditService = $creditService ?? new CreditService();
     }
 
     /**
@@ -534,7 +537,7 @@ class OperationService
                     )
                     OR ($managerCondition)
                 )
-                AND o.type IN ('" . implode("','", OperationType::getBankTypes()) . "')
+                AND o.type IN ('" . implode("','", array_merge(OperationType::getBankTypes(), [OperationType::ASSET_PURCHASE->value])) . "')
                 ORDER BY o.created_at DESC, o.id DESC";
 
         $stmt = $this->pdo->prepare($sql);
@@ -656,7 +659,7 @@ class OperationService
             $targetUserId = $autoApproveBanker ? $userId : null;
             $targetRole = $autoApproveBanker ? SystemRole::BANKER : null;
 
-            $this->transactionService->createTransaction(
+            $transactionId = $this->transactionService->createTransaction(
                 $userId,
                 $type,
                 $amount,
@@ -668,6 +671,11 @@ class OperationService
                 null,
                 $operationId
             );
+
+            // When a DONATION is auto-approved (banker), award credits immediately.
+            if ($type === TransactionType::DONATION && $autoApproveBanker) {
+                $this->awardDonationCredits($userId, $transactionId, (float)$amount);
+            }
 
             $this->pdo->commit();
             return $operationId;
@@ -899,10 +907,76 @@ class OperationService
                 }
             }
 
+            // Award donation credits when a DONATION transaction is confirmed.
+            // The initiator is the user who made the donation.
+            if ($transactionType === TransactionType::DONATION->value && $transaction !== null) {
+                $donationUserId = (int)$transaction->initiator_user_id;
+                $this->awardDonationCredits($donationUserId, $transactionId, (float)$originalAmount);
+            }
+
+            // Phase 4 of ASSET_PURCHASE: when the banker confirms the aUEC
+            // payment transaction, also confirm any PENDING credit rows
+            // (ASSET_PURCHASE) that belong to the same operation.
+            if ($transactionType === TransactionType::ASSET_PURCHASE->value && $operationId) {
+                $this->confirmPendingCreditsForOperation($operationId);
+            }
+
             $this->pdo->commit();
         } catch (\Exception $e) {
             $this->pdo->rollBack();
             throw $e;
+        }
+    }
+
+    /**
+     * Award donation credits to a user based on the donated aUEC amount.
+     *
+     * Uses CreditService::calculateDonationCredits() with the credit_divisor
+     * system setting.  When the divisor is 0 (or the calculated credits are 0)
+     * no credit row is created.  The credit row is created directly in
+     * CONFIRMED status because the donation transaction has already been
+     * confirmed.  Duplicate rows for the same transaction are prevented inside
+     * CreditService::addConfirmedDonationCredit().
+     */
+    private function awardDonationCredits(int $userId, int $transactionId, float $amountAuec): void
+    {
+        if ($userId <= 0 || $transactionId <= 0 || $amountAuec <= 0) {
+            return;
+        }
+
+        $credits = $this->creditService->calculateDonationCredits($userId, $amountAuec);
+        if ($credits <= 0) {
+            return;
+        }
+
+        $this->creditService->addConfirmedDonationCredit(
+            $userId,
+            $transactionId,
+            $credits,
+            trans('credits.donation_note', ['amount' => number_format($amountAuec, 0, '', '.')])
+        );
+    }
+
+    /**
+     * Confirm all PENDING ASSET_PURCHASE credit rows for an operation.
+     *
+     * Called during Phase 4 of the asset purchase workflow: when the banker
+     * confirms the aUEC payment transaction, any PENDING credit spending
+     * rows that belong to the same operation are also confirmed.
+     */
+    private function confirmPendingCreditsForOperation(int $operationId): void
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT id FROM user_credits
+            WHERE source_id = :opId
+              AND source_type = 'ASSET_PURCHASE'
+              AND status = 'PENDING'
+        ");
+        $stmt->execute([':opId' => $operationId]);
+        $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+
+        foreach ($rows as $row) {
+            $this->creditService->confirmCredit((int)$row['id']);
         }
     }
 

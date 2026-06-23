@@ -22,13 +22,13 @@ $linkBase = $linkBase ?? '/assets/operation';
             <table class="table table-hover align-middle mb-0">
                 <thead>
                     <tr>
-                        <th>Name</th>
-                        <th>Type</th>
-                        <th>Quantity</th>
-                        <th>Quality</th>
-                        <th>Location</th>
-                        <th>Manager</th>
-                        <th>Status</th>
+                        <th><?= trans('assets.name') ?></th>
+                        <th><?= trans('common.type') ?></th>
+                        <th><?= trans('assets.quantity') ?></th>
+                        <th><?= trans('assets.quality') ?></th>
+                        <th><?= trans('assets.location') ?></th>
+                        <th><?= trans('assets.manager') ?></th>
+                        <th><?= trans('assets.status') ?></th>
                         <th class="text-end"></th>
                     </tr>
                 </thead>

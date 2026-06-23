@@ -9,11 +9,11 @@ use App\Enum\AssetStatus;
 use App\Enum\SystemRole;
 
 $sections = [
-    'personal'    => ['label' => 'Personal',     'icon' => 'bi-person-fill',    'color' => 'primary'],
-    SystemRole::STOREKEEPER->value => ['label' => 'Storekeeper',  'icon' => 'bi-box2-fill',      'color' => 'danger'],
-    SystemRole::BANKER->value      => ['label' => 'Banker',        'icon' => 'bi-briefcase-fill', 'color' => 'info'],
-    SystemRole::CAPTAIN->value     => ['label' => 'Captain',       'icon' => 'bi-star-fill',      'color' => 'warning'],
-    SystemRole::MERCHANT->value    => ['label' => 'Merchant',      'icon' => 'bi-cart-fill',      'color' => 'success'],
+    'personal'    => ['label' => trans('assets.personal'),       'icon' => 'bi-person-fill',    'color' => 'primary'],
+    SystemRole::STOREKEEPER->value => ['label' => trans('roles.storekeeper'),  'icon' => 'bi-box2-fill',      'color' => 'danger'],
+    SystemRole::BANKER->value      => ['label' => trans('roles.banker'),        'icon' => 'bi-briefcase-fill', 'color' => 'info'],
+    SystemRole::CAPTAIN->value     => ['label' => trans('roles.captain'),       'icon' => 'bi-star-fill',      'color' => 'warning'],
+    SystemRole::MERCHANT->value    => ['label' => trans('roles.merchant'),      'icon' => 'bi-cart-fill',      'color' => 'success'],
 ];
 
 $pendingOperations = $pendingOperations ?? [];
@@ -21,14 +21,14 @@ $linkBase = '/assets/admin/operation';
 ?>
 
 <div class="d-flex justify-content-between align-items-center mb-4">
-    <h1 class="h3 mb-0"><i class="bi bi-globe-americas me-2"></i>All Assets — Admin View</h1>
+    <h1 class="h3 mb-0"><i class="bi bi-globe-americas me-2"></i<?= trans('assets.all_assets_admin') ?></h1>
     <div class="d-flex gap-2">
         <?php if ($includeEmpty): ?>
-            <a href="/assets/admin" class="btn btn-outline-secondary btn-sm">Hide Empty</a>
+            <a href="/assets/admin" class="btn btn-outline-secondary btn-sm"><?= trans('assets.hide_empty') ?></a>
         <?php else: ?>
-            <a href="/assets/admin?include_empty=1" class="btn btn-outline-secondary btn-sm">Show Empty</a>
+            <a href="/assets/admin?include_empty=1" class="btn btn-outline-secondary btn-sm"><?= trans('assets.show_empty') ?></a>
         <?php endif; ?>
-        <a href="/assets" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left"></i> Back</a>
+        <a href="/assets" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left"></i> <?= trans('general.back') ?></a>
     </div>
 </div>
 
@@ -60,19 +60,19 @@ $linkBase = '/assets/admin/operation';
                     <thead class="table-light">
                         <tr>
                             <th>#</th>
-                            <th>Owner</th>
-                            <th>Asset</th>
-                            <th>Type</th>
-                            <th>Qty</th>
-                            <th>Location</th>
-                            <th>Status</th>
-                            <th>Shared</th>
-                            <th class="text-end">Actions</th>
+                            <th><?= trans('assets.owner') ?></th>
+                            <th><?= trans('assets.asset_label') ?></th>
+                            <th><?= trans('common.type') ?></th>
+                            <th><?= trans('assets.qty') ?></th>
+                            <th><?= trans('assets.location') ?></th>
+                            <th><?= trans('assets.status') ?></th>
+                            <th><?= trans('assets.shared_label') ?></th>
+                            <th class="text-end"><?= trans('common.actions') ?></th>
                         </tr>
                     </thead>
                     <tbody>
                     <?php if (empty($grouped[$key])): ?>
-                        <tr><td colspan="9" class="text-center py-3 text-muted">No assets.</td></tr>
+                        <tr><td colspan="9" class="text-center py-3 text-muted"><?= trans('assets.no_assets') ?></td></tr>
                     <?php else: ?>
                         <?php foreach ($grouped[$key] as $asset): ?>
                         <tr>
@@ -96,14 +96,14 @@ $linkBase = '/assets/admin/operation';
                             </td>
                             <td>
                                 <?php if ($asset->is_shared): ?>
-                                    <i class="bi bi-people-fill text-success" title="Shared"></i>
+                                    <i class="bi bi-people-fill text-success" title="<?= trans('assets.shared_label') ?>"></i>
                                 <?php else: ?>
-                                    <i class="bi bi-lock-fill text-muted" title="Private"></i>
+                                    <i class="bi bi-lock-fill text-muted" title="<?= trans('assets.private_label') ?>"></i>
                                 <?php endif; ?>
                             </td>
                             <td class="text-end">
                                 <a href="/assets/admin/history?id=<?= $asset->id ?>" class="btn btn-sm btn-outline-primary">
-                                    <i class="bi bi-eye me-1"></i>Details
+                                    <i class="bi bi-eye me-1"></i><?= trans('assets.details') ?>
                                 </a>
                             </td>
                         </tr>

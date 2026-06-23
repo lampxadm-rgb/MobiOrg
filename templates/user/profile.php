@@ -85,5 +85,21 @@
                 <?= trans('profile.last_login') ?> <?= htmlspecialchars($user->last_date) ?>
             </div>
         </div>
+
+        <!-- Credits Widget (HTMX lazy loaded) -->
+        <div id="credits-widget-container"
+             hx-get="/profile/credits-widget"
+             hx-trigger="load"
+             hx-swap="innerHTML"
+             class="mt-4">
+            <div class="card shadow-sm">
+                <div class="card-body text-center py-4">
+                    <div class="spinner-grow text-primary" role="status">
+                        <span class="visually-hidden"><?= trans('general.loading') ?></span>
+                    </div>
+                    <p class="mt-2 text-muted mb-0"><?= trans('credits.widget_title') ?></p>
+                </div>
+            </div>
+        </div>
     </div>
 </div>

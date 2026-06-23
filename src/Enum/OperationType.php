@@ -16,13 +16,14 @@ enum OperationType: string
     case ASSET_REQUEST = 'ASSET_REQUEST';
     case ASSET_ADDITION = 'ASSET_ADDITION';
     case ASSET_REMOVAL = 'ASSET_REMOVAL';
+    case ASSET_PURCHASE = 'ASSET_PURCHASE';
 
     case EVENT = 'EVENT';
     case EVENT_PAYMENT = 'EVENT_PAYMENT';
 
     public function label(): string
     {
-        return trans('operations.type.' . strtolower($this->value));
+        return trans('operations.type_labels.' . strtolower($this->value));
     }
 
     /**
@@ -53,6 +54,7 @@ enum OperationType: string
             self::ASSET_REQUEST->value,
             self::ASSET_ADDITION->value,
             self::ASSET_REMOVAL->value,
+            self::ASSET_PURCHASE->value,
             self::EVENT->value,
         ];
     }

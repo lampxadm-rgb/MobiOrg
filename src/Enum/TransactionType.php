@@ -15,6 +15,7 @@ enum TransactionType: string
     case TRANSFER = 'TRANSFER';
     case OUTGO = 'OUTGO';
     case ADJUSTMENT = 'ADJUSTMENT';
+    case ASSET_PURCHASE = 'ASSET_PURCHASE';
 
     public function label(): string
     {

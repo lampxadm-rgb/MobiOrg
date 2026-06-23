@@ -1,0 +1,592 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Service;
+
+use App\Core\Database;
+use App\Enum\CreditSourceType;
+use App\Enum\CreditStatus;
+use App\Enum\TransactionType;
+use App\Enum\TransactionStatus;
+use App\Model\UserCredit;
+use PDO;
+
+class CreditService
+{
+    private PDO $pdo;
+    private SystemSettingService $settingService;
+
+    public function __construct(?SystemSettingService $settingService = null)
+    {
+        $this->pdo = Database::getInstance()->getConnection();
+        $this->settingService = $settingService ?? new SystemSettingService();
+    }
+
+    /**
+     * Hybrid balance calculation.
+     *
+     * Credits from events and donations are computed dynamically from the
+     * source tables (discord_event_signups, bank_transactions) to avoid relying
+     * on ledger hooks that may not have been executed.  Only manual adjustments
+     * and asset purchases (spending) are read from the user_credits ledger.
+     *
+     *   balance = calculateTotalEventCredits(userId)
+     *           + calculateTotalDonationCredits(userId)
+     *           + SUM(user_credits MANUAL_ADJUSTMENT CONFIRMED)
+     *           + SUM(user_credits ASSET_PURCHASE   CONFIRMED)   // negative
+     */
+    public function getUserBalance(int $userId): float
+    {
+        $eventCredits = $this->calculateTotalEventCredits($userId);
+        $donationCredits = $this->calculateTotalDonationCredits($userId);
+
+        $stmt = $this->pdo->prepare("
+            SELECT COALESCE(SUM(amount), 0)
+            FROM user_credits
+            WHERE user_id = :uid
+              AND status = :status
+              AND source_type IN (:manual, :purchase)
+        ");
+        $stmt->execute([
+            ':uid' => $userId,
+            ':status' => CreditStatus::CONFIRMED->value,
+            ':manual' => CreditSourceType::MANUAL_ADJUSTMENT->value,
+            ':purchase' => CreditSourceType::ASSET_PURCHASE->value,
+        ]);
+        $ledgerAmount = (float)$stmt->fetchColumn();
+
+        return round($eventCredits + $donationCredits + $ledgerAmount, 2);
+    }
+
+    /**
+     * Pending balance: only pending ASSET_PURCHASE rows (spending in awaiting).
+     *
+     * Legacy EVENT_CREDIT PENDING rows are ignored — events are now computed
+     * dynamically and never produce pending ledger rows.
+     */
+    public function getPendingBalance(int $userId): float
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT COALESCE(SUM(amount), 0)
+            FROM user_credits
+            WHERE user_id = :uid
+              AND status = :status
+              AND source_type = :purchase
+        ");
+        $stmt->execute([
+            ':uid' => $userId,
+            ':status' => CreditStatus::PENDING->value,
+            ':purchase' => CreditSourceType::ASSET_PURCHASE->value,
+        ]);
+        return (float)$stmt->fetchColumn();
+    }
+
+    /**
+     * Dynamically calculate the total event credits earned by a user across
+     * all finalized events (attendance_checked = 1).
+     *
+     * Based on legacy get_user_credits logic (points_lib.php):
+     *   earned = category.credits × (minutes_present / event_duration)
+     * capped to the [0, 1] percentage range.
+     *
+     * Categories whose roles contain "unit_role" are skipped, as are
+     * categories with non-positive base credits.
+     */
+    public function calculateTotalEventCredits(int $userId): float
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT e.id, e.start_time, e.end_time, s.minutes_present, c.credits, c.roles
+            FROM discord_event_signups s
+            JOIN discord_events e ON s.event_id = e.id
+            LEFT JOIN discord_events_category c ON e.category = c.id
+            WHERE s.user_id = :uid
+              AND s.status = 'accepted'
+              AND e.attendance_checked = 1
+        ");
+        $stmt->execute([':uid' => $userId]);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        $total = 0.0;
+        foreach ($rows as $row) {
+            // Skip categories whose roles contain "unit_role"
+            $roles = $row['roles'] ?? '';
+            if ($roles !== null && stripos($roles, 'unit_role') !== false) {
+                continue;
+            }
+
+            $baseCredits = (float)($row['credits'] ?? 0);
+            if ($baseCredits <= 0) {
+                continue;
+            }
+
+            $start = strtotime($row['start_time']);
+            $end = strtotime($row['end_time']);
+            if ($start === false || $end === false) {
+                continue;
+            }
+            $durationMinutes = ($end - $start) / 60;
+            if ($durationMinutes <= 0) {
+                continue;
+            }
+
+            $minutesPresent = (float)($row['minutes_present'] ?? 0);
+            $percentage = $minutesPresent / $durationMinutes;
+            if ($percentage > 1) {
+                $percentage = 1.0;
+            }
+            if ($percentage < 0) {
+                $percentage = 0.0;
+            }
+
+            $total += round($baseCredits * $percentage, 2);
+        }
+
+        return round($total, 2);
+    }
+
+    /**
+     * Dynamically calculate the total donation credits earned by a user.
+     *
+     * Sums all confirmed/completed DONATION transactions where the user is
+     * the initiator, then divides by the configured credit_divisor.
+     *
+     *   donationCredits = total_auec / credit_divisor
+     *
+     * Returns 0 when the divisor is not configured or there are no donations.
+     */
+    public function calculateTotalDonationCredits(int $userId): float
+    {
+        $divisor = $this->settingService->getCreditDivisor();
+        if ($divisor <= 0) {
+            return 0.0;
+        }
+
+        $stmt = $this->pdo->prepare("
+            SELECT COALESCE(SUM(amount), 0)
+            FROM bank_transactions
+            WHERE initiator_user_id = :uid
+              AND transaction_type = :type
+              AND status IN (:confirmed, :completed)
+        ");
+        $stmt->execute([
+            ':uid' => $userId,
+            ':type' => TransactionType::DONATION->value,
+            ':confirmed' => TransactionStatus::CONFIRMED->value,
+            ':completed' => TransactionStatus::COMPLETED->value,
+        ]);
+        $totalAuec = (float)$stmt->fetchColumn();
+
+        if ($totalAuec <= 0) {
+            return 0.0;
+        }
+
+        return round($totalAuec / $divisor, 2);
+    }
+
+    /**
+     * Detailed breakdown of event credits earned by a user.
+     *
+     * Returns one row per finalized event (attendance_checked = 1,
+     * signup status = 'accepted') with the category name, event name,
+     * formatted date and the credits earned.
+     *
+     * Categories whose roles contain "unit_role" are skipped, as are
+     * categories with non-positive base credits — consistent with
+     * calculateTotalEventCredits().
+     *
+     * @return array<int, array{category: string, event_name: string, event_date: string, credits: float}>
+     */
+    public function getEventCreditBreakdown(int $userId): array
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT e.id, e.name, e.start_time, e.end_time,
+                   s.minutes_present, c.credits, c.roles, c.category AS category_name
+            FROM discord_event_signups s
+            JOIN discord_events e ON s.event_id = e.id
+            LEFT JOIN discord_events_category c ON e.category = c.id
+            WHERE s.user_id = :uid
+              AND s.status = 'accepted'
+              AND e.attendance_checked = 1
+            ORDER BY e.start_time DESC
+        ");
+        $stmt->execute([':uid' => $userId]);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        $breakdown = [];
+        foreach ($rows as $row) {
+            // Skip categories whose roles contain "unit_role"
+            $roles = $row['roles'] ?? '';
+            if ($roles !== null && stripos($roles, 'unit_role') !== false) {
+                continue;
+            }
+
+            $baseCredits = (float)($row['credits'] ?? 0);
+            if ($baseCredits <= 0) {
+                continue;
+            }
+
+            $start = strtotime($row['start_time']);
+            $end = strtotime($row['end_time']);
+            if ($start === false || $end === false) {
+                continue;
+            }
+            $durationMinutes = ($end - $start) / 60;
+            if ($durationMinutes <= 0) {
+                continue;
+            }
+
+            $minutesPresent = (float)($row['minutes_present'] ?? 0);
+            $percentage = $minutesPresent / $durationMinutes;
+            if ($percentage > 1) {
+                $percentage = 1.0;
+            }
+            if ($percentage < 0) {
+                $percentage = 0.0;
+            }
+
+            $credits = round($baseCredits * $percentage, 2);
+
+            $breakdown[] = [
+                'category'   => ucfirst((string)($row['category_name'] ?? '')),
+                'event_name' => (string)($row['name'] ?? ''),
+                'event_date' => date('d/m/Y', $start),
+                'credits'    => $credits,
+            ];
+        }
+
+        return $breakdown;
+    }
+
+    /**
+     * Total credits spent by a user on confirmed asset purchases.
+     *
+     * Returns the absolute value of the sum of ASSET_PURCHASE rows in
+     * CONFIRMED status (amounts are stored as negative in the ledger).
+     */
+    public function getTotalSpentCredits(int $userId): float
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT COALESCE(SUM(amount), 0)
+            FROM user_credits
+            WHERE user_id = :uid
+              AND status = :status
+              AND source_type = :purchase
+        ");
+        $stmt->execute([
+            ':uid' => $userId,
+            ':status' => CreditStatus::CONFIRMED->value,
+            ':purchase' => CreditSourceType::ASSET_PURCHASE->value,
+        ]);
+        return abs((float)$stmt->fetchColumn());
+    }
+
+    /**
+     * Credit history for a user, newest first.
+     *
+     * @return UserCredit[]
+     */
+    public function getUserCreditHistory(int $userId, ?int $limit = null): array
+    {
+        $sql = "
+            SELECT uc.*, u.username
+            FROM user_credits uc
+            LEFT JOIN users u ON uc.user_id = u.id
+            WHERE uc.user_id = :uid
+            ORDER BY uc.created_at DESC
+        ";
+        if ($limit !== null && $limit > 0) {
+            $sql .= ' LIMIT ' . (int)$limit;
+        }
+
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute([':uid' => $userId]);
+        return $stmt->fetchAll(PDO::FETCH_CLASS | PDO::FETCH_PROPS_LATE, UserCredit::class, [[]]);
+    }
+
+    /**
+     * Create an EVENT_CREDIT row in PENDING status. Returns the new row ID.
+     */
+    public function addEventCredit(int $userId, int $eventId, float $amount, ?string $note = null): int
+    {
+        return $this->insertCredit(
+            $userId,
+            $amount,
+            CreditSourceType::EVENT_CREDIT,
+            $eventId,
+            CreditStatus::PENDING,
+            $note
+        );
+    }
+
+    /**
+     * Create a DONATION_CREDIT row in PENDING status. Returns the new row ID.
+     */
+    public function addDonationCredit(int $userId, int $transactionId, float $amount, ?string $note = null): int
+    {
+        return $this->insertCredit(
+            $userId,
+            $amount,
+            CreditSourceType::DONATION_CREDIT,
+            $transactionId,
+            CreditStatus::PENDING,
+            $note
+        );
+    }
+
+    /**
+     * Create a DONATION_CREDIT row directly in CONFIRMED status.
+     *
+     * Used when the underlying bank transaction is already confirmed (e.g.
+     * banker auto-approve or manual approval) so the credits are immediately
+     * available to the user.  Returns the new row ID, or 0 when a credit row
+     * for the same transaction already exists (duplicate prevention).
+     */
+    public function addConfirmedDonationCredit(int $userId, int $transactionId, float $amount, ?string $note = null): int
+    {
+        if ($this->hasDonationCreditForTransaction($transactionId)) {
+            return 0;
+        }
+
+        return $this->insertCredit(
+            $userId,
+            $amount,
+            CreditSourceType::DONATION_CREDIT,
+            $transactionId,
+            CreditStatus::CONFIRMED,
+            $note
+        );
+    }
+
+    /**
+     * Check whether a DONATION_CREDIT row already exists for the given bank
+     * transaction id (any status).  Prevents duplicate credit rows when the
+     * same donation is confirmed more than once.
+     */
+    public function hasDonationCreditForTransaction(int $transactionId): bool
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT 1
+            FROM user_credits
+            WHERE source_type = :type AND source_id = :tid
+            LIMIT 1
+        ");
+        $stmt->execute([
+            ':type' => CreditSourceType::DONATION_CREDIT->value,
+            ':tid'  => $transactionId,
+        ]);
+        return (bool)$stmt->fetchColumn();
+    }
+
+    /**
+     * Create a spend row (negative amount) in PENDING status. Returns the new row ID.
+     */
+    public function spendCredits(int $userId, float $amount, string $sourceType, int $sourceId, ?string $note = null): int
+    {
+        $type = CreditSourceType::tryFrom($sourceType) ?? CreditSourceType::OTHER;
+        return $this->insertCredit(
+            $userId,
+            -abs($amount),
+            $type,
+            $sourceId,
+            CreditStatus::PENDING,
+            $note
+        );
+    }
+
+    /**
+     * Move a credit row from PENDING to CONFIRMED.
+     */
+    public function confirmCredit(int $creditId): void
+    {
+        $stmt = $this->pdo->prepare("
+            UPDATE user_credits
+            SET status = :status, updated_at = CURRENT_TIMESTAMP
+            WHERE id = :id AND status = :pending
+        ");
+        $stmt->execute([
+            ':status' => CreditStatus::CONFIRMED->value,
+            ':id' => $creditId,
+            ':pending' => CreditStatus::PENDING->value,
+        ]);
+    }
+
+    /**
+     * Reject a pending credit by deleting it.
+     */
+    public function rejectCredit(int $creditId): void
+    {
+        $stmt = $this->pdo->prepare("
+            DELETE FROM user_credits
+            WHERE id = :id AND status = :pending
+        ");
+        $stmt->execute([
+            ':id' => $creditId,
+            ':pending' => CreditStatus::PENDING->value,
+        ]);
+    }
+
+    /**
+     * Check whether the user's confirmed balance covers the given amount.
+     *
+     * Uses the hybrid getUserBalance() which computes event and donation
+     * credits dynamically and reads only manual adjustments and asset
+     * purchases from the ledger.
+     */
+    public function hasSufficientCredits(int $userId, float $amount): bool
+    {
+        return $this->getUserBalance($userId) >= $amount;
+    }
+
+    /**
+     * Calculate credits earned by a user for a specific event.
+     *
+     * Based on legacy get_user_credits logic:
+     *   base_credits (from discord_events_category.credits)
+     *   × percentage (minutes_present / event duration, capped 0..1)
+     *
+     * Categories whose roles contain "unit_role" are skipped.
+     */
+    public function calculateEventCredits(int $userId, int $eventId): float
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT e.id, e.start_time, e.end_time, e.category,
+                   s.minutes_present, c.credits, c.roles
+            FROM discord_event_signups s
+            JOIN discord_events e ON s.event_id = e.id
+            LEFT JOIN discord_events_category c ON e.category = c.id
+            WHERE s.user_id = :uid
+              AND s.event_id = :eid
+              AND s.status = 'accepted'
+              AND e.attendance_checked = 1
+            LIMIT 1
+        ");
+        $stmt->execute([
+            ':uid' => $userId,
+            ':eid' => $eventId,
+        ]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        if (!$row) {
+            return 0.0;
+        }
+
+        // Skip categories whose roles contain "unit_role"
+        $roles = $row['roles'] ?? '';
+        if ($roles !== null && stripos($roles, 'unit_role') !== false) {
+            return 0.0;
+        }
+
+        $baseCredits = (float)($row['credits'] ?? 0);
+        if ($baseCredits <= 0) {
+            return 0.0;
+        }
+
+        $start = strtotime($row['start_time']);
+        $end = strtotime($row['end_time']);
+        if ($start === false || $end === false) {
+            return 0.0;
+        }
+        $durationMinutes = ($end - $start) / 60;
+        if ($durationMinutes <= 0) {
+            return 0.0;
+        }
+
+        $minutesPresent = (float)($row['minutes_present'] ?? 0);
+        $percentage = $minutesPresent / $durationMinutes;
+        if ($percentage > 1) {
+            $percentage = 1.0;
+        }
+        if ($percentage < 0) {
+            $percentage = 0.0;
+        }
+
+        return round($baseCredits * $percentage, 2);
+    }
+
+    /**
+     * Calculate credits from donations: totalAuec / credit_divisor.
+     *
+     * The credit_divisor is read from SystemSettingService. If the divisor
+     * is 0 (or missing) no credits are generated.
+     */
+    public function calculateDonationCredits(int $userId, float $totalAuec): float
+    {
+        $divisor = $this->settingService->getCreditDivisor();
+        if ($divisor <= 0 || $totalAuec <= 0) {
+            return 0.0;
+        }
+        return round($totalAuec / $divisor, 2);
+    }
+
+    /**
+     * Manual admin adjustment — created directly in CONFIRMED status.
+     * Amount may be positive (credit) or negative (debit).
+     */
+    public function adjustCredits(int $userId, float $amount, string $note): int
+    {
+        return $this->insertCredit(
+            $userId,
+            $amount,
+            CreditSourceType::MANUAL_ADJUSTMENT,
+            null,
+            CreditStatus::CONFIRMED,
+            $note
+        );
+    }
+
+    /**
+     * Find a single credit row by ID.
+     */
+    public function findById(int $id): ?UserCredit
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT uc.*, u.username
+            FROM user_credits uc
+            LEFT JOIN users u ON uc.user_id = u.id
+            WHERE uc.id = :id
+        ");
+        $stmt->execute([':id' => $id]);
+        $stmt->setFetchMode(PDO::FETCH_CLASS | PDO::FETCH_PROPS_LATE, UserCredit::class, [[]]);
+        $result = $stmt->fetch();
+        return $result instanceof UserCredit ? $result : null;
+    }
+
+    /**
+     * All credit rows for a user (any status), newest first.
+     *
+     * @return UserCredit[]
+     */
+    public function findByUser(int $userId): array
+    {
+        return $this->getUserCreditHistory($userId);
+    }
+
+    /**
+     * Internal helper to insert a credit row.
+     */
+    private function insertCredit(
+        int $userId,
+        float $amount,
+        CreditSourceType $sourceType,
+        ?int $sourceId,
+        CreditStatus $status,
+        ?string $note
+    ): int {
+        $stmt = $this->pdo->prepare("
+            INSERT INTO user_credits
+                (user_id, amount, source_type, source_id, status, note)
+            VALUES
+                (:user_id, :amount, :source_type, :source_id, :status, :note)
+        ");
+        $stmt->execute([
+            ':user_id' => $userId,
+            ':amount' => $amount,
+            ':source_type' => $sourceType->value,
+            ':source_id' => $sourceId,
+            ':status' => $status->value,
+            ':note' => $note,
+        ]);
+        return (int)$this->pdo->lastInsertId();
+    }
+}

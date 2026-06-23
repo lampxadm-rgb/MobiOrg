@@ -136,6 +136,35 @@ class DiscordService
     }
 
     /**
+     * Fetches all Discord guild members from the bot.
+     *
+     * @return array List of members [{id, name, display_name, nick, discriminator, bot, is_owner, roles}, ...].
+     *               Returns empty array on failure (bot unreachable, etc.).
+     */
+    public function getGuildMembers(): array
+    {
+        $url = rtrim($this->botUrl, '/') . '/members';
+
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 5);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 3);
+
+        $response = curl_exec($ch);
+        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+
+        if ($httpCode === 200 && $response) {
+            $data = json_decode($response, true);
+            if (is_array($data)) {
+                return $data;
+            }
+        }
+
+        return [];
+    }
+
+    /**
      * Fetches the list of Discord channels from the bot.
      *
      * @return array List of channels [{id, name, type}, ...]. Empty array on failure.

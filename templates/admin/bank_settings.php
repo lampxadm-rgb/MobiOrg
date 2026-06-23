@@ -46,6 +46,14 @@
                     </div>
 
                     <div class="mb-4">
+                        <label for="credit_divisor" class="form-label fw-bold"><?= trans('admin_settings.bank_credit_divisor') ?></label>
+                        <input type="number" step="0.01" class="form-control" id="credit_divisor" name="credit_divisor" value="<?= htmlspecialchars($credit_divisor ?? '0') ?>" min="0" required>
+                        <div class="form-text">
+                            <?= trans('admin_settings.bank_credit_divisor_help') ?>
+                        </div>
+                    </div>
+
+                    <div class="mb-4">
                         <label class="form-label fw-bold"><?= trans('admin_settings.salary_eligible_roles') ?></label>
                         <div class="form-text mb-2">
                             <?= trans('admin_settings.salary_eligible_roles_help') ?>

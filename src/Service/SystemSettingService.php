@@ -67,4 +67,18 @@ class SystemSettingService
     {
         return (bool)$this->get('bank_calculation_mode', '0');
     }
+
+    /**
+     * Get the credit divisor used to convert donated aUEC into credits.
+     * Returns 0.0 when the setting is missing or invalid (no credits generated).
+     */
+    public function getCreditDivisor(): float
+    {
+        $value = $this->get('credit_divisor');
+        if ($value === null) {
+            return 0.0;
+        }
+        $divisor = (float)$value;
+        return $divisor > 0 ? $divisor : 0.0;
+    }
 }

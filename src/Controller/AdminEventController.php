@@ -209,5 +209,35 @@ class AdminEventController extends Controller
         }
     }
 
+    // --- EVENT CREDITS CONFIRMATION (ADMIN ONLY) ---
+
+    /**
+     * Confirm all PENDING EVENT_CREDIT rows for a specific event.
+     * Called manually by an admin after the event is fully finalized.
+     */
+    public function confirmCredits()
+    {
+        $this->enforceAdmin();
+
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $eventId = (int)($_POST['event_id'] ?? 0);
+            if ($eventId <= 0) {
+                $this->addFlash('danger', trans('events.messages.invalid_data'));
+                $this->redirect('/admin/events');
+                return;
+            }
+
+            try {
+                $eventService = new \App\Service\EventService();
+                $eventService->confirmEventCredits($eventId);
+                $this->addFlash('success', trans('events.messages.credits_confirmed_success'));
+            } catch (\Exception $e) {
+                $this->addFlash('danger', trans('events.messages.error', ['msg' => $e->getMessage()]));
+            }
+
+            $this->redirect('/admin/events');
+        }
+    }
+
 
 }

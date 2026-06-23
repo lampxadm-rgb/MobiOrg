@@ -9,8 +9,8 @@ $step = ($asset->asset_type === \App\Enum\AssetType::ITEM) ? '1' : '0.001';
     <div class="modal-dialog">
         <div class="modal-content border-0 shadow">
             <div class="modal-header bg-primary text-white">
-                <h5 class="modal-title"><i class="bi bi-pencil me-2"></i> Edit Asset</h5>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                <h5 class="modal-title"><i class="bi bi-pencil me-2"></i> <?= trans('assets.edit_asset') ?></h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="<?= trans('common.close') ?>"></button>
             </div>
             <form method="POST" action="/assets/edit">
                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
@@ -18,7 +18,7 @@ $step = ($asset->asset_type === \App\Enum\AssetType::ITEM) ? '1' : '0.001';
                 <input type="hidden" name="notes" value="">
 
                 <div class="modal-body">
-                    <p>Editing <strong><?= htmlspecialchars($asset->name) ?></strong></p>
+                    <p><?= trans('assets.editing') ?> <strong><?= htmlspecialchars($asset->name) ?></strong></p>
 
                     <div class="mb-3">
                         <label class="form-label fw-bold"><?= trans('assets.quantity') ?></label>
@@ -26,9 +26,9 @@ $step = ($asset->asset_type === \App\Enum\AssetType::ITEM) ? '1' : '0.001';
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label fw-bold">Location</label>
+                        <label class="form-label fw-bold"><?= trans('assets.location') ?></label>
                         <select class="form-select" name="location">
-                            <option value="">-- No Location --</option>
+                            <option value=""><?= trans('assets.no_location_option') ?></option>
                             <?php foreach ($locations as $loc): ?>
                                 <?php $locVal = $loc['type'] . '-' . $loc['id']; ?>
                                 <option value="<?= htmlspecialchars($locVal) ?>" <?= ($asset->location_type === $loc['type'] && (int)$asset->location_id === (int)$loc['id']) ? 'selected' : '' ?>>
@@ -39,10 +39,10 @@ $step = ($asset->asset_type === \App\Enum\AssetType::ITEM) ? '1' : '0.001';
                     </div>
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('common.cancel') ?></button>
                     <button type="submit" class="btn btn-primary">
                         <span class="spinner-grow spinner-grow-sm d-none" role="status" aria-hidden="true"></span>
-                        Save Changes
+                        <?= trans('assets.save_changes') ?>
                     </button>
                 </div>
             </form>

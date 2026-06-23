@@ -58,6 +58,7 @@ $prices = $prices ?? [];
                                         <th><?= trans('assets.owner') ?></th>
                                         <th><?= trans('assets.price_auec') ?></th>
                                         <th><?= trans('assets.price_credits') ?></th>
+                                        <th class="text-end"><?= trans('common.actions') ?></th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -81,6 +82,17 @@ $prices = $prices ?? [];
                                             <td><?= htmlspecialchars($asset->owner_username ?? '—') ?></td>
                                             <td><?= htmlspecialchars(number_format($auec, 0, ',', '.')) ?></td>
                                             <td><?= htmlspecialchars(number_format($credits, 0, ',', '.')) ?></td>
+                                            <td class="text-end">
+                                                <?php if (($asset->quantity > 0) && (($asset->status ?? '') !== AssetStatus::EMPTY->value)): ?>
+                                                    <button type="button" class="btn btn-sm btn-primary"
+                                                        hx-get="/assets/purchase?id=<?= (int)$asset->id ?>"
+                                                        hx-target="#modal-container">
+                                                        <i class="bi bi-cart3 me-1"></i><?= trans('assets.purchase') ?>
+                                                    </button>
+                                                <?php else: ?>
+                                                    <span class="text-muted">—</span>
+                                                <?php endif; ?>
+                                            </td>
                                         </tr>
                                     <?php endforeach; ?>
                                 </tbody>
@@ -136,3 +148,5 @@ $prices = $prices ?? [];
         </div>
     </div>
 </div>
+
+<div id="modal-container"></div>

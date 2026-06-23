@@ -453,7 +453,7 @@ class OperationController extends Controller
 
                 // Validate location for receipt confirmation actions
                 // (backend will default to source asset location if null, but we prefer explicit selection)
-                $requiresLocation = in_array($action, ['asset_confirm_transfer', 'asset_confirm_receipt_shared'], true);
+                $requiresLocation = in_array($action, ['asset_confirm_transfer', 'asset_confirm_receipt_shared', 'asset_confirm_receipt_purchase'], true);
                 $useImmediately = isset($_POST['use_immediately']) && $_POST['use_immediately'] === '1';
                 if ($requiresLocation && !$useImmediately && ($locationType === null || $locationId === null)) {
                     // Allow through — backend will default to source asset location
@@ -563,6 +563,33 @@ class OperationController extends Controller
                         $requesterRole = $activeRole !== '' ? strtolower($activeRole) : null;
                         $useImmediately = isset($_POST['use_immediately']) && $_POST['use_immediately'] === '1';
                         $assetService->confirmSharedReceiptByOperation($operationId, $adminId, $requesterRole, $useImmediately, $locationType, $locationId);
+                        break;
+
+                    // ── ASSET PURCHASE workflow actions ──
+                    case 'asset_approve_purchase':
+                        $confirmedQty = (float)($_POST['confirmed_quantity'] ?? 0);
+                        $auecPrice = isset($_POST['auec_price']) && $_POST['auec_price'] !== '' ? (int)$_POST['auec_price'] : null;
+                        $creditsPrice = isset($_POST['credits_price']) && $_POST['credits_price'] !== '' ? (int)$_POST['credits_price'] : null;
+                        $purchaseNotes = trim((string)($_POST['notes'] ?? ''));
+                        $assetService->approvePurchaseByOwner($operationId, $adminId, $confirmedQty, $auecPrice, $creditsPrice, $purchaseNotes !== '' ? $purchaseNotes : null);
+                        break;
+
+                    case 'asset_confirm_receipt_purchase':
+                        $useImmediately = isset($_POST['use_immediately']) && $_POST['use_immediately'] === '1';
+                        $assetService->confirmPurchaseReceipt($operationId, $adminId, $useImmediately, $locationType, $locationId);
+                        break;
+
+                    case 'asset_cancel_purchase':
+                        $latestLog = $assetService->getLatestWorkflowLog($operationId);
+                        if (!$latestLog || $latestLog['request_type'] !== AssetRequestType::PURCHASE->value) {
+                            throw new \RuntimeException(trans('assets.errors.not_purchase'));
+                        }
+                        $firstLog = $assetService->getFirstWorkflowLog($operationId, AssetRequestType::PURCHASE);
+                        if ((int)$firstLog['initiator_id'] === $adminId) {
+                            $assetService->cancelPurchaseByRequester($operationId, $adminId);
+                        } else {
+                            $assetService->cancelPurchaseByOwner($operationId, $adminId);
+                        }
                         break;
 
                     default:

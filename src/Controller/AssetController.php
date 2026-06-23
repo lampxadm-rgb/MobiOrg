@@ -241,12 +241,19 @@ class AssetController extends Controller
         $pendingOperations = $this->assetService->getPendingOperationsForRoleContext($sysRole->value, $user->id);
         $pendingOperations = $this->populateOperationLocationNames($pendingOperations);
 
+        // Banker view: fetch asset prices for the price column
+        $prices = [];
+        if ($sysRole === SystemRole::BANKER) {
+            $prices = $this->assetService->getAllAssetPrices();
+        }
+
         $this->render('assets/role_view', [
             'assetsData'        => $assetsData,
             'user'              => $user,
             'pendingOperations' => $pendingOperations,
             'isSquadView'       => $isSquadView,
             'squadCaptainInfo'  => $squadCaptainInfo,
+            'prices'            => $prices,
         ]);
     }
 

@@ -39,16 +39,6 @@ $paymentMethod = $price->payment_method ?? 'none';
                         <small class="text-muted"><?= trans('assets.available') ?>: <?= htmlspecialchars((string)$asset->quantity) ?></small>
                     </div>
 
-                    <div class="mb-3">
-                        <label class="form-label"><?= trans('assets.price_auec') ?></label>
-                        <input type="text" class="form-control" value="<?= htmlspecialchars(number_format($auec, 0, ',', '.')) ?>" readonly>
-                    </div>
-
-                    <div class="mb-3">
-                        <label class="form-label"><?= trans('assets.price_credits') ?></label>
-                        <input type="text" class="form-control" value="<?= htmlspecialchars(number_format($credits, 0, ',', '.')) ?>" readonly>
-                    </div>
-
                     <?php if ($priceNotSet): ?>
                     <div class="alert alert-warning" role="alert">
                         <i class="bi bi-exclamation-triangle me-1"></i>

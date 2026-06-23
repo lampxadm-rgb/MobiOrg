@@ -3,6 +3,7 @@
  * @var array $assetsData
  */
 use App\Enum\SystemRole;
+use App\Enum\AssetType;
 
 $_hangarRoleCtx = $assetsData['role_context'] ?? null;
 $_historyBase   = $_hangarRoleCtx
@@ -10,6 +11,10 @@ $_historyBase   = $_hangarRoleCtx
     : '/assets/history';
 $_currentPath   = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/assets';
 $_fromParam     = urlencode($_currentPath);
+$_prices        = $prices ?? [];
+$_isBankerView  = $_hangarRoleCtx === SystemRole::BANKER->value;
+$_auecLabel     = trans('assets.auec');
+$_creditsLabel  = trans('assets.credits');
 ?>
 <div class="card shadow-sm border-0 mb-4">
     <div class="card-header d-flex justify-content-between align-items-center">
@@ -42,6 +47,9 @@ $_fromParam     = urlencode($_currentPath);
                             <th><?= trans('assets.quantity') ?></th>
                             <th><?= trans('assets.quality') ?></th>
                             <th><?= trans('assets.location') ?></th>
+                            <?php if ($_isBankerView): ?>
+                            <th><?= trans('assets.price') ?></th>
+                            <?php endif; ?>
                             <?php if (empty($isSquadView)): ?>
                             <th class="text-end"><?= trans('common.actions') ?></th>
                             <?php elseif (!empty($isSquadView)): ?>
@@ -64,6 +72,28 @@ $_fromParam     = urlencode($_currentPath);
                                 <td>
                                     <?= htmlspecialchars($asset->location_name ?? trans('assets.unknown')) ?>
                                 </td>
+                                <?php if ($_isBankerView): ?>
+                                <?php
+                                    $_priceKey = $asset->asset_type->value . '_' . $asset->reference_id;
+                                    $_price = $_prices[$_priceKey] ?? null;
+                                    $_auec = $_price ? (int)($_price->auec ?? 0) : 0;
+                                    $_credits = $_price ? (int)($_price->credits ?? 0) : 0;
+                                    $_pm = $_price ? ($_price->payment_method ?? 'none') : null;
+
+                                    if ($_price === null) {
+                                        $_priceDisplay = '<span class="text-muted">' . trans('assets.no_price') . '</span>';
+                                    } elseif ($_pm === 'auec') {
+                                        $_priceDisplay = number_format($_auec, 0, ',', '.') . ' ' . $_auecLabel;
+                                    } elseif ($_pm === 'credits') {
+                                        $_priceDisplay = number_format($_credits, 2, ',', '.') . ' ' . $_creditsLabel;
+                                    } elseif ($_pm === 'both') {
+                                        $_priceDisplay = number_format($_auec, 0, ',', '.') . ' ' . $_auecLabel . ' + ' . number_format($_credits, 2, ',', '.') . ' ' . $_creditsLabel;
+                                    } else {
+                                        $_priceDisplay = number_format($_auec, 0, ',', '.') . ' ' . $_auecLabel . ' ' . trans('assets.or') . ' ' . number_format($_credits, 2, ',', '.') . ' ' . $_creditsLabel;
+                                    }
+                                ?>
+                                <td><?= $_priceDisplay ?></td>
+                                <?php endif; ?>
                                 <?php if (empty($isSquadView)): ?>
                                 <td class="text-end">
                                     <a href="<?= $_historyBase ?>?id=<?= $asset->id ?>" class="btn btn-sm btn-outline-info text-dark" title="<?= trans('assets.details_manage') ?>">

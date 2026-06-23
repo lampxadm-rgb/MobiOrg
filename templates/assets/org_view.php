@@ -58,8 +58,7 @@ $_fromParam   = urlencode($_currentPath);
                                         <th><?= trans('assets.quantity') ?></th>
                                         <th><?= trans('assets.status') ?></th>
                                         <th><?= trans('assets.owner') ?></th>
-                                        <th><?= trans('assets.price_auec') ?></th>
-                                        <th><?= trans('assets.price_credits') ?></th>
+                                        <th><?= trans('assets.price') ?></th>
                                         <th class="text-end"><?= trans('common.actions') ?></th>
                                     </tr>
                                 </thead>
@@ -68,8 +67,25 @@ $_fromParam   = urlencode($_currentPath);
                                         <?php
                                             $priceKey = $asset->asset_type->value . '_' . $asset->reference_id;
                                             $price = $prices[$priceKey] ?? null;
-                                            $auec = $price ? (int)$price->auec : 0;
-                                            $credits = $price ? (int)$price->credits : 0;
+                                            $auec = $price ? (int)($price->auec ?? 0) : 0;
+                                            $credits = $price ? (int)($price->credits ?? 0) : 0;
+                                            $paymentMethod = $price ? ($price->payment_method ?? 'none') : null;
+
+                                            $auecLabel = trans('assets.auec');
+                                            $creditsLabel = trans('assets.credits');
+
+                                            if ($price === null) {
+                                                $priceDisplay = '<span class="text-muted fw-bold">' . trans('assets.ask_price') . '</span>';
+                                            } elseif ($paymentMethod === 'auec') {
+                                                $priceDisplay = number_format($auec, 0, ',', '.') . ' ' . $auecLabel;
+                                            } elseif ($paymentMethod === 'credits') {
+                                                $priceDisplay = number_format($credits, 2, ',', '.') . ' ' . $creditsLabel;
+                                            } elseif ($paymentMethod === 'both') {
+                                                $priceDisplay = number_format($auec, 0, ',', '.') . ' ' . $auecLabel . ' + ' . number_format($credits, 2, ',', '.') . ' ' . $creditsLabel;
+                                            } else {
+                                                // 'none' — user chooses at purchase time
+                                                $priceDisplay = number_format($auec, 0, ',', '.') . ' ' . $auecLabel . ' ' . trans('assets.or') . ' ' . number_format($credits, 2, ',', '.') . ' ' . $creditsLabel;
+                                            }
                                         ?>
                                         <tr class="<?= ($asset->status ?? '') === AssetStatus::EMPTY->value ? 'table-secondary opacity-75' : '' ?>">
                                             <td class="fw-bold">
@@ -82,8 +98,7 @@ $_fromParam   = urlencode($_currentPath);
                                             <td><?= htmlspecialchars((string)$asset->quantity) ?></td>
                                             <td><?= htmlspecialchars($asset->status ?? '—') ?></td>
                                             <td><?= htmlspecialchars($asset->owner_username ?? '—') ?></td>
-                                            <td><?= htmlspecialchars(number_format($auec, 0, ',', '.')) ?></td>
-                                            <td><?= htmlspecialchars(number_format($credits, 0, ',', '.')) ?></td>
+                                            <td><?= $priceDisplay ?></td>
                                             <td class="text-end">
                                                 <?php if (($asset->quantity > 0) && (($asset->status ?? '') !== AssetStatus::EMPTY->value)): ?>
                                                     <button type="button" class="btn btn-sm btn-primary"

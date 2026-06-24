@@ -28,10 +28,38 @@ class AssetService
     }
 
     /**
+     * Calculate the quality-based price multiplier for an asset.
+     *
+     * Star Citizen quality scaling formula (verified against user examples):
+     *   bonus% = 5 + (quality - 600) × 0.1125
+     *   multiplier = bonus% / 5
+     *
+     * - Q ≤ 600 → multiplier = 1.0 (base price, no increase)
+     * - Q = 600 → 5/5 = 1x (baseline)
+     * - Q = 1000 → 50/5 = 10x (max potential)
+     * - Q > 1000 → capped at 10x (bonus% capped at 50)
+     *
+     * @param int $quality Asset quality score (0–1000+)
+     * @return float Price multiplier (1.0 for Q ≤ 600, up to 10.0 for Q ≥ 1000)
+     */
+    public static function calculateQualityMultiplier(int $quality): float
+    {
+        if ($quality <= 600) {
+            return 1.0;
+        }
+        $bonusPercent = 5 + ($quality - 600) * 0.1125;
+        if ($bonusPercent > 50.0) {
+            $bonusPercent = 50.0;
+        }
+        return round($bonusPercent / 5.0, 4);
+    }
+
+    /**
      * Calculate the credit cost for requesting a given quantity of an asset.
      *
-     * Uses the AssetPrice.credits value (per-unit cost) from the asset_price
-     * table. Returns 0.0 when no price is configured (free asset).
+     * Uses the AssetPrice.credits value (per-unit base cost) from the asset_price
+     * table, multiplied by the quality multiplier when quality > 600.
+     * Returns 0.0 when no price is configured (free asset).
      */
     public function getAssetCreditCost(Asset $asset, float $quantity): float
     {
@@ -43,7 +71,8 @@ class AssetService
         if ($unitCredits <= 0) {
             return 0.0;
         }
-        return round($unitCredits * $quantity, 2);
+        $multiplier = self::calculateQualityMultiplier($asset->quality);
+        return round($unitCredits * $multiplier * $quantity, 2);
     }
 
     /**
@@ -1889,17 +1918,20 @@ class AssetService
         $auecUnit = (int)($price->auec ?? 0);
         $creditsUnit = (int)($price->credits ?? 0);
 
+        // Apply quality multiplier to both aUEC and credits unit prices
+        $qualityMultiplier = self::calculateQualityMultiplier($asset->quality);
+
         $creditCost = 0.0;
         $auecCost = 0;
 
         if ($payWithCredits) {
-            $creditCost = round($creditsUnit * $quantity, 2);
+            $creditCost = round($creditsUnit * $qualityMultiplier * $quantity, 2);
             if ($creditCost > 0 && !$this->creditService->hasSufficientCredits($requesterId, $creditCost)) {
                 throw new \Exception(trans('credits.insufficient'));
             }
         }
         if ($payWithAuec) {
-            $auecCost = (int)round($auecUnit * $quantity);
+            $auecCost = (int)round($auecUnit * $qualityMultiplier * $quantity);
         }
 
         $this->db->beginTransaction();
@@ -2068,7 +2100,9 @@ class AssetService
             // 3. Handle aUEC transaction: create or update amount
             //    The existence of a pending aUEC transaction (created in Phase 1)
             //    indicates the user chose to pay with aUEC. No need for pay_auec column.
-            $auecCost = (int)round($auecPrice * $confirmedQuantity);
+            //    Apply quality multiplier to match Phase 1 pricing.
+            $qualityMultiplier = self::calculateQualityMultiplier($asset->quality);
+            $auecCost = (int)round($auecPrice * $qualityMultiplier * $confirmedQuantity);
             $existingTx = $this->findPendingAuecTransactionForOperation($operationId);
             if ($existingTx && $auecCost > 0) {
                 $transactionService = new \App\Service\TransactionService();
@@ -2085,7 +2119,8 @@ class AssetService
             // 4. Handle credits: if cost changed, recreate the PENDING row
             //    The existence of a pending credit row (created in Phase 1)
             //    indicates the user chose to pay with credits. No need for pay_credits column.
-            $creditCost = round($creditsPrice * $confirmedQuantity, 2);
+            //    Apply quality multiplier to match Phase 1 pricing.
+            $creditCost = round($creditsPrice * $qualityMultiplier * $confirmedQuantity, 2);
             $existingCreditId = $this->findPendingCreditForOperation($operationId);
             if ($existingCreditId !== null && $creditCost > 0) {
                 // Delete and recreate with new amount

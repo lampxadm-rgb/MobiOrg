@@ -82,6 +82,23 @@ if (!function_exists('trans')) {
     }
 }
 
+if (!function_exists('asset_quality_multiplier')) {
+    /**
+     * Calculate the quality-based price multiplier for an asset.
+     *
+     * Wrapper around AssetService::calculateQualityMultiplier() so templates
+     * can apply the same quality scaling used in purchaseAsset()/approvePurchaseByOwner()
+     * without instantiating the service.
+     *
+     * @param int $quality Asset quality score (0–1000+)
+     * @return float Price multiplier (1.0 for Q ≤ 600, up to 10.0 for Q ≥ 1000)
+     */
+    function asset_quality_multiplier(int $quality): float
+    {
+        return \App\Service\AssetService::calculateQualityMultiplier($quality);
+    }
+}
+
 if (!function_exists('__')) {
     function __(string $key, array $params = []): string
     {

@@ -14,6 +14,10 @@ $priceNotSet = !$hasAuec && !$hasCredits;
 $step = ($asset->asset_type === AssetType::ITEM) ? '1' : '0.001';
 $min = ($asset->asset_type === AssetType::ITEM) ? '1' : '0.001';
 $paymentMethod = $price->payment_method ?? 'none';
+$qualityMultiplier = $qualityMultiplier ?? 1.0;
+$hasQualityBonus = $qualityMultiplier > 1.0;
+$qualityAuec = (int)round($auec * $qualityMultiplier);
+$qualityCredits = $credits * $qualityMultiplier;
 ?>
 <div class="modal fade" id="purchaseModal" tabindex="-1" data-bs-backdrop="static">
     <div class="modal-dialog">
@@ -31,6 +35,12 @@ $paymentMethod = $price->payment_method ?? 'none';
                     <div class="mb-3">
                         <label class="form-label"><?= trans('assets.asset') ?></label>
                         <input type="text" class="form-control" value="<?= htmlspecialchars($asset->name ?? trans('assets.unknown')) ?>" readonly>
+                        <?php if ($hasQualityBonus): ?>
+                        <small class="text-muted d-block mt-1">
+                            <?= trans('assets.quality_label') ?>: <?= htmlspecialchars((string)$asset->quality) ?>
+                            <span class="badge bg-primary ms-1"><?= trans('assets.quality_bonus', ['multiplier' => number_format($qualityMultiplier, 2)]) ?>x</span>
+                        </small>
+                        <?php endif; ?>
                     </div>
 
                     <div class="mb-3">
@@ -137,8 +147,8 @@ $paymentMethod = $price->payment_method ?? 'none';
 <script>
 (function() {
     var qtyInput = document.getElementById('purchaseQty');
-    var auecUnit = <?= (int)$auec ?>;
-    var creditsUnit = <?= (int)$credits ?>;
+    var auecUnit = <?= (int)$qualityAuec ?>;
+    var creditsUnit = <?= json_encode($qualityCredits) ?>;
     var auecLabel = document.getElementById('auecCostLabel');
     var creditsLabel = document.getElementById('creditsCostLabel');
 

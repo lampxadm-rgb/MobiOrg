@@ -80,16 +80,25 @@ $_creditsLabel  = trans('assets.credits');
                                     $_credits = $_price ? (int)($_price->credits ?? 0) : 0;
                                     $_pm = $_price ? ($_price->payment_method ?? 'none') : null;
 
+                                    // Apply quality multiplier (same formula as purchaseAsset)
+                                    $_qMult = asset_quality_multiplier((int)($asset->quality ?? 0));
+                                    $_auecQ = (int)round($_auec * $_qMult);
+                                    $_creditsQ = round($_credits * $_qMult, 2);
+                                    $_hasQBonus = $_qMult > 1.0;
+
                                     if ($_price === null) {
                                         $_priceDisplay = '<span class="text-muted">' . trans('assets.no_price') . '</span>';
                                     } elseif ($_pm === 'auec') {
-                                        $_priceDisplay = number_format($_auec, 0, ',', '.') . ' ' . $_auecLabel;
+                                        $_priceDisplay = number_format($_auecQ, 0, ',', '.') . ' ' . $_auecLabel;
                                     } elseif ($_pm === 'credits') {
-                                        $_priceDisplay = number_format($_credits, 2, ',', '.') . ' ' . $_creditsLabel;
+                                        $_priceDisplay = number_format($_creditsQ, 2, ',', '.') . ' ' . $_creditsLabel;
                                     } elseif ($_pm === 'both') {
-                                        $_priceDisplay = number_format($_auec, 0, ',', '.') . ' ' . $_auecLabel . ' + ' . number_format($_credits, 2, ',', '.') . ' ' . $_creditsLabel;
+                                        $_priceDisplay = number_format($_auecQ, 0, ',', '.') . ' ' . $_auecLabel . ' + ' . number_format($_creditsQ, 2, ',', '.') . ' ' . $_creditsLabel;
                                     } else {
-                                        $_priceDisplay = number_format($_auec, 0, ',', '.') . ' ' . $_auecLabel . ' ' . trans('assets.or') . ' ' . number_format($_credits, 2, ',', '.') . ' ' . $_creditsLabel;
+                                        $_priceDisplay = number_format($_auecQ, 0, ',', '.') . ' ' . $_auecLabel . ' ' . trans('assets.or') . ' ' . number_format($_creditsQ, 2, ',', '.') . ' ' . $_creditsLabel;
+                                    }
+                                    if ($_hasQBonus && $_price !== null) {
+                                        $_priceDisplay .= ' <span class="badge bg-primary ms-1" title="' . htmlspecialchars(trans('assets.quality_adjusted_price', ['multiplier' => number_format($_qMult, 2)])) . '">' . number_format($_qMult, 1) . 'x</span>';
                                     }
                                 ?>
                                 <td><?= $_priceDisplay ?></td>

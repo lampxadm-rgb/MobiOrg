@@ -792,6 +792,11 @@ By continuing to browse, you accept the use of these operational cookies.',
     'target_role_hint' => 'Send this to a specific division instead of their personal storage.',
     'reason_transfer' => 'Reason for transfer...',
     'price_hint' => 'Set 0 to request the asset owner to provide a price.',
+    'quality_label' => 'Quality',
+    'quality_bonus' => 'Quality bonus :multiplier',
+    'quality_adjusted_price' => 'Quality-adjusted price (:multiplierx)',
+    'base_price' => 'Base price',
+    'estimated_cost' => 'Estimated Cost',
     'owner' => 'Owner',
     'messages' => 
     [

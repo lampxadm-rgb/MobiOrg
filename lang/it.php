@@ -792,6 +792,11 @@ return [
     'target_role_hint' => 'Invia a una divisione specifica invece del magazzino personale.',
     'reason_transfer' => 'Motivo del trasferimento...',
     'price_hint' => 'Imposta 0 per richiedere all\'owner dell\'asset di fornire un prezzo.',
+    'quality_label' => 'Qualità',
+    'quality_bonus' => 'Bonus qualità :multiplier',
+    'quality_adjusted_price' => 'Prezzo con qualità (:multiplierx)',
+    'base_price' => 'Prezzo base',
+    'estimated_cost' => 'Costo stimato',
     'owner' => 'Proprietario',
     'messages' => 
     [

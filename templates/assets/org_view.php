@@ -55,6 +55,7 @@ $_fromParam   = urlencode($_currentPath);
                                     <tr>
                                         <th><?= trans('assets.asset') ?></th>
                                         <th><?= trans('common.type') ?></th>
+                                        <th><?= trans('assets.quality_label') ?></th>
                                         <th><?= trans('assets.quantity') ?></th>
                                         <th><?= trans('assets.status') ?></th>
                                         <th><?= trans('assets.owner') ?></th>
@@ -74,17 +75,26 @@ $_fromParam   = urlencode($_currentPath);
                                             $auecLabel = trans('assets.auec');
                                             $creditsLabel = trans('assets.credits');
 
+                                            // Apply quality multiplier (same formula as purchaseAsset)
+                                            $qMult = asset_quality_multiplier((int)($asset->quality ?? 0));
+                                            $auecQ = (int)round($auec * $qMult);
+                                            $creditsQ = round($credits * $qMult, 2);
+                                            $hasQBonus = $qMult > 1.0;
+
                                             if ($price === null) {
                                                 $priceDisplay = '<span class="text-muted fw-bold">' . trans('assets.ask_price') . '</span>';
                                             } elseif ($paymentMethod === 'auec') {
-                                                $priceDisplay = number_format($auec, 0, ',', '.') . ' ' . $auecLabel;
+                                                $priceDisplay = number_format($auecQ, 0, ',', '.') . ' ' . $auecLabel;
                                             } elseif ($paymentMethod === 'credits') {
-                                                $priceDisplay = number_format($credits, 2, ',', '.') . ' ' . $creditsLabel;
+                                                $priceDisplay = number_format($creditsQ, 2, ',', '.') . ' ' . $creditsLabel;
                                             } elseif ($paymentMethod === 'both') {
-                                                $priceDisplay = number_format($auec, 0, ',', '.') . ' ' . $auecLabel . ' + ' . number_format($credits, 2, ',', '.') . ' ' . $creditsLabel;
+                                                $priceDisplay = number_format($auecQ, 0, ',', '.') . ' ' . $auecLabel . ' + ' . number_format($creditsQ, 2, ',', '.') . ' ' . $creditsLabel;
                                             } else {
                                                 // 'none' — user chooses at purchase time
-                                                $priceDisplay = number_format($auec, 0, ',', '.') . ' ' . $auecLabel . ' ' . trans('assets.or') . ' ' . number_format($credits, 2, ',', '.') . ' ' . $creditsLabel;
+                                                $priceDisplay = number_format($auecQ, 0, ',', '.') . ' ' . $auecLabel . ' ' . trans('assets.or') . ' ' . number_format($creditsQ, 2, ',', '.') . ' ' . $creditsLabel;
+                                            }
+                                            if ($hasQBonus && $price !== null) {
+                                                $priceDisplay .= ' <span class="badge bg-primary ms-1" title="' . htmlspecialchars(trans('assets.quality_adjusted_price', ['multiplier' => number_format($qMult, 2)])) . '">' . number_format($qMult, 1) . 'x</span>';
                                             }
                                         ?>
                                         <tr class="<?= ($asset->status ?? '') === AssetStatus::EMPTY->value ? 'table-secondary opacity-75' : '' ?>">
@@ -95,6 +105,13 @@ $_fromParam   = urlencode($_currentPath);
                                                 <?php endif; ?>
                                             </td>
                                             <td><span class="badge bg-primary text-white"><?= htmlspecialchars($asset->asset_type->value) ?></span></td>
+                                            <td>
+                                                <?php
+                                                    $qVal = (int)($asset->quality ?? 0);
+                                                    $qBadgeClass = $qVal > 600 ? 'bg-primary' : 'bg-secondary';
+                                                ?>
+                                                <span class="badge <?= $qBadgeClass ?>"><?= htmlspecialchars((string)$qVal) ?></span>
+                                            </td>
                                             <td><?= htmlspecialchars((string)$asset->quantity) ?></td>
                                             <td><?= htmlspecialchars($asset->status ?? '—') ?></td>
                                             <td><?= htmlspecialchars($asset->owner_username ?? '—') ?></td>
@@ -136,6 +153,7 @@ $_fromParam   = urlencode($_currentPath);
                                     <tr>
                                         <th><?= trans('assets.asset') ?></th>
                                         <th><?= trans('common.type') ?></th>
+                                        <th><?= trans('assets.quality_label') ?></th>
                                         <th><?= trans('assets.quantity') ?></th>
                                         <th><?= trans('assets.status') ?></th>
                                         <th><?= trans('assets.owner') ?></th>
@@ -151,6 +169,13 @@ $_fromParam   = urlencode($_currentPath);
                                                 <?php endif; ?>
                                             </td>
                                             <td><span class="badge bg-primary text-white"><?= htmlspecialchars($asset->asset_type->value) ?></span></td>
+                                            <td>
+                                                <?php
+                                                    $qVal = (int)($asset->quality ?? 0);
+                                                    $qBadgeClass = $qVal > 600 ? 'bg-primary' : 'bg-secondary';
+                                                ?>
+                                                <span class="badge <?= $qBadgeClass ?>"><?= htmlspecialchars((string)$qVal) ?></span>
+                                            </td>
                                             <td><?= htmlspecialchars((string)$asset->quantity) ?></td>
                                             <td><?= htmlspecialchars($asset->status ?? '—') ?></td>
                                             <td><?= htmlspecialchars($asset->owner_username ?? '—') ?></td>

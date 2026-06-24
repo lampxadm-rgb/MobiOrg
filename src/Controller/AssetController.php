@@ -393,6 +393,7 @@ class AssetController extends Controller
             }
 
             $returnPath = $this->deriveAssetReturnPath();
+            $creditCost = $this->assetService->getAssetCreditCost($asset, 1.0);
             require __DIR__ . '/../../templates/assets/_request_modal.php';
             return;
         }
@@ -916,6 +917,7 @@ class AssetController extends Controller
             $asset->name = ($asset->reference_item?->name ?? $asset->reference_commodity?->name) ?: trans('assets.unknown');
 
             $price = $this->assetService->getAssetPriceForAsset($asset->asset_type, $asset->reference_id);
+            $qualityMultiplier = \App\Service\AssetService::calculateQualityMultiplier($asset->quality);
 
             $returnPath = $this->deriveAssetReturnPath();
             require __DIR__ . '/../../templates/assets/_purchase_modal.php';

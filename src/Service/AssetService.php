@@ -1989,12 +1989,84 @@ class AssetService
             }
 
             $this->db->commit();
+
+            // ── Self-purchase auto-confirm ──────────────────────────────
+            // When the BANKER buys from their own warehouse (requester is the
+            // same user who owns the asset), Phase 2 (availability) and Phase 4
+            // (aUEC payment) are auto-confirmed — the banker is both buyer and
+            // seller.  Only Phase 3 (receipt confirmation) remains manual.
+            //
+            // This mirrors the donation auto-confirm pattern used in
+            // OperationService::approveOperationAndTransactions() where the
+            // manager creating the transaction auto-confirms it.
+            if ($requesterId === $asset->owner_id) {
+                $this->autoConfirmSelfPurchase(
+                    $operationId,
+                    $asset,
+                    $quantity,
+                    $auecUnit,
+                    $creditsUnit
+                );
+            }
+
             return $operationId;
         } catch (\Exception $e) {
             if ($this->db->inTransaction()) {
                 $this->db->rollBack();
             }
             throw $e;
+        }
+    }
+
+    /**
+     * Auto-confirm Phase 2 (availability) and Phase 4 (aUEC payment) for a
+     * self-purchase — when the BANKER buys from their own warehouse.
+     *
+     * - Phase 2: calls approvePurchaseByOwner() with the original requested
+     *   quantity and the base unit prices (no price/quantity changes).
+     * - Phase 4: confirms the PENDING aUEC transaction (if any) via
+     *   OperationService::approveOperationAndTransactions().  The operation
+     *   stays PENDING because Phase 3 (receipt) hasn't happened yet — it will
+     *   be completed in confirmPurchaseReceipt() when the user confirms
+     *   receipt and no PENDING aUEC transaction remains.
+     *
+     * Credits remain PENDING until Phase 3, consistent with the normal flow
+     * (confirmPurchaseReceipt confirms them).
+     *
+     * @param int      $operationId  The purchase operation ID
+     * @param Asset    $asset        The source BANKER asset
+     * @param float    $quantity     The requested quantity
+     * @param int      $auecUnit     Base aUEC unit price (before quality multiplier)
+     * @param int      $creditsUnit  Base credits unit price (before quality multiplier)
+     */
+    private function autoConfirmSelfPurchase(
+        int $operationId,
+        Asset $asset,
+        float $quantity,
+        int $auecUnit,
+        int $creditsUnit
+    ): void {
+        // Phase 2 — auto-confirm availability with original quantity and prices
+        $this->approvePurchaseByOwner(
+            $operationId,
+            $asset->owner_id,
+            $quantity,
+            $auecUnit > 0 ? $auecUnit : null,
+            $creditsUnit > 0 ? $creditsUnit : null,
+            trans('assets.self_purchase_auto_confirmed')
+        );
+
+        // Phase 4 — auto-confirm the PENDING aUEC transaction (if any).
+        // The banker doesn't pay aUEC to themselves, so we confirm/skip it.
+        $pendingTx = $this->findPendingAuecTransactionForOperation($operationId);
+        if ($pendingTx) {
+            $operationService = new \App\Service\OperationService();
+            $operationService->approveOperationAndTransactions(
+                (int)$pendingTx['id'],
+                $asset->owner_id,
+                SystemRole::BANKER,
+                0
+            );
         }
     }
 

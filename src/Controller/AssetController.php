@@ -991,7 +991,14 @@ class AssetController extends Controller
                 $payWithCredits,
                 $payWithAuec
             );
-            $this->addFlash('success', trans('assets.purchase_success'));
+
+            // Check if this was a self-purchase (banker buying from own warehouse)
+            // — Phase 2 and Phase 4 were auto-confirmed, only Phase 3 remains.
+            if ($asset && (int)$asset->owner_id === (int)$user->id) {
+                $this->addFlash('success', trans('assets.purchase_self_confirmed'));
+            } else {
+                $this->addFlash('success', trans('assets.purchase_success'));
+            }
         } catch (\Exception $e) {
             $this->addFlash('danger', trans('assets.errors.request_failed', ['message' => $e->getMessage()]));
         }

@@ -44,7 +44,7 @@
                         </div>
                         <div class="col-6">
                             <label class="form-label fw-bold">Quality (0-1000)</label>
-                            <input type="number" class="form-control" name="quality" min="0" max="1000" value="1000" required>
+                            <input type="number" class="form-control" name="quality" min="0" max="1000" value="500" required>
                         </div>
                     </div>
 

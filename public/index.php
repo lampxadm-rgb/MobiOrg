@@ -350,6 +350,10 @@ try {
         $controller = new \App\Controller\AssetController();
         $controller->donate();
 
+    } elseif ($requestUri === '/assets/use-in-event') {
+        $controller = new \App\Controller\AssetController();
+        $controller->useInEvent();
+
     } elseif ($requestUri === '/assets/admin') {
         $controller = new \App\Controller\AssetController();
         $controller->adminView();
@@ -377,6 +381,10 @@ try {
     } elseif ($requestUri === '/assets/purchase') {
         $controller = new \App\Controller\AssetController();
         $controller->purchase();
+
+    } elseif ($requestUri === '/assets/use-in-event') {
+        $controller = new \App\Controller\AssetController();
+        $controller->useInEvent();
 
     } elseif (preg_match('#^/assets/(storekeeper|banker|captain|merchant)$#', $requestUri, $matches)) {
         $controller = new \App\Controller\AssetController();

@@ -834,6 +834,79 @@ class AssetController extends Controller
     }
 
     /**
+     * Use an asset in an EVENT operation (2-phase workflow).
+     * GET: renders modal partial with event/operation selection.
+     * POST: creates the EVENT_USE asset_log (PENDING) and redirects.
+     */
+    public function useInEvent(): void
+    {
+        $this->requireAuth();
+        $user = clone $this->authService->getCurrentUser();
+        $assetId = (int)($_REQUEST['id'] ?? 0);
+
+        $asset = $this->assetService->getAssetById($assetId);
+        if (!$asset) {
+            echo "<div class='alert alert-danger'>" . trans('assets.errors.not_found') . "</div>";
+            return;
+        }
+
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $this->requireCsrfValid();
+            $quantity = (float)($_POST['quantity'] ?? 0);
+            if ($asset->asset_type === AssetType::ITEM) {
+                $quantity = (float)floor($quantity);
+            }
+            $notes = trim((string)($_POST['notes'] ?? ''));
+            $operationSelection = trim((string)($_POST['operation_selection'] ?? ''));
+            $eventId = isset($_POST['event_id']) && $_POST['event_id'] !== '' ? (int)$_POST['event_id'] : null;
+
+            try {
+                $operationId = null;
+                if ($operationSelection !== '' && $operationSelection !== 'new') {
+                    $operationId = (int)$operationSelection;
+                }
+
+                $resultOpId = $this->assetService->useAssetInEvent(
+                    $assetId,
+                    $user->id,
+                    $quantity,
+                    $operationId,
+                    $eventId,
+                    $notes
+                );
+                $this->addFlash('success', trans('assets.messages.event_use_submitted'));
+                // Redirect to the operation detail page preserving the asset path context
+                // (e.g. /assets/operation?id=X or /assets/banker/operation?id=X)
+                $returnPath = $this->resolveReturnPath('/assets/history?id=' . $assetId);
+                $opPath = '/assets/operation';
+                if (preg_match('#^/assets/([a-z]+)/#i', $returnPath, $m)) {
+                    $opPath = '/assets/' . $m[1] . '/operation';
+                }
+                $this->redirect($opPath . '?id=' . $resultOpId);
+                return;
+            } catch (\Exception $e) {
+                $this->addFlash('danger', trans('assets.errors.event_use_failed', ['message' => $e->getMessage()]));
+                $this->redirect($this->resolveReturnPath('/assets/history?id=' . $assetId));
+                return;
+            }
+        }
+
+        // GET: render modal
+        $operationService = new \App\Service\OperationService();
+        $eventService = new \App\Service\EventService();
+        $pendingEventOperations = $operationService->getPendingEventOperationsForUser($user->id);
+        $unassignedEvents = $eventService->getUnassignedEventsByCreatorOrParticipants($user->id);
+
+        $asset = $this->populateAssetReferences([$asset])[0];
+        $this->renderPartial('assets/_use_in_event_modal', [
+            'asset' => $asset,
+            'pendingEventOperations' => $pendingEventOperations,
+            'unassignedEvents' => $unassignedEvents,
+            'returnPath' => $this->deriveAssetReturnPath(),
+        ]);
+    }
+
+    /**
      * Configure/edit price for an asset reference (Item/Commodity).
      * GET: renders modal partial. POST: upserts price via AssetService.
      * Only accessible by BANKER role.

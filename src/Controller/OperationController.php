@@ -88,6 +88,13 @@ class OperationController extends Controller
                 if ($permissions['is_pending_op']) {
                     $permissions['can_delete'] = true; // Manager can delete pending operations
                 }
+            } elseif ($viewer->id === $permissions['manager_user_id'] && $permissions['is_event_op']) {
+                // Event creator/manager without the expected role (e.g. a BANKER managing
+                // a UNIT_ROLE/Personal event) — still grant manage for the event operation
+                $permissions['can_manage'] = true;
+                if ($permissions['is_pending_op']) {
+                    $permissions['can_delete'] = true;
+                }
             }
         } else {
             // ORG OR NON-EVENT RULE: Managed by Bankers
@@ -120,6 +127,11 @@ class OperationController extends Controller
                 // Operation creator can always manage their own pending asset ops
                 if (!$permissions['can_manage_asset']
                     && (int)($operation->created_by ?? 0) === (int)$viewer->id) {
+                    $permissions['can_manage_asset'] = true;
+                }
+                // Operation manager (can_manage) can also manage asset logs
+                // (e.g., EVENT operation manager confirming EVENT_USE asset requests)
+                if (!$permissions['can_manage_asset'] && $permissions['can_manage']) {
                     $permissions['can_manage_asset'] = true;
                 }
             }
@@ -591,6 +603,40 @@ class OperationController extends Controller
                         } else {
                             $assetService->cancelPurchaseByOwner($operationId, $adminId);
                         }
+                        break;
+
+                    // ── EVENT_USE workflow actions ──
+                    // These require can_manage (operation manager), not just can_manage_asset
+                    case 'asset_confirm_event_use':
+                        if (!($permissions['can_manage'] ?? false)) {
+                            throw new \RuntimeException(trans('operations.errors.unauthorized'));
+                        }
+                        $assetLogId = (int)($_POST['asset_log_id'] ?? 0);
+                        if ($assetLogId <= 0) {
+                            throw new \RuntimeException(trans('assets.errors.invalid_id'));
+                        }
+                        $assetService->confirmEventAssetUse($operationId, $adminId, $assetLogId);
+                        break;
+
+                    case 'asset_deny_event_use':
+                        // Deny by manager — requires can_manage
+                        if (!($permissions['can_manage'] ?? false)) {
+                            throw new \RuntimeException(trans('operations.errors.unauthorized'));
+                        }
+                        $assetLogId = (int)($_POST['asset_log_id'] ?? 0);
+                        if ($assetLogId <= 0) {
+                            throw new \RuntimeException(trans('assets.errors.invalid_id'));
+                        }
+                        $assetService->denyEventAssetUse($operationId, $adminId, $assetLogId);
+                        break;
+
+                    case 'asset_cancel_event_use':
+                        // Cancel by the log initiator — sets status to CANCELLED
+                        $assetLogId = (int)($_POST['asset_log_id'] ?? 0);
+                        if ($assetLogId <= 0) {
+                            throw new \RuntimeException(trans('assets.errors.invalid_id'));
+                        }
+                        $assetService->cancelEventAssetUse($operationId, $adminId, $assetLogId);
                         break;
 
                     default:

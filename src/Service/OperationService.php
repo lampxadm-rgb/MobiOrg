@@ -962,8 +962,8 @@ class OperationService
     /**
      * Award donation credits to a user based on the donated aUEC amount.
      *
-     * Uses CreditService::calculateDonationCredits() with the credit_divisor
-     * system setting.  When the divisor is 0 (or the calculated credits are 0)
+     * Uses CreditService::calculateDonationCredits() with the bank_credit_value
+     * system setting.  When the value is 0 (or the calculated credits are 0)
      * no credit row is created.  The credit row is created directly in
      * CONFIRMED status because the donation transaction has already been
      * confirmed.  Duplicate rows for the same transaction are prevented inside

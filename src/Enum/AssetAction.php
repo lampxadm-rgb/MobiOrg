@@ -22,6 +22,7 @@ enum AssetAction: string
     case DESTROY = 'DESTROY';
     case DONATE = 'DONATE';   // Personal donates to Org
     case CLAIM = 'CLAIM';     // Systemrole claims a pending donation
+    case USE = 'USE';         // Use asset in an event (quantity decrement on confirm)
 
     public function label(): string
     {

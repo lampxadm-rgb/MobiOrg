@@ -1399,6 +1399,265 @@ class AssetService
         }
     }
 
+    // -------------------------------------------------------------------------
+    // EVENT USE FLOW (2-phase)
+    // Phase 1: useAssetInEvent()        - User requests asset usage in an EVENT operation
+    //                                    (creates asset_log PENDING, no quantity change)
+    // Phase 2: confirmEventAssetUse()   - Manager confirms → decrements quantity from owner
+    //          denyEventAssetUse()      - Manager denies → no quantity change
+    // -------------------------------------------------------------------------
+
+    /**
+     * Request to use an asset in an EVENT operation.
+     *
+     * If $operationId is null, a new EVENT operation is created (PENDING).
+     * If $eventId is provided and a new operation is created, the event is linked
+     * to the operation via EventService::assignOperationToEvent().
+     *
+     * Creates an asset_log with action=USE, request_type=EVENT_USE, status=PENDING.
+     * The asset quantity is NOT decremented at this stage — only on manager confirmation.
+     *
+     * @return int The operation_id (existing or newly created)
+     */
+    public function useAssetInEvent(
+        int $assetId,
+        int $userId,
+        float $quantity,
+        ?int $operationId,
+        ?int $eventId,
+        string $notes = ''
+    ): int {
+        $asset = $this->getAssetById($assetId);
+        if (!$asset) {
+            throw new \RuntimeException(trans('assets.errors.not_found'));
+        }
+        if ($quantity <= 0 || $quantity > $asset->quantity) {
+            throw new \RuntimeException(trans('assets.errors.event_use_quantity_exceeds'));
+        }
+
+        $operationService = new \App\Service\OperationService();
+        $eventService = new \App\Service\EventService();
+
+        $ownTxn = !$this->db->inTransaction();
+        if ($ownTxn) {
+            $this->db->beginTransaction();
+        }
+        try {
+            if ($operationId !== null && $operationId > 0) {
+                // Use existing EVENT operation — verify permission
+                if (!$eventService->canUserAddToEventOperation($userId, $operationId)) {
+                    throw new \RuntimeException(trans('assets.errors.event_not_participant'));
+                }
+            } else {
+                // Create a new EVENT operation (PENDING)
+                $operationId = $operationService->createAssetOperation(
+                    $userId,
+                    OperationType::EVENT,
+                    \App\Enum\OperationStatus::PENDING,
+                    $notes,
+                    null,
+                    $userId
+                );
+
+                // Link event if selected
+                if ($eventId !== null && $eventId > 0) {
+                    if (!$eventService->isUserEventParticipant($eventId, $userId)) {
+                        throw new \RuntimeException(trans('assets.errors.event_not_participant'));
+                    }
+                    $eventService->assignOperationToEvent($eventId, $operationId);
+                }
+            }
+
+            // Create the asset_log: action=USE, request_type=EVENT_USE, status=PENDING
+            // initiator = requesting user, target = asset owner
+            $this->logAction(
+                $assetId,
+                $userId,
+                $asset->role_context,
+                $asset->owner_id,
+                $asset->role_context,
+                AssetAction::USE,
+                $quantity,
+                $notes !== '' ? $notes : null,
+                $operationId,
+                AssetRequestType::EVENT_USE,
+                AssetStatus::PENDING,
+                false
+            );
+
+            // Get the ID of the just-inserted EVENT_USE log
+            $logId = (int)$this->db->lastInsertId();
+
+            // Auto-approve: if the requesting user is also the operation manager,
+            // confirm the asset use immediately (same pattern as bank transaction auto-approval)
+            $op = $operationService->getOperationById($operationId);
+            $managerUserId = $op ? (int)($op->manager_user_id ?? 0) : 0;
+            if ($managerUserId === $userId) {
+                $this->confirmEventAssetUse($operationId, $userId, $logId);
+            }
+
+            if ($ownTxn) {
+                $this->db->commit();
+            }
+            return $operationId;
+        } catch (\Exception $e) {
+            if ($ownTxn) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Confirm an EVENT_USE request identified by the specific asset_log ID.
+     *
+     * Queries the specific EVENT_USE asset_log by ID, decrements the quantity from
+     * the asset owner, and sets that log's status to COMPLETED.
+     */
+    public function confirmEventAssetUse(int $operationId, int $managerId, int $assetLogId): void
+    {
+        $stmt = $this->db->prepare(
+            "SELECT * FROM asset_logs WHERE id = :id AND operation_id = :op AND request_type = :rt"
+        );
+        $stmt->execute([
+            ':id' => $assetLogId,
+            ':op' => $operationId,
+            ':rt' => AssetRequestType::EVENT_USE->value,
+        ]);
+        $first = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if (!$first) {
+            throw new \RuntimeException(trans('assets.errors.no_active_workflow'));
+        }
+        if ($first['status'] !== AssetStatus::PENDING->value) {
+            throw new \RuntimeException(trans('assets.errors.no_active_workflow'));
+        }
+
+        $assetId = (int)$first['asset_id'];
+        $quantity = (float)$first['quantity'];
+        $asset = $this->getAssetById($assetId);
+        if (!$asset) {
+            throw new \RuntimeException(trans('assets.errors.not_found'));
+        }
+        if ($quantity > $asset->quantity) {
+            throw new \RuntimeException(trans('assets.errors.insufficient_quantity'));
+        }
+
+        $ownTxn = !$this->db->inTransaction();
+        if ($ownTxn) {
+            $this->db->beginTransaction();
+        }
+        try {
+            // Decrement quantity from the owner
+            $this->db->prepare('UPDATE assets SET quantity = quantity - :qty WHERE id = :id')
+                ->execute([':qty' => $quantity, ':id' => $assetId]);
+            // Set status to EMPTY if quantity reaches 0
+            $this->db->prepare("UPDATE assets SET quantity = 0, status = '" . AssetStatus::EMPTY->value . "' WHERE quantity <= 0 AND id = :id")
+                ->execute([':id' => $assetId]);
+
+            // Update the EVENT_USE log status to COMPLETED (no new log created —
+            // the action stays USE, only the status changes, like transaction approval)
+            $this->db->prepare("UPDATE asset_logs SET status = :status WHERE id = :id")
+                ->execute([':status' => AssetStatus::COMPLETED->value, ':id' => $assetLogId]);
+
+            if ($ownTxn) {
+                $this->db->commit();
+            }
+        } catch (\Exception $e) {
+            if ($ownTxn) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Deny an EVENT_USE request identified by the specific asset_log ID.
+     *
+     * Sets that log's status to DENIED. No quantity change occurs.
+     */
+    public function denyEventAssetUse(int $operationId, int $managerId, int $assetLogId): void
+    {
+        $stmt = $this->db->prepare(
+            "SELECT * FROM asset_logs WHERE id = :id AND operation_id = :op AND request_type = :rt"
+        );
+        $stmt->execute([
+            ':id' => $assetLogId,
+            ':op' => $operationId,
+            ':rt' => AssetRequestType::EVENT_USE->value,
+        ]);
+        $first = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if (!$first) {
+            throw new \RuntimeException(trans('assets.errors.no_active_workflow'));
+        }
+        if ($first['status'] !== AssetStatus::PENDING->value) {
+            throw new \RuntimeException(trans('assets.errors.no_active_workflow'));
+        }
+
+        $ownTxn = !$this->db->inTransaction();
+        if ($ownTxn) {
+            $this->db->beginTransaction();
+        }
+        try {
+            // Update the EVENT_USE log status to DENIED (no new log created —
+            // the action stays USE, only the status changes)
+            $this->db->prepare("UPDATE asset_logs SET status = :status WHERE id = :id")
+                ->execute([':status' => AssetStatus::DENIED->value, ':id' => $assetLogId]);
+
+            if ($ownTxn) {
+                $this->db->commit();
+            }
+        } catch (\Exception $e) {
+            if ($ownTxn) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Cancel an EVENT_USE request by the initiator (sets status to CANCELLED).
+     * No quantity change occurs. Only the log initiator can cancel.
+     */
+    public function cancelEventAssetUse(int $operationId, int $userId, int $assetLogId): void
+    {
+        $stmt = $this->db->prepare(
+            "SELECT * FROM asset_logs WHERE id = :id AND operation_id = :op AND request_type = :rt"
+        );
+        $stmt->execute([
+            ':id' => $assetLogId,
+            ':op' => $operationId,
+            ':rt' => AssetRequestType::EVENT_USE->value,
+        ]);
+        $first = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if (!$first) {
+            throw new \RuntimeException(trans('assets.errors.no_active_workflow'));
+        }
+        if ($first['status'] !== AssetStatus::PENDING->value) {
+            throw new \RuntimeException(trans('assets.errors.no_active_workflow'));
+        }
+        if ((int)$first['initiator_id'] !== $userId) {
+            throw new \RuntimeException(trans('operations.errors.unauthorized'));
+        }
+
+        $ownTxn = !$this->db->inTransaction();
+        if ($ownTxn) {
+            $this->db->beginTransaction();
+        }
+        try {
+            $this->db->prepare("UPDATE asset_logs SET status = :status WHERE id = :id")
+                ->execute([':status' => AssetStatus::CANCELLED->value, ':id' => $assetLogId]);
+
+            if ($ownTxn) {
+                $this->db->commit();
+            }
+        } catch (\Exception $e) {
+            if ($ownTxn) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
     /**
      * Claim a pending DONATION identified by operation_id.
      */

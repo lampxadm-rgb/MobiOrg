@@ -118,6 +118,18 @@ $isPurchaseOwner     = ($currentUserId === $purchaseOwnerId);
 $purchaseOwnerSysRole = SystemRole::tryFrom($purchaseOwnerRole);
 $hasPurchaseOwnerRole = $purchaseOwnerSysRole && user_can($purchaseOwnerSysRole);
 
+// --- EVENT_USE: first log identifies the original requester and asset owner ---
+$firstEventUseLog = null;
+foreach ($assetLogs as $_al) {
+    if (($_al->request_type ?? '') === AssetRequestType::EVENT_USE->value) {
+        $firstEventUseLog = $_al;
+        break;
+    }
+}
+$eventUseRequesterId = (int)($firstEventUseLog?->initiator_id ?? 0);
+$eventUseOwnerId     = (int)($firstEventUseLog?->target_id ?? 0);
+$isEventUseRequester = ($currentUserId === $eventUseRequesterId);
+
 // Extract active role context from URL
 $activeRoleContext = null;
 if (preg_match('#/assets/(storekeeper|banker|captain|merchant)(?:/|$)#i', $currentUri, $m) || preg_match('#/assets/(storekeeper|banker|captain|merchant)(?:/|$)#i', $backUrl, $m)) {
@@ -151,6 +163,8 @@ if ($firstTransferLog?->asset_id) {
     $sourceAsset = (new \App\Service\AssetService())->getAssetById((int)$firstSharedLog->asset_id);
 } elseif ($firstPurchaseLog?->asset_id) {
     $sourceAsset = (new \App\Service\AssetService())->getAssetById((int)$firstPurchaseLog->asset_id);
+} elseif ($firstEventUseLog?->asset_id) {
+    $sourceAsset = (new \App\Service\AssetService())->getAssetById((int)$firstEventUseLog->asset_id);
 }
 if ($sourceAsset && $sourceAsset->location_type && $sourceAsset->location_id) {
     $sourceAssetLocationValue = $sourceAsset->location_type . '-' . $sourceAsset->location_id;
@@ -169,6 +183,7 @@ $actionColors = [
     AssetAction::DENY->value             => 'bg-danger',
     AssetAction::EDIT->value             => 'bg-secondary',
     AssetAction::REQUEST->value          => 'bg-secondary',
+    AssetAction::USE->value              => 'bg-info text-dark',
 ];
 
 $statusColors = [
@@ -184,11 +199,6 @@ $statusColors = [
 <div class="card shadow-sm border-0 mb-4">
     <div class="card-header d-flex justify-content-between align-items-center">
         <h6 class="mb-0"><i class="bi bi-box-seam me-2"></i><?= trans('assets.asset_logs') ?></h6>
-        <?php if ($workflowLog !== null): ?>
-            <span class="badge <?= $statusColors[$workflowLog->status] ?? 'bg-secondary' ?>">
-                <?= htmlspecialchars($workflowLog->status) ?>
-            </span>
-        <?php endif; ?>
     </div>
     <div class="card-body p-0">
         <?php if (empty($assetLogs)): ?>
@@ -865,7 +875,64 @@ $statusColors = [
                                         </button>
                                     </form>
                             <?php
+                                    // No endif here — PURCHASE AVAILABLE has no inner if.
+                                    // The chain continues with EVENT_USE elseif below.
+
+                                // ─────────────────────────────────────────────────────────
+                                // EVENT_USE — PENDING (USE row) → Manager confirms or denies
+                                // Uses per-row status ($logStatus) instead of global $workflowStatus,
+                                // because EVENT operations can have multiple independent EVENT_USE logs
+                                // ─────────────────────────────────────────────────────────
+                                elseif ($logRequestType === AssetRequestType::EVENT_USE->value && $logStatus === AssetStatus::PENDING->value
+                                    && $logActionVal === AssetAction::USE->value):
+                                    // Requester: Cancel (only in personal context) — per-row check
+                                    if ($currentUserId === (int)$log->initiator_id && $viewContext === 'personal'):
+                            ?>
+                                    <form method="post" action="/operation/manage" class="d-inline">
+                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                        <input type="hidden" name="asset_log_id" value="<?= (int)$log->id ?>">
+                                        <input type="hidden" name="action" value="asset_cancel_event_use">
+                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                                        <button type="submit" class="btn btn-sm btn-outline-warning"
+                                            data-confirm="<?= trans('assets.confirm_cancel_request') ?? 'Are you sure?' ?>" data-confirm-btn-class="btn-warning" data-confirm-btn-text="<?= trans('assets.cancel_request') ?? 'Cancel' ?>" data-confirm-title="<?= trans('assets.cancel_request') ?? 'Cancel' ?>">
+                                            <i class="bi bi-x-circle me-1"></i><?= trans('assets.cancel_request') ?? 'Cancel' ?>
+                                        </button>
+                                    </form>
+                            <?php
                                     endif;
+                                    // Manager (can_manage): Confirm + Deny
+                                    // Only the operation manager can confirm/deny, not asset initiators
+                                    if ($canManage):
+                            ?>
+                                    <form method="post" action="/operation/manage" class="d-inline ms-1">
+                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                        <input type="hidden" name="asset_log_id" value="<?= (int)$log->id ?>">
+                                        <input type="hidden" name="action" value="asset_confirm_event_use">
+                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                                        <button type="submit" class="btn btn-sm btn-success">
+                                            <span class="spinner-grow spinner-grow-sm me-1 d-none" aria-hidden="true"></span>
+                                            <i class="bi bi-check-lg me-1"></i><?= trans('assets.confirm_event_use') ?>
+                                        </button>
+                                    </form>
+                                    <form method="post" action="/operation/manage" class="d-inline ms-1">
+                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                        <input type="hidden" name="asset_log_id" value="<?= (int)$log->id ?>">
+                                        <input type="hidden" name="action" value="asset_deny_event_use">
+                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                                        <button type="submit" class="btn btn-sm btn-outline-danger"
+                                            data-confirm="<?= trans('assets.confirm_deny') ?>" data-confirm-btn-class="btn-danger" data-confirm-btn-text="<?= trans('assets.deny_event_use') ?>" data-confirm-title="<?= trans('assets.deny_event_use') ?>">
+                                            <i class="bi bi-x-lg me-1"></i><?= trans('assets.deny_event_use') ?>
+                                        </button>
+                                    </form>
+                            <?php
+                                    endif;
+                                endif;
                             else:
                                 // Not a workflow row or operation not pending
                             ?>

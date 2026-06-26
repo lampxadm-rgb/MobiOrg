@@ -46,14 +46,6 @@
                     </div>
 
                     <div class="mb-4">
-                        <label for="credit_divisor" class="form-label fw-bold"><?= trans('admin_settings.bank_credit_divisor') ?></label>
-                        <input type="number" step="0.01" class="form-control" id="credit_divisor" name="credit_divisor" value="<?= htmlspecialchars($credit_divisor ?? '0') ?>" min="0" required>
-                        <div class="form-text">
-                            <?= trans('admin_settings.bank_credit_divisor_help') ?>
-                        </div>
-                    </div>
-
-                    <div class="mb-4">
                         <label class="form-label fw-bold"><?= trans('admin_settings.salary_eligible_roles') ?></label>
                         <div class="form-text mb-2">
                             <?= trans('admin_settings.salary_eligible_roles_help') ?>
@@ -61,12 +53,16 @@
                         <?php foreach ($availableRoles as $role): ?>
                         <div class="form-check">
                             <input class="form-check-input" type="checkbox" name="salary_roles[]"
-                                   value="<?= htmlspecialchars($role['system_role'] ?? '') ?>"
-                                   id="salary_role_<?= htmlspecialchars($role['system_role'] ?? '') ?>"
-                                   <?= in_array($role['system_role'] ?? '', $salaryRoles) ? 'checked' : '' ?>>
-                            <label class="form-check-label" for="salary_role_<?= htmlspecialchars($role['system_role'] ?? '') ?>">
-                                <?= htmlspecialchars($role['discord_role_name'] ?? ($role['system_role'] ?? 'Unknown')) ?>
-                                <small class="text-muted">(<?= htmlspecialchars($role['system_role'] ?? '') ?>)</small>
+                                   value="<?= htmlspecialchars($role['value']) ?>"
+                                   id="salary_role_<?= htmlspecialchars($role['value']) ?>"
+                                   <?= in_array($role['value'], $salaryRoles) ? 'checked' : '' ?>>
+                            <label class="form-check-label" for="salary_role_<?= htmlspecialchars($role['value']) ?>">
+                                <?= htmlspecialchars($role['label']) ?>
+                                <?php if ($role['is_system_role']): ?>
+                                <small class="text-muted">(<?= htmlspecialchars($role['value']) ?>)</small>
+                                <?php else: ?>
+                                <small class="text-muted">(Discord)</small>
+                                <?php endif; ?>
                             </label>
                         </div>
                         <?php endforeach; ?>

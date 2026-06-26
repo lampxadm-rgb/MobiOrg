@@ -153,16 +153,16 @@ class CreditService
      * Dynamically calculate the total donation credits earned by a user.
      *
      * Sums all confirmed/completed DONATION transactions where the user is
-     * the initiator, then divides by the configured credit_divisor.
+     * the initiator, then divides by the configured bank_credit_value.
      *
-     *   donationCredits = total_auec / credit_divisor
+     *   donationCredits = total_auec / bank_credit_value
      *
-     * Returns 0 when the divisor is not configured or there are no donations.
+     * Returns 0 when the bank credit value is not configured or there are no donations.
      */
     public function calculateTotalDonationCredits(int $userId): float
     {
-        $divisor = $this->settingService->getCreditDivisor();
-        if ($divisor <= 0) {
+        $creditValue = $this->settingService->getBankCreditValue();
+        if ($creditValue <= 0) {
             return 0.0;
         }
 
@@ -185,7 +185,7 @@ class CreditService
             return 0.0;
         }
 
-        return round($totalAuec / $divisor, 2);
+        return round($totalAuec / $creditValue, 2);
     }
 
     /**
@@ -532,18 +532,18 @@ class CreditService
     }
 
     /**
-     * Calculate credits from donations: totalAuec / credit_divisor.
+     * Calculate credits from donations: totalAuec / bank_credit_value.
      *
-     * The credit_divisor is read from SystemSettingService. If the divisor
+     * The bank_credit_value is read from SystemSettingService. If the value
      * is 0 (or missing) no credits are generated.
      */
     public function calculateDonationCredits(int $userId, float $totalAuec): float
     {
-        $divisor = $this->settingService->getCreditDivisor();
-        if ($divisor <= 0 || $totalAuec <= 0) {
+        $creditValue = $this->settingService->getBankCreditValue();
+        if ($creditValue <= 0 || $totalAuec <= 0) {
             return 0.0;
         }
-        return round($totalAuec / $divisor, 2);
+        return round($totalAuec / $creditValue, 2);
     }
 
     /**

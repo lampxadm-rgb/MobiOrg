@@ -91,8 +91,37 @@ class AdminController extends Controller
 
         $salaryRolesString = $this->settingService->get('salary_eligible_roles', 'unit_role');
         $salaryRoles = array_filter(array_map('trim', explode(',', $salaryRolesString)));
-        $availableRoles = $this->roleService->getAllRoleConfigurations();
-        $creditDivisor = $this->settingService->get('credit_divisor', '0');
+
+        // Build the list of selectable roles for salary eligibility.
+        // System roles (e.g. captain, banker, unit_role) are grouped into a single
+        // checkbox per system_role value. Non-system Discord roles (system_role = '' or NULL)
+        // are listed individually with their discord_role_id as the checkbox value.
+        $allRoleConfigs = $this->roleService->getAllRoleConfigurations();
+        $availableRoles = [];
+        $seenSystemRoles = [];
+        foreach ($allRoleConfigs as $role) {
+            $systemRole = $role['system_role'] ?? '';
+            if ($systemRole !== '') {
+                // System role — group by system_role value (one checkbox per unique value)
+                if (isset($seenSystemRoles[$systemRole])) {
+                    continue;
+                }
+                $seenSystemRoles[$systemRole] = true;
+                $enumCase = \App\Enum\SystemRole::tryFrom($systemRole);
+                $availableRoles[] = [
+                    'value' => $systemRole,
+                    'label' => $enumCase !== null ? $enumCase->label() : ucfirst(str_replace('_', ' ', $systemRole)),
+                    'is_system_role' => true,
+                ];
+            } else {
+                // Non-system Discord role — individual checkbox using discord_role_id
+                $availableRoles[] = [
+                    'value' => (string)($role['discord_role_id'] ?? ''),
+                    'label' => $role['discord_role_name'] ?? 'Unknown Role',
+                    'is_system_role' => false,
+                ];
+            }
+        }
 
         $this->render('admin/bank_settings', [
             'pageTitle' => trans('admin_settings.bank_title'),
@@ -102,7 +131,6 @@ class AdminController extends Controller
             'calculation_mode' => $calculationMode,
             'salaryRoles' => $salaryRoles,
             'availableRoles' => $availableRoles,
-            'credit_divisor' => $creditDivisor,
         ]);
 
     }
@@ -120,7 +148,6 @@ class AdminController extends Controller
             $taxPercentage = trim($_POST['tax_percentage'] ?? '0');
             $transferTaxPercentage = trim($_POST['transfer_tax_percentage'] ?? '0.5');
             $calculationMode = trim($_POST['calculation_mode'] ?? '0');
-            $creditDivisor = trim($_POST['credit_divisor'] ?? '0');
 
             if (!is_numeric($creditValue) || $creditValue <= 0) {
                 $this->addFlash('danger', trans('admin_settings.invalid_credit_value'));
@@ -133,12 +160,11 @@ class AdminController extends Controller
                 $this->settingService->set('bank_tax_percentage', (string)$taxPercentage);
                 $this->settingService->set('bank_transfer_tax_percentage', (string)$transferTaxPercentage);
                 $this->settingService->set('bank_calculation_mode', $calculationMode ? '1' : '0');
-                $this->settingService->set('credit_divisor', (string)$creditDivisor);
 
                 $salaryRoles = $_POST['salary_roles'] ?? [];
                 $this->settingService->set('salary_eligible_roles', implode(',', $salaryRoles));
 
-                $logger->info('ADMIN', 'Updated Bank Settings', ['credit_value' => $creditValue, 'tax_percentage' => $taxPercentage, 'transfer_tax_percentage' => $transferTaxPercentage, 'calculation_mode' => $calculationMode, 'credit_divisor' => $creditDivisor, 'salary_eligible_roles' => implode(',', $salaryRoles)]);
+                $logger->info('ADMIN', 'Updated Bank Settings', ['credit_value' => $creditValue, 'tax_percentage' => $taxPercentage, 'transfer_tax_percentage' => $transferTaxPercentage, 'calculation_mode' => $calculationMode, 'salary_eligible_roles' => implode(',', $salaryRoles)]);
                 $this->addFlash('success', trans('admin_settings.bank_settings_updated'));
             }
 

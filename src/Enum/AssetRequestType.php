@@ -10,6 +10,7 @@ enum AssetRequestType: string
     case TRANSFER_OFFER = 'TRANSFER_OFFER';
     case SHARED_REQUEST = 'SHARED_REQUEST';
     case PURCHASE = 'PURCHASE';
+    case EVENT_USE = 'EVENT_USE';
 
     public function label(): string
     {

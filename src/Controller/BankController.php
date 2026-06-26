@@ -989,6 +989,7 @@ class BankController extends Controller
             'operationId' => $operationId,
             'operationPath' => $operationPath,
             'hasPendingTransactions' => $paymentService->hasPendingTransactions($operationId),
+            'hasPendingAssetLogs' => $paymentService->hasPendingAssetLogs($operationId),
         ]);
     }
 

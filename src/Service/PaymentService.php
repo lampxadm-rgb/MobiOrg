@@ -97,7 +97,10 @@ class PaymentService
         }
 
         // 6. Get calculation mode and tax rate
-        $isTimeBased = $this->systemSettingService->getBankCalculationMode();
+        // bank_calculation_mode: true (enabled)  => equal parts among all participants
+        //                        false (disabled) => proportional to presence minutes (default)
+        $equalMode = $this->systemSettingService->getBankCalculationMode();
+        $isTimeBased = !$equalMode;
         $calculationMode = $isTimeBased ? 'time' : 'equal';
         $transferTaxRate = $this->systemSettingService->getTaxPercentage() / 100;
 
@@ -269,11 +272,13 @@ class PaymentService
 
         foreach ($roleValues as $roleValue) {
             $systemRole = SystemRole::tryFrom($roleValue);
-            if ($systemRole === null) {
-                continue;
+            if ($systemRole !== null) {
+                // System role — resolve via SystemRole enum
+                $users = $this->roleService->getUsersByRole($systemRole);
+            } else {
+                // Non-system Discord role — query by discord_role_id directly
+                $users = $this->roleService->getUsersByDiscordRoleId($roleValue);
             }
-
-            $users = $this->roleService->getUsersByRole($systemRole);
             foreach ($users as $user) {
                 $uid = (int)$user['id'];
                 if (!isset($seenUserIds[$uid])) {
@@ -799,6 +804,24 @@ class PaymentService
     }
 
     /**
+     * Check if an operation has any PENDING asset logs (e.g., EVENT_USE requests
+     * awaiting manager confirmation). Payment creation should be blocked until
+     * all asset logs are resolved.
+     */
+    public function hasPendingAssetLogs(int $operationId): bool
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT COUNT(*) FROM asset_logs
+            WHERE operation_id = :op_id AND status = :pending
+        ");
+        $stmt->execute([
+            ':op_id' => $operationId,
+            ':pending' => \App\Enum\AssetStatus::PENDING->value,
+        ]);
+        return (int)$stmt->fetchColumn() > 0;
+    }
+
+    /**
      * Calculate the net total of an operation from COMPLETED/CONFIRMED transactions.
      * Positive sign adds, negative sign subtracts.
      */
@@ -901,7 +924,11 @@ class PaymentService
         foreach ($roleValues as $roleValue) {
             $systemRole = SystemRole::tryFrom($roleValue);
             if ($systemRole !== null) {
-                $labels[] = ucfirst(str_replace('_', ' ', $systemRole->value));
+                $labels[] = $systemRole->label();
+            } else {
+                // Non-system Discord role — look up the name from role_configurations
+                $roleName = $this->roleService->getDiscordRoleName($roleValue);
+                $labels[] = $roleName ?? $roleValue;
             }
         }
 

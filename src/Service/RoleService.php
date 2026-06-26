@@ -241,6 +241,75 @@ class RoleService
         return $stmt->fetchAll(\PDO::FETCH_ASSOC);
     }
 
+    /**
+     * Get all unlocked users who have a specific Discord role ID in their discord_roles.
+     * 
+     * Unlike getUsersByRole() which takes a SystemRole enum and resolves all
+     * mapped Discord role IDs, this method directly queries by a single Discord
+     * role ID. Used for non-system Discord roles (e.g. "Reclute") that are not
+     * mapped to any SystemRole enum value.
+     *
+     * Handles the same two discord_roles formats as getUsersByRole():
+     * - Object format: [{"id": "123", "name": "Admin"}, ...]
+     * - String format: ["123", "456", ...]
+     *
+     * @param string $discordRoleId The Discord role ID to match
+     * @return array<int, array{id: int, username: string}>
+     */
+    public function getUsersByDiscordRoleId(string $discordRoleId): array
+    {
+        if ($discordRoleId === '') {
+            return [];
+        }
+
+        $roleId = $discordRoleId;
+
+        // Build conditions for both discord_roles formats (same as getUsersByRole)
+        $conditions = [];
+        $params = [];
+
+        // Object format with string id
+        $conditions[] = '(discord_roles @> CAST(? AS jsonb) OR discord_roles @> CAST(? AS jsonb) OR discord_roles @> CAST(? AS jsonb))';
+        $params[] = '[{"id": "' . $roleId . '"}]';
+
+        // Object format with numeric id (if roleId is numeric)
+        if (is_numeric($roleId)) {
+            $params[] = '[{"id": ' . $roleId . '}]';
+        } else {
+            $params[] = '[{"id": "' . $roleId . '"}]';
+        }
+
+        // String format: plain array of role ID strings
+        $params[] = '"' . $roleId . '"';
+
+        $whereClause = implode(' OR ', $conditions);
+
+        $sql = "SELECT id, username FROM users 
+                WHERE locked = false 
+                AND ($whereClause)";
+
+        $db = Database::getInstance()->getConnection();
+        $stmt = $db->prepare($sql);
+        $stmt->execute($params);
+
+        return $stmt->fetchAll(\PDO::FETCH_ASSOC);
+    }
+
+    /**
+     * Get the Discord role name for a given Discord role ID from role_configurations.
+     *
+     * @param string $discordRoleId
+     * @return string|null The role name, or null if not found
+     */
+    public function getDiscordRoleName(string $discordRoleId): ?string
+    {
+        $db = Database::getInstance()->getConnection();
+        $stmt = $db->prepare("SELECT discord_role_name FROM role_configurations WHERE discord_role_id = ?");
+        $stmt->execute([$discordRoleId]);
+        $result = $stmt->fetchColumn();
+        return $result !== false ? (string)$result : null;
+    }
+
     public function getRolesBySystemRole(SystemRole $role): array
     {
         $db = Database::getInstance()->getConnection();

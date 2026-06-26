@@ -37,6 +37,11 @@ $_fromParam   = urlencode($_currentPath);
                     <i class="bi bi-gift me-1"></i> <?= trans('assets.donate') ?>
                 </button>
             <?php endif; ?>
+            <?php if ($canModify && $asset->quantity > 0): ?>
+                <button class="btn btn-sm btn-outline-primary" hx-get="/assets/use-in-event?id=<?= $asset->id ?>&from=<?= $_fromParam ?>" hx-target="#modal-container" title="<?= trans('assets.use_in_event') ?>">
+                    <i class="bi bi-calendar-event me-1"></i> <?= trans('assets.use_in_event') ?>
+                </button>
+            <?php endif; ?>
             <?php if ($canTransfer): ?>
             <button class="btn btn-sm btn-warning text-dark" hx-get="/assets/transfer?id=<?= $asset->id ?>&from=<?= $_fromParam ?>" hx-target="#modal-container" title="<?= trans('assets.transfer') ?>">
                 <i class="bi bi-send me-1"></i> <?= trans('assets.transfer') ?>

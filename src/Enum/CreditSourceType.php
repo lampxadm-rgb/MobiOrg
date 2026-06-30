@@ -9,6 +9,7 @@ enum CreditSourceType: string
     case EVENT_CREDIT = 'EVENT_CREDIT';
     case DONATION_CREDIT = 'DONATION_CREDIT';
     case ASSET_PURCHASE = 'ASSET_PURCHASE';
+    case EVENT_USE_CREDIT = 'EVENT_USE_CREDIT';
     case MANUAL_ADJUSTMENT = 'MANUAL_ADJUSTMENT';
     case OTHER = 'OTHER';
 

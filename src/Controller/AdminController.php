@@ -88,6 +88,7 @@ class AdminController extends Controller
         // $transferTaxPercentage = $this->settingService->get('bank_transfer_tax_percentage', '0.5');
         $transferTaxPercentage = $this->settingService->getTaxPercentage();
         $calculationMode = $this->settingService->get('bank_calculation_mode', '0');
+        $eventAssetCreditValue = $this->settingService->get('event_asset_credit_value', '0');
 
         $salaryRolesString = $this->settingService->get('salary_eligible_roles', 'unit_role');
         $salaryRoles = array_filter(array_map('trim', explode(',', $salaryRolesString)));
@@ -131,6 +132,7 @@ class AdminController extends Controller
             'calculation_mode' => $calculationMode,
             'salaryRoles' => $salaryRoles,
             'availableRoles' => $availableRoles,
+            'eventAssetCreditValue' => $eventAssetCreditValue,
         ]);
 
     }
@@ -148,6 +150,7 @@ class AdminController extends Controller
             $taxPercentage = trim($_POST['tax_percentage'] ?? '0');
             $transferTaxPercentage = trim($_POST['transfer_tax_percentage'] ?? '0.5');
             $calculationMode = trim($_POST['calculation_mode'] ?? '0');
+            $eventAssetCreditValue = trim($_POST['event_asset_credit_value'] ?? '0');
 
             if (!is_numeric($creditValue) || $creditValue <= 0) {
                 $this->addFlash('danger', trans('admin_settings.invalid_credit_value'));
@@ -155,11 +158,14 @@ class AdminController extends Controller
                 $this->addFlash('danger', trans('admin_settings.invalid_tax_percentage'));
             } elseif (!is_numeric($transferTaxPercentage) || $transferTaxPercentage < 0 || $transferTaxPercentage > 100) {
                 $this->addFlash('danger', trans('admin_settings.invalid_transfer_tax_percentage'));
+            } elseif (!is_numeric($eventAssetCreditValue) || (float)$eventAssetCreditValue < 0) {
+                $this->addFlash('danger', trans('admin_settings.invalid_event_asset_credit_value'));
             } else {
                 $this->settingService->set('bank_credit_value', (string)$creditValue);
                 $this->settingService->set('bank_tax_percentage', (string)$taxPercentage);
                 $this->settingService->set('bank_transfer_tax_percentage', (string)$transferTaxPercentage);
                 $this->settingService->set('bank_calculation_mode', $calculationMode ? '1' : '0');
+                $this->settingService->set('event_asset_credit_value', (string)$eventAssetCreditValue);
 
                 $salaryRoles = $_POST['salary_roles'] ?? [];
                 $this->settingService->set('salary_eligible_roles', implode(',', $salaryRoles));

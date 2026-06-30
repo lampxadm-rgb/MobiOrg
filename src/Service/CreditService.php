@@ -7,8 +7,6 @@ namespace App\Service;
 use App\Core\Database;
 use App\Enum\CreditSourceType;
 use App\Enum\CreditStatus;
-use App\Enum\TransactionType;
-use App\Enum\TransactionStatus;
 use App\Model\UserCredit;
 use PDO;
 
@@ -26,37 +24,39 @@ class CreditService
     /**
      * Hybrid balance calculation.
      *
-     * Credits from events and donations are computed dynamically from the
-     * source tables (discord_event_signups, bank_transactions) to avoid relying
-     * on ledger hooks that may not have been executed.  Only manual adjustments
-     * and asset purchases (spending) are read from the user_credits ledger.
+     * Event credits are computed dynamically from discord_event_signups.
+     * Donation credits, manual adjustments and asset purchases are all read
+     * from the user_credits ledger (CONFIRMED rows).  Donation credit rows are
+     * created by OperationService hooks at the time a donation is confirmed,
+     * so the ledger is the authoritative source.
      *
-     *   balance = calculateTotalEventCredits(userId)
-     *           + calculateTotalDonationCredits(userId)
-     *           + SUM(user_credits MANUAL_ADJUSTMENT CONFIRMED)
-     *           + SUM(user_credits ASSET_PURCHASE   CONFIRMED)   // negative
+     *   balance = calculateTotalEventCredits(userId)   // dynamic
+     *           + SUM(user_credits DONATION_CREDIT    CONFIRMED)
+     *           + SUM(user_credits MANUAL_ADJUSTMENT  CONFIRMED)
+     *           + SUM(user_credits ASSET_PURCHASE     CONFIRMED)   // negative
      */
     public function getUserBalance(int $userId): float
     {
         $eventCredits = $this->calculateTotalEventCredits($userId);
-        $donationCredits = $this->calculateTotalDonationCredits($userId);
 
         $stmt = $this->pdo->prepare("
             SELECT COALESCE(SUM(amount), 0)
             FROM user_credits
             WHERE user_id = :uid
               AND status = :status
-              AND source_type IN (:manual, :purchase)
+              AND source_type IN (:manual, :purchase, :donation, :eventUse)
         ");
         $stmt->execute([
             ':uid' => $userId,
             ':status' => CreditStatus::CONFIRMED->value,
             ':manual' => CreditSourceType::MANUAL_ADJUSTMENT->value,
             ':purchase' => CreditSourceType::ASSET_PURCHASE->value,
+            ':donation' => CreditSourceType::DONATION_CREDIT->value,
+            ':eventUse' => CreditSourceType::EVENT_USE_CREDIT->value,
         ]);
         $ledgerAmount = (float)$stmt->fetchColumn();
 
-        return round($eventCredits + $donationCredits + $ledgerAmount, 2);
+        return round($eventCredits + $ledgerAmount, 2);
     }
 
     /**
@@ -75,13 +75,14 @@ class CreditService
             FROM user_credits
             WHERE user_id = :uid
               AND status = :status
-              AND source_type IN (:purchase, :donation)
+              AND source_type IN (:purchase, :donation, :eventUse)
         ");
         $stmt->execute([
             ':uid' => $userId,
             ':status' => CreditStatus::PENDING->value,
             ':purchase' => CreditSourceType::ASSET_PURCHASE->value,
             ':donation' => CreditSourceType::DONATION_CREDIT->value,
+            ':eventUse' => CreditSourceType::EVENT_USE_CREDIT->value,
         ]);
         return (float)$stmt->fetchColumn();
     }
@@ -150,42 +151,31 @@ class CreditService
     }
 
     /**
-     * Dynamically calculate the total donation credits earned by a user.
+     * Total donation credits earned by a user, read from the user_credits ledger.
      *
-     * Sums all confirmed/completed DONATION transactions where the user is
-     * the initiator, then divides by the configured bank_credit_value.
+     * Donation credit rows (DONATION_CREDIT) are created by OperationService
+     * hooks when a donation transaction is confirmed/completed.  The amount is
+     * computed at creation time as total_auec / bank_credit_value and stored
+     * directly in the ledger row, so here we simply sum the CONFIRMED rows.
      *
-     *   donationCredits = total_auec / bank_credit_value
-     *
-     * Returns 0 when the bank credit value is not configured or there are no donations.
+     * PENDING rows (donations awaiting banker approval) are excluded — they are
+     * accounted for in getPendingBalance().
      */
     public function calculateTotalDonationCredits(int $userId): float
     {
-        $creditValue = $this->settingService->getBankCreditValue();
-        if ($creditValue <= 0) {
-            return 0.0;
-        }
-
         $stmt = $this->pdo->prepare("
             SELECT COALESCE(SUM(amount), 0)
-            FROM bank_transactions
-            WHERE initiator_user_id = :uid
-              AND transaction_type = :type
-              AND status IN (:confirmed, :completed)
+            FROM user_credits
+            WHERE user_id = :uid
+              AND source_type = :type
+              AND status = :status
         ");
         $stmt->execute([
             ':uid' => $userId,
-            ':type' => TransactionType::DONATION->value,
-            ':confirmed' => TransactionStatus::CONFIRMED->value,
-            ':completed' => TransactionStatus::COMPLETED->value,
+            ':type' => CreditSourceType::DONATION_CREDIT->value,
+            ':status' => CreditStatus::CONFIRMED->value,
         ]);
-        $totalAuec = (float)$stmt->fetchColumn();
-
-        if ($totalAuec <= 0) {
-            return 0.0;
-        }
-
-        return round($totalAuec / $creditValue, 2);
+        return (float)$stmt->fetchColumn();
     }
 
     /**
@@ -400,6 +390,54 @@ class CreditService
         $stmt->execute([
             ':type' => CreditSourceType::DONATION_CREDIT->value,
             ':tid'  => $transactionId,
+        ]);
+        return (bool)$stmt->fetchColumn();
+    }
+
+    /**
+     * Get the configured credit value awarded per unit when an asset is used
+     * in an event. Returns 0.0 when not configured (no credits awarded).
+     */
+    public function getEventAssetCreditValue(): float
+    {
+        return $this->settingService->getEventAssetCreditValue();
+    }
+
+    /**
+     * Create an EVENT_USE_CREDIT row in PENDING status. Returns the new row ID.
+     *
+     * Awarded when a user uses an asset in an event. The credit is confirmed
+     * when the operation manager confirms the asset use, and deleted if the
+     * request is denied or cancelled.
+     */
+    public function addEventUseCredit(int $userId, int $assetLogId, float $amount, ?string $note = null, ?int $operationId = null): int
+    {
+        return $this->insertCredit(
+            $userId,
+            $amount,
+            CreditSourceType::EVENT_USE_CREDIT,
+            $assetLogId,
+            CreditStatus::PENDING,
+            $note,
+            $operationId
+        );
+    }
+
+    /**
+     * Check whether an EVENT_USE_CREDIT row already exists for the given
+     * asset_log id (any status). Prevents duplicate credit rows.
+     */
+    public function hasEventUseCreditForLog(int $assetLogId): bool
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT 1
+            FROM user_credits
+            WHERE source_type = :type AND source_id = :logId
+            LIMIT 1
+        ");
+        $stmt->execute([
+            ':type' => CreditSourceType::EVENT_USE_CREDIT->value,
+            ':logId'  => $assetLogId,
         ]);
         return (bool)$stmt->fetchColumn();
     }

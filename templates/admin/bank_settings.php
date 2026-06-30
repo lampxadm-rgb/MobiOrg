@@ -46,6 +46,14 @@
                     </div>
 
                     <div class="mb-4">
+                        <label for="event_asset_credit_value" class="form-label fw-bold"><?= trans('admin_settings.event_asset_credit_value') ?></label>
+                        <input type="number" step="0.01" min="0" class="form-control" id="event_asset_credit_value" name="event_asset_credit_value" value="<?= htmlspecialchars($eventAssetCreditValue ?? '0') ?>">
+                        <div class="form-text">
+                            <?= trans('admin_settings.event_asset_credit_value_help') ?>
+                        </div>
+                    </div>
+
+                    <div class="mb-4">
                         <label class="form-label fw-bold"><?= trans('admin_settings.salary_eligible_roles') ?></label>
                         <div class="form-text mb-2">
                             <?= trans('admin_settings.salary_eligible_roles_help') ?>

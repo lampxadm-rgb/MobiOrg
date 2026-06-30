@@ -120,6 +120,48 @@ class AssetService
     }
 
     /**
+     * Confirm any PENDING EVENT_USE_CREDIT rows for the given asset log.
+     * Called when the operation manager confirms the asset use.
+     */
+    private function confirmPendingEventUseCredit(int $assetLogId): void
+    {
+        $stmt = $this->db->prepare("
+            SELECT id FROM user_credits
+            WHERE source_type = :type AND source_id = :logId AND status = :pending
+        ");
+        $stmt->execute([
+            ':type' => \App\Enum\CreditSourceType::EVENT_USE_CREDIT->value,
+            ':logId' => $assetLogId,
+            ':pending' => \App\Enum\CreditStatus::PENDING->value,
+        ]);
+        $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+        foreach ($rows as $row) {
+            $this->creditService->confirmCredit((int)$row['id']);
+        }
+    }
+
+    /**
+     * Delete any PENDING EVENT_USE_CREDIT rows for the given asset log.
+     * Called when the asset use is denied or cancelled.
+     */
+    private function rejectPendingEventUseCredit(int $assetLogId): void
+    {
+        $stmt = $this->db->prepare("
+            SELECT id FROM user_credits
+            WHERE source_type = :type AND source_id = :logId AND status = :pending
+        ");
+        $stmt->execute([
+            ':type' => \App\Enum\CreditSourceType::EVENT_USE_CREDIT->value,
+            ':logId' => $assetLogId,
+            ':pending' => \App\Enum\CreditStatus::PENDING->value,
+        ]);
+        $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+        foreach ($rows as $row) {
+            $this->creditService->rejectCredit((int)$row['id']);
+        }
+    }
+
+    /**
      * Determines the quality tier based on a raw integer score (0-1000)
      */
     public function getQualityTier(int $quality): string
@@ -1488,6 +1530,21 @@ class AssetService
             // Get the ID of the just-inserted EVENT_USE log
             $logId = (int)$this->db->lastInsertId();
 
+            // Award event-use credits (PENDING) if the setting is configured
+            $eventAssetCreditValue = $this->creditService->getEventAssetCreditValue();
+            if ($eventAssetCreditValue > 0 && !$this->creditService->hasEventUseCreditForLog($logId)) {
+                $creditAmount = round($eventAssetCreditValue * $quantity, 2);
+                if ($creditAmount > 0) {
+                    $this->creditService->addEventUseCredit(
+                        $userId,
+                        $logId,
+                        $creditAmount,
+                        trans('credits.event_use_note', ['quantity' => $quantity]),
+                        $operationId
+                    );
+                }
+            }
+
             // Auto-approve: if the requesting user is also the operation manager,
             // confirm the asset use immediately (same pattern as bank transaction auto-approval)
             $op = $operationService->getOperationById($operationId);
@@ -1559,6 +1616,9 @@ class AssetService
             $this->db->prepare("UPDATE asset_logs SET status = :status WHERE id = :id")
                 ->execute([':status' => AssetStatus::COMPLETED->value, ':id' => $assetLogId]);
 
+            // Confirm the PENDING EVENT_USE_CREDIT row for this asset log
+            $this->confirmPendingEventUseCredit($assetLogId);
+
             if ($ownTxn) {
                 $this->db->commit();
             }
@@ -1603,6 +1663,9 @@ class AssetService
             $this->db->prepare("UPDATE asset_logs SET status = :status WHERE id = :id")
                 ->execute([':status' => AssetStatus::DENIED->value, ':id' => $assetLogId]);
 
+            // Reject (delete) the PENDING EVENT_USE_CREDIT row
+            $this->rejectPendingEventUseCredit($assetLogId);
+
             if ($ownTxn) {
                 $this->db->commit();
             }
@@ -1646,6 +1709,9 @@ class AssetService
         try {
             $this->db->prepare("UPDATE asset_logs SET status = :status WHERE id = :id")
                 ->execute([':status' => AssetStatus::CANCELLED->value, ':id' => $assetLogId]);
+
+            // Reject (delete) the PENDING EVENT_USE_CREDIT row
+            $this->rejectPendingEventUseCredit($assetLogId);
 
             if ($ownTxn) {
                 $this->db->commit();

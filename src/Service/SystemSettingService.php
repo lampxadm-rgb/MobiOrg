@@ -81,4 +81,18 @@ class SystemSettingService
         $creditValue = (float)$value;
         return $creditValue > 0 ? $creditValue : 0.0;
     }
+
+    /**
+     * Get the configured credit value awarded per unit when an asset is used
+     * in an event. Returns 0.0 when not configured (no credits awarded).
+     */
+    public function getEventAssetCreditValue(): float
+    {
+        $value = $this->get('event_asset_credit_value');
+        if ($value === null) {
+            return 0.0;
+        }
+        $creditValue = (float)$value;
+        return $creditValue > 0 ? $creditValue : 0.0;
+    }
 }

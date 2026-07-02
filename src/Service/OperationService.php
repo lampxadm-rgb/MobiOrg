@@ -208,13 +208,19 @@ class OperationService
             return null;
         }
 
+        $isManager = false;
+
         if (!$canViewAll) {
-            $hasBankAccess = $this->transactionService->viewerCanAccessOperation($operationId, $viewerUserId, $viewerRoles);
+            // The operation's assigned manager always has access to view their own operation,
+            // even if they have not submitted any transaction or asset log themselves.
+            $isManager = (int)($operation->manager_user_id ?? 0) === $viewerUserId;
+
+            $hasBankAccess = $isManager || $this->transactionService->viewerCanAccessOperation($operationId, $viewerUserId, $viewerRoles);
 
             if (!$hasBankAccess) {
                 // Also grant access via asset_logs (asset-only operations):
                 // creator, or any initiator/target across all log rows for this operation.
-                if (!$this->assetService->userHasLogsInOperation($operationId, $viewerUserId)) {
+                if (!$isManager && !$this->assetService->userHasLogsInOperation($operationId, $viewerUserId)) {
                     // Final fallback: payment operations (EVENT_PAYMENT / SALARY_PAYMENT) are
                     // linked to a parent EVENT operation via source_operation_id. A viewer who
                     // can access the parent EVENT operation (e.g. they submitted transactions
@@ -233,9 +239,11 @@ class OperationService
         $this->populateManagerForOperation($operation, $transactions);
 
         // For EVENT operations, if a non-privileged viewer has own pending transactions,
-        // show only those pending entries in detail.
+        // show only those pending entries in detail. The assigned manager is excluded from
+        // this filter so they see ALL transactions needed to manage/approve the operation.
         if (
             !$canViewAll
+            && !$isManager
             && (string)$operation->type === OperationType::EVENT->value
         ) {
             $ownPendingTransactions = array_values(array_filter(
@@ -466,13 +474,22 @@ class OperationService
                END"
             : "CASE WHEN 1=1 THEN 0 END";
                 $eventAmountExpression = $prioritizeOwnPendingEvent
-                        ? "ABS(COALESCE((
-                                     SELECT SUM(CASE WHEN bt_sum.sign = '+' THEN bt_sum.amount ELSE -bt_sum.amount END)
-                                     FROM bank_transactions bt_sum
-                                     WHERE bt_sum.operation_id = o.id
-                                         AND bt_sum.status = '" . TransactionStatus::PENDING->value . "'
-                                         AND bt_sum.initiator_user_id = :viewer_user_id
-                             ), 0))"
+                        ? "CASE WHEN o.manager_user_id = :viewer_user_id THEN
+                                     ABS(COALESCE((
+                                         SELECT SUM(CASE WHEN bt_sum.sign = '+' THEN bt_sum.amount ELSE -bt_sum.amount END)
+                                         FROM bank_transactions bt_sum
+                                         WHERE bt_sum.operation_id = o.id
+                                             AND bt_sum.status IN ('" . TransactionStatus::COMPLETED->value . "', '" . TransactionStatus::CONFIRMED->value . "')
+                                     ), 0))
+                                 ELSE
+                                     ABS(COALESCE((
+                                         SELECT SUM(CASE WHEN bt_sum.sign = '+' THEN bt_sum.amount ELSE -bt_sum.amount END)
+                                         FROM bank_transactions bt_sum
+                                         WHERE bt_sum.operation_id = o.id
+                                             AND bt_sum.status = '" . TransactionStatus::PENDING->value . "'
+                                             AND bt_sum.initiator_user_id = :viewer_user_id
+                                     ), 0))
+                             END"
                         : "ABS(COALESCE((
                                      SELECT SUM(CASE WHEN bt_sum.sign = '+' THEN bt_sum.amount ELSE -bt_sum.amount END)
                                      FROM bank_transactions bt_sum
@@ -480,15 +497,27 @@ class OperationService
                                          AND bt_sum.status IN ('" . TransactionStatus::COMPLETED->value . "', '" . TransactionStatus::CONFIRMED->value . "')
                              ), 0))";
                 $eventSignExpression = $prioritizeOwnPendingEvent
-                        ? "CASE
-                                     WHEN COALESCE((
-                                             SELECT SUM(CASE WHEN bt_sum.sign = '+' THEN bt_sum.amount ELSE -bt_sum.amount END)
-                                             FROM bank_transactions bt_sum
-                                             WHERE bt_sum.operation_id = o.id
-                                                 AND bt_sum.status = '" . TransactionStatus::PENDING->value . "'
-                                                 AND bt_sum.initiator_user_id = :viewer_user_id
-                                     ), 0) < 0 THEN '-'
-                                     ELSE '+'
+                        ? "CASE WHEN o.manager_user_id = :viewer_user_id THEN
+                                     CASE
+                                         WHEN COALESCE((
+                                                 SELECT SUM(CASE WHEN bt_sum.sign = '+' THEN bt_sum.amount ELSE -bt_sum.amount END)
+                                                 FROM bank_transactions bt_sum
+                                                 WHERE bt_sum.operation_id = o.id
+                                                     AND bt_sum.status IN ('" . TransactionStatus::COMPLETED->value . "', '" . TransactionStatus::CONFIRMED->value . "')
+                                         ), 0) < 0 THEN '-'
+                                         ELSE '+'
+                                     END
+                                 ELSE
+                                     CASE
+                                         WHEN COALESCE((
+                                                 SELECT SUM(CASE WHEN bt_sum.sign = '+' THEN bt_sum.amount ELSE -bt_sum.amount END)
+                                                 FROM bank_transactions bt_sum
+                                                 WHERE bt_sum.operation_id = o.id
+                                                     AND bt_sum.status = '" . TransactionStatus::PENDING->value . "'
+                                                     AND bt_sum.initiator_user_id = :viewer_user_id
+                                         ), 0) < 0 THEN '-'
+                                         ELSE '+'
+                                     END
                              END"
                         : "CASE
                                      WHEN COALESCE((
@@ -500,15 +529,69 @@ class OperationService
                                      ELSE '+'
                              END";
 
+        // --- Payment operations (SALARY_PAYMENT, EVENT_PAYMENT) ---
+        // Filter for transactions concerning the manager's account:
+        // - When manager_role is NOT NULL → target_role_context = o.manager_role
+        // - When manager_role is NULL (UNIT_ROLE/Personal) → target_user_id = o.manager_user_id AND target_role_context IS NULL
+        $managerAccountFilter = "(o.manager_role IS NOT NULL AND bt_sum.target_role_context = o.manager_role) "
+            . "OR (o.manager_role IS NULL AND bt_sum.target_user_id = o.manager_user_id AND bt_sum.target_role_context IS NULL)";
+
+        // Personal view (prioritizeOwnPendingEvent = true): show SUM of the viewer's own
+        // COMPLETED/CONFIRMED incoming transactions (target_user_id = viewer, no role context).
+        // This avoids picking a PENDING banker-tax transaction from the LATERAL JOIN.
+        // Role views (prioritizeOwnPendingEvent = false): show SUM of COMPLETED/CONFIRMED
+        // transactions concerning the manager's account (no PENDING fallback).
+        $paymentAmountExpression = $prioritizeOwnPendingEvent
+            ? "ABS(COALESCE((
+                    SELECT SUM(CASE WHEN bt_sum.sign = '+' THEN bt_sum.amount ELSE -bt_sum.amount END)
+                     FROM bank_transactions bt_sum
+                     WHERE bt_sum.operation_id = o.id
+                       AND bt_sum.target_user_id = :viewer_user_id
+                       AND bt_sum.target_role_context IS NULL
+                       AND bt_sum.status IN ('" . TransactionStatus::COMPLETED->value . "', '" . TransactionStatus::CONFIRMED->value . "')
+               ), 0))"
+            : "ABS(COALESCE((
+                    SELECT SUM(CASE WHEN bt_sum.sign = '+' THEN bt_sum.amount ELSE -bt_sum.amount END)
+                     FROM bank_transactions bt_sum
+                     WHERE bt_sum.operation_id = o.id
+                       AND ($managerAccountFilter)
+                       AND bt_sum.status IN ('" . TransactionStatus::COMPLETED->value . "', '" . TransactionStatus::CONFIRMED->value . "')
+               ), 0))";
+
+        $paymentSignExpression = $prioritizeOwnPendingEvent
+            ? "CASE
+                    WHEN COALESCE((
+                        SELECT SUM(CASE WHEN bt_sum.sign = '+' THEN bt_sum.amount ELSE -bt_sum.amount END)
+                         FROM bank_transactions bt_sum
+                         WHERE bt_sum.operation_id = o.id
+                           AND bt_sum.target_user_id = :viewer_user_id
+                           AND bt_sum.target_role_context IS NULL
+                           AND bt_sum.status IN ('" . TransactionStatus::COMPLETED->value . "', '" . TransactionStatus::CONFIRMED->value . "')
+                    ), 0) < 0 THEN '-'
+                    ELSE '+'
+               END"
+            : "CASE
+                    WHEN COALESCE((
+                        SELECT SUM(CASE WHEN bt_sum.sign = '+' THEN bt_sum.amount ELSE -bt_sum.amount END)
+                         FROM bank_transactions bt_sum
+                         WHERE bt_sum.operation_id = o.id
+                           AND ($managerAccountFilter)
+                           AND bt_sum.status IN ('" . TransactionStatus::COMPLETED->value . "', '" . TransactionStatus::CONFIRMED->value . "')
+                    ), 0) < 0 THEN '-'
+                    ELSE '+'
+               END";
+
         $sql = "SELECT o.*, u.username AS created_by_username, mu.username AS manager_username,
                        dt.id AS display_transaction_id,
                        dt.transaction_type AS display_transaction_type,
                        CASE
                            WHEN o.type = '" . OperationType::EVENT->value . "' THEN $eventAmountExpression
+                           WHEN o.type IN ('" . OperationType::SALARY_PAYMENT->value . "', '" . OperationType::EVENT_PAYMENT->value . "') THEN $paymentAmountExpression
                            ELSE COALESCE(dt.amount, 0)
                        END AS display_transaction_amount,
                        CASE
                            WHEN o.type = '" . OperationType::EVENT->value . "' THEN $eventSignExpression
+                           WHEN o.type IN ('" . OperationType::SALARY_PAYMENT->value . "', '" . OperationType::EVENT_PAYMENT->value . "') THEN $paymentSignExpression
                            ELSE COALESCE(dt.sign, '+')
                        END AS display_transaction_sign,
                        o.status AS display_transaction_status,
@@ -1454,6 +1537,17 @@ class OperationService
             return; // Already resolved and stored
         }
 
+        // 1b. If manager_user_id is set but manager_role is NULL, this is an intentional
+        // "Personal" (UNIT_ROLE) assignment (e.g., after a manager change). Treat as
+        // immutable — do not re-resolve from the linked event.
+        if (!empty($operation->manager_user_id)) {
+            if (empty($operation->manager_username)) {
+                $user = $this->userService->find($operation->manager_user_id);
+                $operation->manager_username = $user?->username;
+            }
+            return;
+        }
+
         // 2. Fallback to dynamic legacy evaluation if columns are NULL
 
         // For asset operations, manager_role NULL means "any systemrole can handle it" — don't default to BANKER
@@ -1568,6 +1662,157 @@ class OperationService
     private function updateOperationManagerInDb(int $operationId, ?string $role, ?int $userId): void {
         $stmt = $this->pdo->prepare("UPDATE operations SET manager_role = ?, manager_user_id = ? WHERE id = ?");
         $stmt->execute([$role, $userId, $operationId]);
+    }
+
+    /**
+     * Check whether an operation has any completed/finalized movements.
+     *
+     * A "completed movement" is either:
+     *  - a bank transaction with status COMPLETED or CONFIRMED, or
+     *  - an asset log with a finalized status (COMPLETED, APPROVED, AVAILABLE,
+     *    CLAIMED is NOT considered finalized — only terminal success states).
+     *
+     * The finalized asset statuses are: COMPLETED, APPROVED, AVAILABLE.
+     * (CLAIMED/PENDING are intermediate; DENIED/CANCELLED are not "completed".)
+     *
+     * @param int $operationId The operation to inspect.
+     * @return bool True if at least one completed movement exists.
+     */
+    public function hasCompletedMovements(int $operationId): bool
+    {
+        // 1. Check bank transactions for COMPLETED / CONFIRMED status
+        $stmtTx = $this->pdo->prepare(
+            "SELECT 1 FROM bank_transactions
+             WHERE operation_id = :op
+               AND status IN (:completed, :confirmed)
+             LIMIT 1"
+        );
+        $stmtTx->execute([
+            ':op'        => $operationId,
+            ':completed' => TransactionStatus::COMPLETED->value,
+            ':confirmed' => TransactionStatus::CONFIRMED->value,
+        ]);
+        if ((bool)$stmtTx->fetchColumn()) {
+            return true;
+        }
+
+        // 2. Check asset_logs for finalized statuses
+        //    COMPLETED  — regular log finalized / workflow completed
+        //    APPROVED  — shared request approved by owner (committed)
+        //    AVAILABLE — asset made available (committed step)
+        //    These represent movements that have been carried out and cannot be undone
+        //    without breaking the audit trail.
+        $finalizedAssetStatuses = [
+            \App\Enum\AssetStatus::COMPLETED->value,
+            \App\Enum\AssetStatus::APPROVED->value,
+            \App\Enum\AssetStatus::AVAILABLE->value,
+        ];
+        $placeholders = [];
+        foreach ($finalizedAssetStatuses as $i => $st) {
+            $placeholders[] = ':st' . $i;
+        }
+        $sqlAl = "SELECT 1 FROM asset_logs
+                  WHERE operation_id = :op
+                    AND status IN (" . implode(', ', $placeholders) . ")
+                  LIMIT 1";
+        $stmtAl = $this->pdo->prepare($sqlAl);
+        $stmtAl->bindValue(':op', $operationId, \PDO::PARAM_INT);
+        foreach ($finalizedAssetStatuses as $i => $st) {
+            $stmtAl->bindValue(':st' . $i, $st, \PDO::PARAM_STR);
+        }
+        $stmtAl->execute();
+        if ((bool)$stmtAl->fetchColumn()) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Change the manager of an EVENT operation.
+     *
+     * Rules enforced:
+     *  - The operation MUST be an EVENT operation.
+     *  - There must be NO completed movements (bank transactions or asset logs).
+     *  - The new manager role must not be ADMIN (ADMIN is not a valid event manager role).
+     *  - The new manager role must not be UNIT_ROLE (Personal is implied by selecting a user
+     *    with a NULL role — UNIT_ROLE is never stored explicitly as manager_role).
+     *  - At least one of role or user must be provided.
+     *  - If a role is provided, it must be a valid system role (BANKER, CAPTAIN, MERCHANT, STOREKEEPER).
+     *  - If a user is provided, it must exist.
+     *
+     * @param int      $operationId      The operation to update.
+     * @param string|null $newManagerRole The new manager system role (null = Personal/user-only).
+     * @param int|null   $newManagerUserId The new manager user id (null = role-only).
+     * @param int      $actingUserId     The user performing the change (for logging).
+     * @return bool True on success.
+     * @throws \InvalidArgumentException When validation fails.
+     * @throws \RuntimeException When the operation is not found or not an EVENT operation.
+     */
+    public function changeOperationManager(int $operationId, ?string $newManagerRole, ?int $newManagerUserId, int $actingUserId): bool
+    {
+        // Normalize inputs
+        $newManagerRole = ($newManagerRole !== null && $newManagerRole !== '') ? strtolower(trim($newManagerRole)) : null;
+        $newManagerUserId = ($newManagerUserId !== null && $newManagerUserId > 0) ? $newManagerUserId : null;
+
+        // Must assign to someone (role and/or user)
+        if ($newManagerRole === null && $newManagerUserId === null) {
+            throw new \InvalidArgumentException(trans('operations.change_manager_no_target'));
+        }
+
+        // Validate role
+        $validManagerRoles = [
+            SystemRole::BANKER->value,
+            SystemRole::CAPTAIN->value,
+            SystemRole::MERCHANT->value,
+            SystemRole::STOREKEEPER->value,
+        ];
+        if ($newManagerRole !== null) {
+            if ($newManagerRole === SystemRole::ADMIN->value) {
+                throw new \InvalidArgumentException(trans('operations.change_manager_admin_blocked'));
+            }
+            if ($newManagerRole === SystemRole::UNIT_ROLE->value) {
+                // UNIT_ROLE (Personal) is implied by selecting a user with NULL role.
+                // Convert to null — manager_user_id carries the assignment.
+                $newManagerRole = null;
+            } elseif (!in_array($newManagerRole, $validManagerRoles, true)) {
+                throw new \InvalidArgumentException(trans('operations.change_manager_invalid_role'));
+            }
+        }
+
+        // If role is null, a user must be provided (Personal assignment)
+        if ($newManagerRole === null && $newManagerUserId === null) {
+            throw new \InvalidArgumentException(trans('operations.change_manager_no_target'));
+        }
+
+        // Validate user exists if provided
+        if ($newManagerUserId !== null) {
+            $user = $this->userService->find($newManagerUserId);
+            if ($user === null) {
+                throw new \InvalidArgumentException(trans('operations.change_manager_user_not_found'));
+            }
+        }
+
+        // Fetch the operation
+        $operation = $this->getOperationById($operationId);
+        if ($operation === null) {
+            throw new \RuntimeException(trans('operations.errors.not_found'));
+        }
+
+        // Must be an EVENT operation
+        if ($operation->type !== OperationType::EVENT->value) {
+            throw new \RuntimeException(trans('operations.change_manager_event_only'));
+        }
+
+        // Must have no completed movements
+        if ($this->hasCompletedMovements($operationId)) {
+            throw new \RuntimeException(trans('operations.change_manager_blocked_completed'));
+        }
+
+        // Persist the change
+        $this->updateOperationManagerInDb($operationId, $newManagerRole, $newManagerUserId);
+
+        return true;
     }
 
     /**

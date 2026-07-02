@@ -157,6 +157,13 @@ class OperationController extends Controller
             }
         }
 
+        // Change-manager permission: EVENT operations managed by the current user
+        // (can_manage) OR by an admin, with no completed movements.
+        $permissions['can_change_manager'] = false;
+        if ($permissions['is_event_op'] && ($permissions['can_manage'] || $permissions['is_admin'])) {
+            $permissions['can_change_manager'] = !$this->operationService->hasCompletedMovements($operationId);
+        }
+
         return [
             'detail' => $detail,
             'relatedEvents' => $relatedEvents,
@@ -686,6 +693,52 @@ class OperationController extends Controller
                 }
 
                 return $this->redirect($currentUrl);
+            }
+
+            if ($action === 'change_manager') {
+                // Only the current operation manager (can_manage) or admin can change the manager.
+                // Admins always have can_delete; for EVENT ops the manager has can_manage.
+                if (!$permissions['can_manage'] && !$permissions['is_admin']) {
+                    throw new \RuntimeException(trans('operations.errors.unauthorized'));
+                }
+
+                // Only EVENT operations allow manager change
+                if (!$permissions['is_event_op']) {
+                    throw new \RuntimeException(trans('operations.change_manager_event_only'));
+                }
+
+                $newManagerRole = trim((string)($_POST['new_manager_role'] ?? ''));
+                $newManagerRole = $newManagerRole !== '' ? $newManagerRole : null;
+
+                $newManagerUserIdRaw = trim((string)($_POST['new_manager_user_id'] ?? ''));
+                $newManagerUserId = $newManagerUserIdRaw !== '' ? (int)$newManagerUserIdRaw : null;
+
+                // Return path validation (project convention §8)
+                $returnPath = trim((string)($_POST['return_path'] ?? ''));
+                if (!str_starts_with($returnPath, '/operation')) {
+                    $returnPath = '/operation?id=' . $operationId;
+                }
+
+                try {
+                    $this->operationService->changeOperationManager(
+                        $operationId,
+                        $newManagerRole,
+                        $newManagerUserId,
+                        $adminId
+                    );
+
+                    $this->logger->info('ADMIN', 'Operation manager changed', [
+                        'operation_id' => $operationId,
+                        'new_manager_role' => $newManagerRole,
+                        'new_manager_user_id' => $newManagerUserId,
+                    ], $adminId ?: null);
+
+                    $this->addFlash('success', trans('operations.change_manager_success'));
+                } catch (\Throwable $e) {
+                    $this->addFlash('error', $e->getMessage());
+                }
+
+                return $this->redirect($returnPath);
             }
 
             $this->logger->warning('ADMIN', 'Invalid operation manage action', [

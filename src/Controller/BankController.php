@@ -931,15 +931,23 @@ class BankController extends Controller
         if (!$this->authService->isAuthenticated()) {
             return $this->redirect('/');
         }
-        if (!user_can(SystemRole::BANKER) && !user_can(SystemRole::ADMIN)) {
-            $this->addFlash('error', trans('bank.errors.unauthorized'));
-            return $this->redirect('/bank');
-        }
 
         $operationId = (int)($_GET['operation_id'] ?? 0);
         if ($operationId <= 0) {
             $this->addFlash('error', trans('bank.errors.invalid_operation'));
             return $this->redirect('/bank');
+        }
+
+        // Permission: BANKER/ADMIN fast-path, otherwise the current operation manager
+        if (!user_can(SystemRole::BANKER) && !user_can(SystemRole::ADMIN)) {
+            $viewer = $this->authService->getCurrentUser();
+            $operation = $this->operationService->getOperationById($operationId);
+            $isManager = $operation !== null
+                && (int)($operation->manager_user_id ?? 0) === (int)$viewer->getId();
+            if (!$isManager) {
+                $this->addFlash('error', trans('bank.errors.unauthorized'));
+                return $this->redirect('/bank');
+            }
         }
 
         $paymentService = new PaymentService();
@@ -1002,10 +1010,6 @@ class BankController extends Controller
         if (!$this->authService->isAuthenticated()) {
             return $this->redirect('/');
         }
-        if (!user_can(SystemRole::BANKER) && !user_can(SystemRole::ADMIN)) {
-            $this->addFlash('error', trans('bank.errors.unauthorized'));
-            return $this->redirect('/bank');
-        }
 
         if (!$this->isPost()) {
             return $this->redirect('/bank');
@@ -1015,6 +1019,18 @@ class BankController extends Controller
         if ($operationId <= 0) {
             $this->addFlash('error', trans('bank.errors.invalid_operation'));
             return $this->redirect('/bank');
+        }
+
+        // Permission: BANKER/ADMIN fast-path, otherwise the current operation manager
+        if (!user_can(SystemRole::BANKER) && !user_can(SystemRole::ADMIN)) {
+            $viewer = $this->authService->getCurrentUser();
+            $operation = $this->operationService->getOperationById($operationId);
+            $isManager = $operation !== null
+                && (int)($operation->manager_user_id ?? 0) === (int)$viewer->getId();
+            if (!$isManager) {
+                $this->addFlash('error', trans('bank.errors.unauthorized'));
+                return $this->redirect('/bank');
+            }
         }
 
         // Derive role-aware operation path from form field, falling back to referer

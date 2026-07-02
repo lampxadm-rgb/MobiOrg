@@ -29,6 +29,7 @@ $isEventOp = $permissions['is_event_op'] ?? false;
 $isAssetOp = $permissions['is_asset_op'] ?? false;
 $canManageAsTargetBanker = $permissions['can_manage_as_target_banker'] ?? false;
 $canDeleteAsTargetBanker = $permissions['can_delete_as_target_banker'] ?? false;
+$canChangeManager = $permissions['can_change_manager'] ?? false;
 $isEventPaymentOp = ($operation->type ?? '') === \App\Enum\OperationType::EVENT_PAYMENT->value;
 $isSalaryPaymentOp = ($operation->type ?? '') === \App\Enum\OperationType::SALARY_PAYMENT->value;
 $managerRole = strtoupper($permissions['manager_role'] ?? 'PERSONAL');
@@ -96,6 +97,10 @@ if ($isEventOp && $hasCompletedTransactions) {
 ?>
 <div class="container-fluid p-0">
     <?php include __DIR__ . '/_header.php'; ?>
+    
+    <?php if ($canChangeManager): ?>
+        <?php include __DIR__ . '/_change_manager.php'; ?>
+    <?php endif; ?>
     
     <?php if ($isEventOp): ?>
         <?php include __DIR__ . '/_events.php'; ?>

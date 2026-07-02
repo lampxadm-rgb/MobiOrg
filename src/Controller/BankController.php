@@ -264,8 +264,8 @@ class BankController extends Controller
             return $this->redirect('/bank');
         }
 
-        $operations = $this->operationService->getAllRoleContextOperations();
-        $pendingOperations = $this->operationService->getPendingOperationsForBanker();
+        $operations = $this->operationService->getAllRoleContextOperations(0, false, SystemRole::BANKER);
+        $pendingOperations = $this->operationService->getPendingOperationsForBanker(0, false, SystemRole::BANKER);
         $this->render('bank/banker', [
             'operations' => $operations,
             'pendingOperations' => $pendingOperations,

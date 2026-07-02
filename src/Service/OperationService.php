@@ -82,11 +82,15 @@ class OperationService
     /**
      * @return array<int, \App\Model\Operation>
      */
-    public function getAllRoleContextOperations(int $viewerUserId = 0, bool $prioritizeOwnPendingEvent = false): array
+    public function getAllRoleContextOperations(int $viewerUserId = 0, bool $prioritizeOwnPendingEvent = false, ?SystemRole $roleContext = null): array
     {
+        $params = [':viewer_user_id' => $viewerUserId];
+        if ($roleContext !== null) {
+            $params[':role'] = $roleContext->value;
+        }
         return $this->getHistoryOperationsByMatch(
             'bt.initiator_role_context IS NOT NULL OR bt.target_role_context IS NOT NULL',
-            [':viewer_user_id' => $viewerUserId],
+            $params,
             $prioritizeOwnPendingEvent
         );
     }
@@ -97,15 +101,19 @@ class OperationService
      *
      * @return array<int, \App\Model\Operation>
      */
-    public function getPendingOperationsForBanker(int $viewerUserId = 0, bool $prioritizeOwnPendingEvent = false): array
+    public function getPendingOperationsForBanker(int $viewerUserId = 0, bool $prioritizeOwnPendingEvent = false, ?SystemRole $roleContext = null): array
     {
+        $params = [
+            ':status' => OperationStatus::PENDING->value,
+            ':tx_status' => TransactionStatus::PENDING->value,
+            ':viewer_user_id' => $viewerUserId,
+        ];
+        if ($roleContext !== null) {
+            $params[':role'] = $roleContext->value;
+        }
         return $this->getHistoryOperationsByMatch(
             'o.status = :status AND bt.status = :tx_status AND bt.target_user_id IS NULL AND bt.target_role_context IS NULL',
-            [
-                ':status' => OperationStatus::PENDING->value,
-                ':tx_status' => TransactionStatus::PENDING->value,
-                ':viewer_user_id' => $viewerUserId,
-            ],
+            $params,
             $prioritizeOwnPendingEvent
         );
     }
@@ -536,11 +544,19 @@ class OperationService
         $managerAccountFilter = "(o.manager_role IS NOT NULL AND bt_sum.target_role_context = o.manager_role) "
             . "OR (o.manager_role IS NULL AND bt_sum.target_user_id = o.manager_user_id AND bt_sum.target_role_context IS NULL)";
 
+        // When a role context is provided (e.g. banker viewing /bank/banker), filter by that
+        // role's account instead of the manager's account. This shows the banker only the
+        // transactions that concern the banker account (e.g. org withholding), not the
+        // manager's personal total.
+        $paymentAccountFilter = isset($params[':role'])
+            ? "bt_sum.target_role_context = :role"
+            : $managerAccountFilter;
+
         // Personal view (prioritizeOwnPendingEvent = true): show SUM of the viewer's own
         // COMPLETED/CONFIRMED incoming transactions (target_user_id = viewer, no role context).
         // This avoids picking a PENDING banker-tax transaction from the LATERAL JOIN.
         // Role views (prioritizeOwnPendingEvent = false): show SUM of COMPLETED/CONFIRMED
-        // transactions concerning the manager's account (no PENDING fallback).
+        // transactions concerning the relevant account (no PENDING fallback).
         $paymentAmountExpression = $prioritizeOwnPendingEvent
             ? "ABS(COALESCE((
                     SELECT SUM(CASE WHEN bt_sum.sign = '+' THEN bt_sum.amount ELSE -bt_sum.amount END)
@@ -554,7 +570,7 @@ class OperationService
                     SELECT SUM(CASE WHEN bt_sum.sign = '+' THEN bt_sum.amount ELSE -bt_sum.amount END)
                      FROM bank_transactions bt_sum
                      WHERE bt_sum.operation_id = o.id
-                       AND ($managerAccountFilter)
+                       AND ($paymentAccountFilter)
                        AND bt_sum.status IN ('" . TransactionStatus::COMPLETED->value . "', '" . TransactionStatus::CONFIRMED->value . "')
                ), 0))";
 
@@ -575,7 +591,7 @@ class OperationService
                         SELECT SUM(CASE WHEN bt_sum.sign = '+' THEN bt_sum.amount ELSE -bt_sum.amount END)
                          FROM bank_transactions bt_sum
                          WHERE bt_sum.operation_id = o.id
-                           AND ($managerAccountFilter)
+                           AND ($paymentAccountFilter)
                            AND bt_sum.status IN ('" . TransactionStatus::COMPLETED->value . "', '" . TransactionStatus::CONFIRMED->value . "')
                     ), 0) < 0 THEN '-'
                     ELSE '+'

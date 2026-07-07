@@ -232,6 +232,10 @@ return [
       'invalid_event_id' => 'ID Evento non valido.',
       'credits_confirmed_success' => 'Crediti evento confermati con successo.',
     ],
+    'notifications' =>
+    [
+      'new_event_published' => 'Nuovo evento pubblicato: :name',
+    ],
     'assignments' => 
     [
       'title' => 'Assegnazioni Veicoli',
@@ -411,6 +415,8 @@ return [
       'event_withholding' => 'Trattenuta Evento',
       'salary_payout' => 'Pagamento Stipendio',
       'asset_purchase' => 'Pagamento Acquisto Asset',
+      'wipe_auec' => 'Compensazione Wipe aUEC',
+      'opening_balance' => 'Saldo Iniziale',
     ],
     'status' => 
     [
@@ -496,6 +502,12 @@ return [
       'transaction_approved' => 'Transazione approvata.',
       'transfer_completed' => 'Trasferimento completato con successo.',
     ],
+    'notifications' =>
+    [
+      'donation_received' => 'Nuova donazione da :user (:amount aUEC) in attesa di conferma.',
+      'donation_approved' => 'La tua donazione di :amount aUEC è stata approvata.',
+      'donation_rejected' => 'La tua donazione di :amount aUEC è stata rifiutata.',
+    ],
   ],
   'operations' => 
   [
@@ -544,6 +556,11 @@ return [
     'confirm_approval' => 'Conferma Approvazione',
     'confirm_delete_transaction' => 'Conferma eliminazione transazione',
     'delete_transaction_warning' => 'Questo rimuoverà la transazione selezionata dall\'operazione.',
+    'delete_record' => 'Elimina',
+    'delete_log' => 'Elimina Log',
+    'delete_credit' => 'Elimina Credito',
+    'confirm_delete_record' => 'Conferma eliminazione record',
+    'delete_record_warning' => 'Questo rimuoverà definitivamente il record selezionato dall\'operazione. Se è l\'ultimo movimento, l\'operazione stessa verrà rimossa.',
     'deleting' => 'Eliminazione...',
     'approving' => 'Approvazione...',
     'note_banker_to_user' => 'Il banchiere trasferirà questo importo netto all\'utente (inclusa la tassa una volta sul netto).',
@@ -623,6 +640,7 @@ return [
       'event_payment' => 'Pagamento Evento',
       'salary_payment' => 'Pagamento Stipendi',
       'asset_purchase' => 'Acquisto Asset',
+      'opening_balance' => 'Saldo Iniziale',
     ],
     'status' => 
     [
@@ -645,6 +663,9 @@ return [
       'unauthorized_unlink' => 'Non autorizzato a scollegare eventi.',
       'unauthorized_asset_manage' => 'Non autorizzato a gestire operazioni asset.',
       'unauthorized_confirm_payout' => 'Non autorizzato a confermare pagamenti.',
+      'unauthorized_delete_record' => 'Non autorizzato a eliminare record.',
+      'invalid_asset_log_id' => 'ID log asset non valido.',
+      'invalid_credit_id' => 'ID credito non valido.',
       'invalid_action' => 'Azione non valida.',
       'manage_failed' => 'Gestione operazione fallita: :message',
       'invalid_event_type' => 'Tipo di transazione evento non valido.',
@@ -663,6 +684,8 @@ return [
       'transaction_approved' => 'Transazione approvata con successo.',
       'event_linked' => 'Evento collegato con successo.',
       'event_unlinked' => 'Evento scollegato con successo.',
+      'asset_log_deleted' => 'Log asset eliminato con successo.',
+      'credit_deleted' => 'Movimento credito eliminato con successo.',
     ],
   ],
   'assets' =>
@@ -978,6 +1001,8 @@ return [
     'bank_desc' => 'Gestisci transazioni, fondi e tasse.',
     'assets_title' => 'Gestione Assets',
     'assets_desc' => 'Gestisci gli asset e l\'inventario dell\'organizzazione.',
+    'wipe_title' => 'Wipe & Chiusura',
+    'wipe_desc' => 'Wipe del database e chiusura periodica di fine anno.',
   ],
   'admin_homepage' => 
   [
@@ -1143,6 +1168,7 @@ return [
     'account_locked' => 'Account bloccato',
     'saved_success' => 'salvato',
     'access_denied' => 'Accesso negato.',
+    'unauthorized' => 'Non hai i permessi per accedere a questa pagina.',
   ],
   'api' => 
   [
@@ -1160,6 +1186,15 @@ return [
       'subscription_failed' => 'Impossibile salvare la sottoscrizione.',
       'could_not_mark_read' => 'Impossibile segnare come letta.',
       'could_not_mark_all_read' => 'Impossibile segnare tutte come lette.',
+      'forbidden_localhost_only' => 'Vietato: Solo localhost',
+      'unauthorized_invalid_secret' => 'Non autorizzato: Secret non valido',
+      'invalid_json_payload' => 'Payload JSON non valido',
+      'invalid_json_or_missing_discord_id' => 'Payload JSON non valido o discord_id mancante',
+      'user_not_found' => 'Utente non trovato',
+      'method_not_allowed' => 'Metodo non consentito',
+      'invalid_payload' => 'Payload non valido',
+      'database_save_failed' => 'Salvataggio database fallito',
+      'missing_discord_id' => 'Discord ID mancante',
     ],
   ],
   'members' => 
@@ -1218,6 +1253,7 @@ return [
     'amount' => 'Importo',
     'status' => 'Stato',
     'note' => 'Nota',
+    'operation' => 'Operazione',
     'user' => 'Utente',
     'admin_adjust_title' => 'Rettifica Crediti Utente',
     'admin_adjust_desc' => 'Aggiungi o rimuovi manualmente crediti per questo utente.',
@@ -1232,6 +1268,7 @@ return [
     'event_details' => 'Dettaglio Crediti Eventi',
     'total_event_credits' => 'Totale Crediti da Eventi',
     'total_donation_credits' => 'Totale Crediti da Donazioni',
+    'total_ledger_earned' => 'Crediti da Ledger',
     'total_spent' => 'Totale Spesi',
     'category' => 'Categoria',
     'event_name' => 'Evento',
@@ -1240,5 +1277,165 @@ return [
     'confirm' => 'Conferma',
     'actions' => 'Azioni',
     'credit_confirmed' => 'Credito confermato con successo.',
+  ],
+  'payment' => 
+  [
+    'errors' => 
+    [
+      'operation_not_found' => 'Operazione non trovata.',
+      'no_events' => 'Nessun evento trovato per l\'operazione selezionata.',
+      'zero_amount' => 'L\'importo calcolato è zero.',
+      'insufficient_participants' => 'Partecipanti insufficienti per il pagamento.',
+      'no_eligible_users' => 'Nessun utente idoneo trovato per il pagamento.',
+      'transaction_not_found' => 'Transazione non trovata.',
+      'not_payout_type' => 'La transazione non è di tipo payout.',
+      'not_pending_status' => 'La transazione non è in stato PENDING.',
+      'no_associated_operation' => 'La transazione non ha un\'operazione associata.',
+    ],
+  ],
+  'roles' => 
+  [
+    'unknown_role' => 'Ruolo Sconosciuto',
+  ],
+  'wipe' =>
+  [
+    'dashboard_title' => 'Wipe & Chiusura Periodica',
+    'dashboard_desc' => 'Operazioni di wipe del database e chiusura periodica di fine anno. Ogni azione richiede un\'anteprima e conferma digitata.',
+    'operations_section' => 'Operazioni Singole',
+    'loading' => 'Caricamento…',
+    'cancel' => 'Annulla',
+    'invalid_operation' => 'Operazione di wipe non valida.',
+    'execute_success' => 'Operazione di wipe eseguita con successo.',
+    'execute_annual_success' => 'Chiusura annuale eseguita con successo.',
+    'execute_failed' => 'Esecuzione del wipe fallita',
+    'prepare_button' => 'Prepara',
+    'annual_close_title' => 'Chiusura Finanziaria Annuale',
+    'annual_close_desc' => 'Chiusura coordinata di fine anno: archivia e tronca transazioni bancarie, operazioni, asset log, crediti utente, albero eventi, sessioni e log, poi ricrea saldi iniziali e log di provenienza.',
+    'annual_close_prepare' => 'Prepara Chiusura Annuale',
+    'op' =>
+    [
+      'auec_game_wipe' =>
+      [
+        'title' => 'Wipe aUEC di Gioco',
+        'desc' => 'Azzera il saldo aUEC di ogni account tramite transazioni di compensazione. Lo storico è conservato.',
+        'warning' => null,
+      ],
+      'auec_financial_close' =>
+      [
+        'title' => 'Chiusura Finanziaria aUEC',
+        'desc' => 'Archivia e tronca bank_transactions + operazioni di tipo bank, ricrea i saldi iniziali.',
+        'warning' => null,
+      ],
+      'assets_game_wipe' =>
+      [
+        'title' => 'Wipe Assets di Gioco',
+        'desc' => 'Archivia e cancella TUTTI gli assets e gli asset_logs (wipe completo in-game).',
+        'warning' => 'Elimina ogni asset e il suo storico. Irreversibile.',
+      ],
+      'assets_commodity_wipe' =>
+      [
+        'title' => 'Wipe Commodity',
+        'desc' => 'Azzera tutti gli asset di tipo COMMODITY (quantity=0, status=EMPTY). Gli ITEM non sono toccati.',
+        'warning' => null,
+      ],
+      'assets_financial_close' =>
+      [
+        'title' => 'Chiusura Finanziaria Assets',
+        'desc' => 'Archivia e tronca operazioni ASSET* + asset_logs, ricrea un log INIT per ogni asset superstite.',
+        'warning' => null,
+      ],
+      'credits_wipe' =>
+      [
+        'title' => 'Wipe Crediti',
+        'desc' => 'Archivia e cancella le righe ledger di user_credits + offset dei crediti dinamici eventi per azzerare i saldi.',
+        'warning' => 'I crediti dinamici degli eventi sono azzerati con una riga MANUAL_ADJUSTMENT di offset.',
+      ],
+      'credits_financial_close' =>
+      [
+        'title' => 'Chiusura Finanziaria Crediti',
+        'desc' => 'Archivia e tronca user_credits + operazioni correlate; opzionalmente mantiene i saldi.',
+        'warning' => null,
+      ],
+      'vehicles_game_wipe' =>
+      [
+        'title' => 'Wipe Veicoli di Gioco',
+        'desc' => 'Archivia e cancella i veicoli acquistati in-game (pledge=0). I veicoli pledge sono conservati.',
+        'warning' => null,
+      ],
+      'events_financial_close' =>
+      [
+        'title' => 'Chiusura Finanziaria Eventi',
+        'desc' => 'Archivia e tronca l\'albero degli eventi (eventi, squadre, membri, iscrizioni, assegnazioni) e le operazioni EVENT.',
+        'warning' => 'discord_events_category è conservata.',
+      ],
+      'sessions_logs_cleanup' =>
+      [
+        'title' => 'Pulizia Sessioni & Log',
+        'desc' => 'Tronca user_sessions e login_security; archivia e tronca notifications e system_logs.',
+        'warning' => 'Tutti gli utenti verranno disconnessi.',
+      ],
+    ],
+    'preview' =>
+    [
+      'title' => 'Anteprima',
+      'table' => 'Tabella',
+      'rows' => 'Righe',
+      'affected_accounts' => 'Account / saldi coinvolti',
+      'user_id' => 'ID Utente',
+      'role_context' => 'Ruolo',
+      'balance' => 'Saldo',
+    ],
+    'confirm' =>
+    [
+      'title' => 'Conferma Wipe',
+      'danger' => 'PERICOLO: questa azione è distruttiva.',
+      'danger_desc' => 'Verrà creato un backup prima delle modifiche distruttive. Rivedi attentamente l\'anteprima sopra.',
+      'type_wipe_label' => 'Digita WIPE per confermare',
+      'type_wipe_placeholder' => 'WIPE',
+      'type_wipe_mismatch' => 'Il testo di conferma non corrisponde. Operazione annullata.',
+      'execute' => 'Esegui Wipe',
+      'execute_annual' => 'Esegui Chiusura Annuale',
+    ],
+    'option' =>
+    [
+      'keep_credits' => 'Mantieni crediti utente (riporta i saldi)',
+      'keep_credits_help' => 'Se selezionato, verrà creata una riga MANUAL_ADJUSTMENT per ogni utente con saldo non nullo.',
+    ],
+    'schedule' =>
+    [
+      'title' => 'Chiusura Programmata',
+      'date' => 'Data programmata',
+      'scope' => 'Ambito',
+      'scope_annual' => 'Chiusura annuale',
+      'enabled' => 'Abilitato',
+      'save' => 'Salva Programmazione',
+      'saved' => 'Programmazione wipe salvata.',
+      'invalid_date' => 'Formato data non valido (atteso YYYY-MM-DD).',
+      'help' => 'Il cron job (cron/wipe_check.php) eseguirà automaticamente la chiusura annuale al raggiungimento della data.',
+    ],
+    'backups' =>
+    [
+      'title' => 'Archivio Backup',
+      'view_title' => 'Dettaglio Backup',
+      'no_backups' => 'Nessun backup presente.',
+      'date' => 'Data',
+      'operation' => 'Operazione',
+      'scope' => 'Ambito',
+      'rows' => 'Righe',
+      'status' => 'Stato',
+      'admin' => 'Admin',
+      'type' => 'Tipo',
+      'annual' => 'Annuale',
+      'manual' => 'Manuale',
+      'notes' => 'Note',
+      'detail' => 'Dettaglio Backup',
+      'archive_tables' => 'Tabelle Archivio',
+      'source_table' => 'Tabella sorgente',
+      'browse' => 'Sfoglia',
+      'no_archive' => 'Nessun dato archiviato per questo backup.',
+      'no_rows' => 'Nessuna riga in questa tabella di archivio.',
+      'total' => 'Totale',
+      'not_found' => 'Backup non trovato.',
+    ],
   ],
 ];

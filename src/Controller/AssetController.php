@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Controller;
 
 use App\Core\Controller;
+use App\Core\ReturnPathResolver;
 use App\Service\AssetService;
 use App\Service\AuthService;
 use App\Service\RoleService;
@@ -15,6 +16,8 @@ use App\Enum\AssetType;
 
 class AssetController extends Controller
 {
+    use ReturnPathResolver;
+
     private AssetService $assetService;
     private AuthService $authService;
     private RoleService $roleService;
@@ -37,86 +40,6 @@ class AssetController extends Controller
             echo trans('assets.errors.unauthorized');
             exit;
         }
-    }
-
-    private function requireCsrfValid(): void
-    {
-        // Simple CSRF check for this scope since HTMX passes it in headers or we pass in POST
-        $token = $_POST['csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
-        if (empty($token) || $token !== ($_SESSION['csrf_token'] ?? '')) {
-            http_response_code(403);
-            echo trans('assets.errors.invalid_csrf');
-            exit;
-        }
-    }
-
-    /**
-     * Derive the return path for asset modals/actions from the current request.
-     *
-     * Priority:
-     *  1. Explicit `$_GET['from']` (passed by modal-opening buttons)
-     *  2. `$_POST['return_path']` (from a submitted form)
-     *  3. Parse the HTTP referer for a known /assets/{role} path
-     *  4. Parse the current REQUEST_URI for a known /assets/{role} path
-     *  5. Default to `/assets`
-     *
-     * The result is always validated to start with `/assets` to prevent open redirects.
-     */
-    private function deriveAssetReturnPath(): string
-    {
-        // 1. Explicit `from` query param (set by modal-opening buttons)
-        $candidate = trim((string)($_GET['from'] ?? ''));
-
-        // 2. POST return_path
-        if ($candidate === '') {
-            $candidate = trim((string)($_POST['return_path'] ?? ''));
-        }
-
-        // 3. Parse referer
-        if ($candidate === '') {
-            $candidate = $this->extractAssetsPath((string)($_SERVER['HTTP_REFERER'] ?? ''));
-        }
-
-        // 4. Parse current REQUEST_URI
-        if ($candidate === '') {
-            $candidate = $this->extractAssetsPath((string)($_SERVER['REQUEST_URI'] ?? ''));
-        }
-
-        // 5. Default
-        if ($candidate === '') {
-            $candidate = '/assets';
-        }
-
-        return $candidate;
-    }
-
-    /**
-     * Extract a valid /assets or /assets/{role} path from a URL.
-     * Returns '' if no valid assets path is found.
-     */
-    private function extractAssetsPath(string $url): string
-    {
-        if ($url === '') {
-            return '';
-        }
-        $path = parse_url($url, PHP_URL_PATH) ?: '';
-        if (preg_match('#^(/assets(?:/(?:admin|banker|captain|merchant|storekeeper|shared))?)($|/)#', $path, $m)) {
-            return $m[1];
-        }
-        return '';
-    }
-
-    /**
-     * Validate and sanitize a return path submitted via POST.
-     * Falls back to $default if invalid/missing.
-     */
-    private function resolveReturnPath(string $default = '/assets'): string
-    {
-        $returnPath = trim((string)($_POST['return_path'] ?? ''));
-        if ($returnPath === '' || !str_starts_with($returnPath, '/assets')) {
-            return $default;
-        }
-        return $returnPath;
     }
 
     private function populateAssetReferences(array $assets): array
@@ -301,13 +224,13 @@ class AssetController extends Controller
                  'items' => $items,
                  'commodities' => $commodities,
                  'locations' => $locations,
-                 'returnPath' => $this->deriveAssetReturnPath(),
+                 'returnPath' => $this->deriveReturnPath('/assets'),
              ]);
              return;
         }
 
         // Handle POST submission
-        $this->requireCsrfValid();
+        
         $roleContext = $_POST['role_context'] ?? null;
         if ($roleContext === '') $roleContext = null;
 
@@ -369,19 +292,19 @@ class AssetController extends Controller
             $asset = $this->assetService->getAssetById($assetId);
             
             if (!$asset) {
-                echo "<div class='alert alert-danger'>" . trans('assets.errors.not_found') . "</div>";
+                $this->renderPartial('partials/error_alert', ['message' => trans('assets.errors.not_found')]);
                 return;
             }
 
             // Squad request: validate that the user has UNIT_ROLE and the asset belongs to a Captain in their squad
             if ($isSquadRequest) {
                 if (!user_can(SystemRole::UNIT_ROLE) || user_can(SystemRole::CAPTAIN)) {
-                    echo "<div class='alert alert-danger'>" . trans('assets.errors.unauthorized') . "</div>";
+                    $this->renderPartial('partials/error_alert', ['message' => trans('assets.errors.unauthorized')]);
                     return;
                 }
                 $squadCaptainInfo = $this->roleService->getCaptainForUserUnitRole($user->id);
                 if (!$squadCaptainInfo || (int)$squadCaptainInfo['id'] !== $asset->owner_id || $asset->role_context !== SystemRole::CAPTAIN->value) {
-                    echo "<div class='alert alert-danger'>" . trans('assets.errors.unauthorized') . "</div>";
+                    $this->renderPartial('partials/error_alert', ['message' => trans('assets.errors.unauthorized')]);
                     return;
                 }
             }
@@ -392,13 +315,15 @@ class AssetController extends Controller
                 $asset->reference_commodity = $this->uexService->getCommodityById($asset->reference_id);
             }
 
-            $returnPath = $this->deriveAssetReturnPath();
-            $creditCost = $this->assetService->getAssetCreditCost($asset, 1.0);
+            $returnPath = $this->deriveReturnPath('/assets');
+            // Shared/squad transfer requests are loans/borrows between users and do NOT involve credits.
+            // Only org warehouse purchases (purchase() flow, _purchase_modal.php) use credit costs.
+            // Do not pass $creditCost so the template's "Estimated Cost" block stays hidden.
             require __DIR__ . '/../../templates/assets/_request_modal.php';
             return;
         }
 
-        $this->requireCsrfValid();
+        
 
         $assetId = (int)($_POST['asset_id'] ?? 0);
         $quantity = (float)($_POST['quantity'] ?? 1);
@@ -438,7 +363,7 @@ class AssetController extends Controller
             $asset = $this->assetService->getAssetById($assetId);
             
             if (!$asset || $asset->owner_id !== $user->id) {
-                echo "<div class='alert alert-danger'>" . trans('assets.errors.not_found_or_unauthorized') . "</div>";
+                $this->renderPartial('partials/error_alert', ['message' => trans('assets.errors.not_found_or_unauthorized')]);
                 return;
             }
 
@@ -457,12 +382,12 @@ class AssetController extends Controller
                 'asset' => $asset,
                 'users' => $users,
                 'roles' => $roles,
-                'returnPath' => $this->deriveAssetReturnPath(),
+                'returnPath' => $this->deriveReturnPath('/assets'),
             ]);
             return;
         }
 
-        $this->requireCsrfValid();
+        
         
         $assetId = (int)($_POST['asset_id'] ?? 0);
         $targetUserId = (int)($_POST['target_user_id'] ?? 0);
@@ -514,7 +439,7 @@ class AssetController extends Controller
         $this->requireAuth();
         
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-            $this->requireCsrfValid();
+            
             $assetId = (int)($_POST['asset_id'] ?? 0);
             $isShared = ($_POST['is_shared'] ?? '0') === '1';
             
@@ -523,11 +448,11 @@ class AssetController extends Controller
             $success = $this->assetService->updateAssetShareStatus($assetId, $user->id, null, $isShared);
             
             if ($success && $isShared) {
-                echo '<span class="badge bg-success" style="cursor:pointer;" hx-post="/assets/share" hx-vals=\'{"asset_id": ' . $assetId . ', "is_shared": 0}\' hx-target="#share-toggle-' . $assetId . '"><i class="bi bi-people-fill me-1"></i> ' . trans('assets.shared') . '</span>';
+                $this->renderPartial('assets/_share_badge', ['assetId' => $assetId, 'isShared' => true]);
             } elseif ($success && !$isShared) {
-                 echo '<span class="badge bg-secondary" style="cursor:pointer;" hx-post="/assets/share" hx-vals=\'{"asset_id": ' . $assetId . ', "is_shared": 1}\' hx-target="#share-toggle-' . $assetId . '"><i class="bi bi-lock-fill me-1"></i> ' . trans('assets.private') . '</span>';
+                 $this->renderPartial('assets/_share_badge', ['assetId' => $assetId, 'isShared' => false]);
             } else {
-                 echo '<span class="text-danger">' . trans('assets.error') . '</span>';
+                 $this->renderPartial('partials/error_alert', ['message' => trans('assets.error')]);
             }
         }
     }
@@ -561,7 +486,7 @@ class AssetController extends Controller
         }
 
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-            $this->requireCsrfValid();
+            
             $quantity = (float)($_POST['quantity'] ?? 0);
             $locationCombo = trim((string)($_POST['location'] ?? ''));
             $locationType = null;
@@ -610,7 +535,7 @@ class AssetController extends Controller
         $this->renderPartial('assets/_edit_modal', [
             'asset' => $asset,
             'locations' => $locations,
-            'returnPath' => $this->deriveAssetReturnPath(),
+            'returnPath' => $this->deriveReturnPath('/assets'),
         ]);
     }
 
@@ -634,7 +559,7 @@ class AssetController extends Controller
         }
 
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-            $this->requireCsrfValid();
+            
             $roleCtxForRedirect = $asset->role_context ?: null;
             $defaultRedirect = $roleCtxForRedirect ? '/assets/' . $roleCtxForRedirect : '/assets';
             try {
@@ -658,8 +583,60 @@ class AssetController extends Controller
         $asset = $this->populateAssetReferences([$asset])[0];
         $this->renderPartial('assets/_delete_modal', [
             'asset' => $asset,
-            'returnPath' => $this->deriveAssetReturnPath(),
+            'returnPath' => $this->deriveReturnPath('/assets'),
         ]);
+    }
+
+    /**
+     * Admin-only: delete a single asset_log record.
+     * Redirects back to the asset history page.
+     */
+    public function deleteLog(): void
+    {
+        $this->requireAuth();
+
+        if (!user_can(SystemRole::ADMIN)) {
+            $this->addFlash('error', trans('operations.errors.unauthorized_delete_record'));
+            $this->redirect('/assets');
+            return;
+        }
+
+        if (!$this->isPost()) {
+            $this->redirect('/assets');
+            return;
+        }
+
+        $assetLogId = (int)($_POST['asset_log_id'] ?? 0);
+        $assetId = (int)($_POST['asset_id'] ?? 0);
+        $returnPath = trim((string)($_POST['return_path'] ?? ''));
+
+        if ($assetLogId <= 0) {
+            $this->addFlash('error', trans('operations.errors.invalid_asset_log_id'));
+            $this->redirect($assetId > 0 ? '/assets/history?id=' . $assetId : '/assets');
+            return;
+        }
+
+        // Validate return path prefix
+        if (!str_starts_with($returnPath, '/assets')) {
+            $returnPath = $assetId > 0 ? '/assets/history?id=' . $assetId : '/assets';
+        }
+
+        try {
+            $this->assetService->deleteAssetLog($assetLogId);
+
+            // If the log was linked to an operation, purge the operation if empty
+            $operationId = (int)($_POST['operation_id'] ?? 0);
+            if ($operationId > 0) {
+                $operationService = new \App\Service\OperationService();
+                $operationService->purgeOperationIfEmpty($operationId);
+            }
+
+            $this->addFlash('success', trans('operations.messages.asset_log_deleted'));
+        } catch (\Exception $e) {
+            $this->addFlash('error', $e->getMessage());
+        }
+
+        $this->redirect($returnPath);
     }
 
     public function history(?string $roleContext = null)
@@ -792,16 +769,16 @@ class AssetController extends Controller
 
         $asset = $this->assetService->getAssetById($assetId);
         if (!$asset) {
-            echo "<div class='alert alert-danger'>" . trans('assets.errors.not_found') . "</div>";
+            $this->renderPartial('partials/error_alert', ['message' => trans('assets.errors.not_found')]);
             return;
         }
         if ($asset->owner_id !== $user->id || $asset->role_context !== null) {
-            echo "<div class='alert alert-danger'>" . trans('assets.errors.personal_only_donate') . "</div>";
+            $this->renderPartial('partials/error_alert', ['message' => trans('assets.errors.personal_only_donate')]);
             return;
         }
 
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-            $this->requireCsrfValid();
+            
             $quantity = (float)($_POST['quantity'] ?? 0);
             if ($asset->asset_type === AssetType::ITEM) {
                 $quantity = (float)floor($quantity);
@@ -829,7 +806,7 @@ class AssetController extends Controller
         $asset = $this->populateAssetReferences([$asset])[0];
         $this->renderPartial('assets/_donate_modal', [
             'asset' => $asset,
-            'returnPath' => $this->deriveAssetReturnPath(),
+            'returnPath' => $this->deriveReturnPath('/assets'),
         ]);
     }
 
@@ -846,12 +823,12 @@ class AssetController extends Controller
 
         $asset = $this->assetService->getAssetById($assetId);
         if (!$asset) {
-            echo "<div class='alert alert-danger'>" . trans('assets.errors.not_found') . "</div>";
+            $this->renderPartial('partials/error_alert', ['message' => trans('assets.errors.not_found')]);
             return;
         }
 
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-            $this->requireCsrfValid();
+            
             $quantity = (float)($_POST['quantity'] ?? 0);
             if ($asset->asset_type === AssetType::ITEM) {
                 $quantity = (float)floor($quantity);
@@ -902,7 +879,7 @@ class AssetController extends Controller
             'asset' => $asset,
             'pendingEventOperations' => $pendingEventOperations,
             'unassignedEvents' => $unassignedEvents,
-            'returnPath' => $this->deriveAssetReturnPath(),
+            'returnPath' => $this->deriveReturnPath('/assets'),
         ]);
     }
 
@@ -915,14 +892,14 @@ class AssetController extends Controller
     {
         $this->requireAuth();
         if (!user_can(SystemRole::BANKER)) {
-            echo "<div class='alert alert-danger'>" . trans('assets.errors.unauthorized') . "</div>";
+            $this->renderPartial('partials/error_alert', ['message' => trans('assets.errors.unauthorized')]);
             return;
         }
 
         $assetId = (int)($_REQUEST['id'] ?? 0);
         $asset = $this->assetService->getAssetById($assetId);
         if (!$asset) {
-            echo "<div class='alert alert-danger'>" . trans('assets.errors.not_found') . "</div>";
+            $this->renderPartial('partials/error_alert', ['message' => trans('assets.errors.not_found')]);
             return;
         }
 
@@ -935,13 +912,13 @@ class AssetController extends Controller
             $this->renderPartial('assets/_price_modal', [
                 'asset' => $asset,
                 'currentPrice' => $currentPrice,
-                'returnPath' => $this->deriveAssetReturnPath(),
+                'returnPath' => $this->deriveReturnPath('/assets'),
             ]);
             return;
         }
 
         // POST: save price
-        $this->requireCsrfValid();
+        
         $auec = isset($_POST['auec']) && $_POST['auec'] !== '' ? (int)$_POST['auec'] : null;
         $credits = isset($_POST['credits']) && $_POST['credits'] !== '' ? (int)$_POST['credits'] : null;
         $paymentMethod = $_POST['payment_method'] ?? 'none';
@@ -973,11 +950,11 @@ class AssetController extends Controller
             $assetId = (int)($_GET['id'] ?? 0);
             $asset = $this->assetService->getAssetById($assetId);
             if (!$asset) {
-                echo "<div class='alert alert-danger'>" . trans('assets.errors.not_found') . "</div>";
+                $this->renderPartial('partials/error_alert', ['message' => trans('assets.errors.not_found')]);
                 return;
             }
             if ($asset->role_context !== SystemRole::BANKER->value) {
-                echo "<div class='alert alert-danger'>" . trans('assets.errors.not_banker_asset') . "</div>";
+                $this->renderPartial('partials/error_alert', ['message' => trans('assets.errors.not_banker_asset')]);
                 return;
             }
 
@@ -992,13 +969,13 @@ class AssetController extends Controller
             $price = $this->assetService->getAssetPriceForAsset($asset->asset_type, $asset->reference_id);
             $qualityMultiplier = \App\Service\AssetService::calculateQualityMultiplier($asset->quality);
 
-            $returnPath = $this->deriveAssetReturnPath();
+            $returnPath = $this->deriveReturnPath('/assets');
             require __DIR__ . '/../../templates/assets/_purchase_modal.php';
             return;
         }
 
         // POST: process purchase
-        $this->requireCsrfValid();
+        
         $assetId = (int)($_POST['asset_id'] ?? 0);
         $quantity = (float)($_POST['quantity'] ?? 1);
         $notes = trim($_POST['notes'] ?? '');

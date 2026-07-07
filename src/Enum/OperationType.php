@@ -21,6 +21,9 @@ enum OperationType: string
     case EVENT = 'EVENT';
     case EVENT_PAYMENT = 'EVENT_PAYMENT';
 
+    // Wipe / periodic close
+    case OPENING_BALANCE = 'OPENING_BALANCE';
+
     public function label(): string
     {
         return trans('operations.type_labels.' . strtolower($this->value));
@@ -40,6 +43,7 @@ enum OperationType: string
             self::ADMIN_ADJUSTMENT->value,
             self::EVENT->value,
             self::EVENT_PAYMENT->value,
+            self::OPENING_BALANCE->value,
         ];
     }
 

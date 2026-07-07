@@ -77,7 +77,7 @@ $render_datalist = function($label, $fieldName, $categoryItems, $currentId, $req
                     }
                 ?>
                     <div class="input-group mb-2 shadow-sm weapon-row">
-                        <input type="text" class="form-control bg-light" value="<?= htmlspecialchars($weaponName) ?>" readonly>
+                        <input type="text" class="form-control bg-body-tertiary" value="<?= htmlspecialchars($weaponName) ?>" readonly>
                         <input type="hidden" name="weapon_ids[]" value="<?= htmlspecialchars((string)$weaponId) ?>">
                         <button class="btn btn-outline-danger" type="button" onclick="this.closest('.weapon-row').remove()"><i class="bi bi-trash"></i></button>
                     </div>
@@ -171,7 +171,7 @@ $render_datalist = function($label, $fieldName, $categoryItems, $currentId, $req
             var row = document.createElement('div');
             row.className = 'input-group mb-2 shadow-sm weapon-row border-start border-3 border-success';
             row.innerHTML = `
-                <input type="text" class="form-control bg-light border-0" value="` + val.replace(/"/g, '&quot;') + `" readonly>
+                <input type="text" class="form-control bg-body-tertiary border-0" value="` + val.replace(/"/g, '&quot;') + `" readonly>
                 <input type="hidden" name="weapon_ids[]" value="` + id + `">
                 <button class="btn btn-outline-danger border-0" type="button" onclick="this.closest('.weapon-row').remove()"><i class="bi bi-trash"></i></button>
             `;

@@ -78,7 +78,11 @@ $hasAnyPending = $hasPendingTransactions || $hasPendingAssetLogs;
                         <tr>
                             <td colspan="2"><?= trans('operations.total_distributed') ?></td>
                             <td><?= number_format($calculation['total_distributed'], 0, ',', '.') ?> aUEC</td>
-                            <td></td>
+                            <td><?= number_format($calculation['total_tax'] ?? 0, 0, ',', '.') ?> aUEC</td>
+                        </tr>
+                        <tr>
+                            <td colspan="2"><?= trans('operations.distributable') ?></td>
+                            <td colspan="2"><?= number_format($calculation['total_outgoing'] ?? $calculation['distributable'], 0, ',', '.') ?> aUEC</td>
                         </tr>
                         <?php if ($calculation['remainder'] > 0): ?>
                         <tr>

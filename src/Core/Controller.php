@@ -140,6 +140,61 @@ abstract class Controller
         return isset($_SERVER['HTTP_HX_REQUEST']);
     }
 
+    // --- Request Input Helpers (Phase 3) ---
+
+    /**
+     * Get a POST field value with a default.
+     */
+    protected function getPost(string $key, mixed $default = ''): mixed
+    {
+        return $_POST[$key] ?? $default;
+    }
+
+    /**
+     * Get a POST field as int with a default.
+     */
+    protected function getInt(string $key, int $default = 0): int
+    {
+        return isset($_POST[$key]) ? (int)$_POST[$key] : $default;
+    }
+
+    /**
+     * Get a GET field value with a default.
+     */
+    protected function getQuery(string $key, mixed $default = ''): mixed
+    {
+        return $_GET[$key] ?? $default;
+    }
+
+    /**
+     * Get a GET field as int with a default.
+     */
+    protected function getQueryInt(string $key, int $default = 0): int
+    {
+        return isset($_GET[$key]) ? (int)$_GET[$key] : $default;
+    }
+
+    /**
+     * Get the path component of the HTTP referer (without query string).
+     * Returns '' if no referer is available.
+     */
+    protected function getRefererPath(): string
+    {
+        $referer = $_SERVER['HTTP_REFERER'] ?? '';
+        if ($referer === '') {
+            return '';
+        }
+        return (string)parse_url($referer, PHP_URL_PATH);
+    }
+
+    /**
+     * Get a trimmed string from POST (convenience for form fields).
+     */
+    protected function getPostString(string $key, string $default = ''): string
+    {
+        return trim((string)($_POST[$key] ?? $default));
+    }
+
 
     /**
      * Helper per controllare il ruolo dell'utente corrente.
@@ -150,5 +205,59 @@ abstract class Controller
         if (!function_exists('user_can') || !user_can($role)) {
             $this->redirect('/');
         }
+    }
+
+    /**
+     * Require a role or redirect with a flash error message.
+     * Unlike requireRole() (which silently redirects to /), this shows a flash
+     * and redirects to $fallback (defaults to /).
+     *
+     * @param \App\Enum\SystemRole $role     The required role
+     * @param string $fallback               Redirect URL on failure
+     * @param string|null $flashMessage      Custom flash message (defaults to i18n 'messages.unauthorized')
+     */
+    protected function requireRoleOrFlash(\App\Enum\SystemRole $role, string $fallback = '/', ?string $flashMessage = null): void
+    {
+        if (!user_can($role)) {
+            $this->addFlash('error', $flashMessage ?? trans('messages.unauthorized'));
+            $this->redirect($fallback);
+        }
+    }
+
+    /**
+     * Require at least one of the given roles, or redirect with flash.
+     *
+     * @param \App\Enum\SystemRole[] $roles   Any of these roles grants access
+     * @param string $fallback                Redirect URL on failure
+     * @param string|null $flashMessage       Custom flash message
+     */
+    protected function requireAnyRole(array $roles, string $fallback = '/', ?string $flashMessage = null): void
+    {
+        $hasAny = false;
+        foreach ($roles as $role) {
+            if ($role instanceof \App\Enum\SystemRole && user_can($role)) {
+                $hasAny = true;
+                break;
+            }
+        }
+        if (!$hasAny) {
+            $this->addFlash('error', $flashMessage ?? trans('messages.unauthorized'));
+            $this->redirect($fallback);
+        }
+    }
+
+    /**
+     * Check if the current user has any of the given roles (non-redirecting check).
+     *
+     * @param \App\Enum\SystemRole[] $roles
+     */
+    protected function hasAnyRole(array $roles): bool
+    {
+        foreach ($roles as $role) {
+            if ($role instanceof \App\Enum\SystemRole && user_can($role)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

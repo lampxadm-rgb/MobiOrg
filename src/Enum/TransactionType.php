@@ -17,6 +17,10 @@ enum TransactionType: string
     case ADJUSTMENT = 'ADJUSTMENT';
     case ASSET_PURCHASE = 'ASSET_PURCHASE';
 
+    // Wipe / periodic close
+    case WIPE_AUEC = 'WIPE_AUEC';
+    case OPENING_BALANCE = 'OPENING_BALANCE';
+
     public function label(): string
     {
         return trans('bank.transaction_type.' . strtolower($this->value));

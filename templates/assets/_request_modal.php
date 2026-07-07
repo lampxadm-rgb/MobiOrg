@@ -46,23 +46,6 @@
                         <small class="text-muted"><?= trans('assets.available') ?? 'Available' ?>: <?= htmlspecialchars((string)$asset->quantity) ?></small>
                     </div>
 
-                    <?php if (isset($creditCost) && $creditCost > 0): ?>
-                    <?php
-                        $qualityMultiplier = $this->assetService->calculateQualityMultiplier($asset->quality);
-                        $hasQualityBonus = $qualityMultiplier > 1.0;
-                    ?>
-                    <div class="mb-3">
-                        <label class="form-label"><?= trans('assets.estimated_cost') ?? 'Estimated Cost' ?></label>
-                        <div class="form-control bg-transparent">
-                            <span id="requestCostLabel"><?= htmlspecialchars(number_format($creditCost, 2)) ?> <?= trans('assets.credits') ?? 'credits' ?></span>
-                            <?php if ($hasQualityBonus): ?>
-                            <span class="badge bg-primary ms-1"><?= trans('assets.quality_bonus', ['multiplier' => number_format($qualityMultiplier, 2)]) ?>x</span>
-                            <?php endif; ?>
-                        </div>
-                        <small class="text-muted"><?= trans('assets.quality_label') ?? 'Quality' ?>: <?= htmlspecialchars((string)$asset->quality) ?></small>
-                    </div>
-                    <?php endif; ?>
-
                     <div class="mb-3">
                         <label class="form-label"><?= trans('assets.request_note') ?? 'Request Note (Optional)' ?></label>
                         <input type="text" class="form-control" name="note" maxlength="255">
@@ -80,19 +63,3 @@
     </div>
 </div>
 
-<?php if (isset($creditCost) && $creditCost > 0): ?>
-<script>
-(function() {
-    var qtyInput = document.getElementById('requestQty');
-    var costLabel = document.getElementById('requestCostLabel');
-    var unitCost = <?= json_encode($creditCost) ?>;
-    var creditsLabel = '<?= trans('assets.credits') ?? 'credits' ?>';
-    if (qtyInput && costLabel) {
-        qtyInput.addEventListener('input', function() {
-            var qty = parseFloat(qtyInput.value) || 0;
-            costLabel.textContent = (unitCost * qty).toLocaleString('it-IT', {minimumFractionDigits: 2}) + ' ' + creditsLabel;
-        });
-    }
-})();
-</script>
-<?php endif; ?>

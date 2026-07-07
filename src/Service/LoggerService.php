@@ -28,9 +28,11 @@ class LoggerService
         try {
             // IP logging removed for privacy, except where explicitly added to message by caller
             
-            // If user_id is not provided, try to get it from session if available
+            // MVC NOTE: The session fallback below is a known MVC violation (service reading superglobals).
+            // Callers SHOULD pass $userId explicitly. This fallback will be removed in Phase 3
+            // once a SessionManager/Request adapter is introduced.
             if ($userId === null && isset($_SESSION['user_id'])) {
-                $userId = $_SESSION['user_id'];
+                $userId = (int)$_SESSION['user_id'];
             }
 
             $pdo = $this->db->getConnection();

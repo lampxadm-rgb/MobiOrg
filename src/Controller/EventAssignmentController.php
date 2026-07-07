@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace App\Controller;
 
 use App\Core\Controller;
+use App\Core\EventContextTrait;
 use App\Enum\LocationType;
 use App\Enum\SystemRole;
 use App\Model\User;
@@ -14,6 +15,8 @@ use App\Service\EventCategoryService;
 
 class EventAssignmentController extends Controller
 {
+    use EventContextTrait;
+
     private ?User $user;
     private EventAssignmentService $eventAssignmentService;
     private EventService $eventService;
@@ -34,58 +37,10 @@ class EventAssignmentController extends Controller
         }
     }
 
-    private function getEventAndCheckPerms(int $eventId): array
-    {
-        if (!$eventId) {
-            $this->addFlash('error', trans('events.messages.invalid_event_id'));
-            $this->redirect('/events');
-            exit;
-        }
-
-        $event = $this->eventService->getEventById($eventId);
-
-        if (!$event) {
-            $this->addFlash('error', trans('events.messages.not_found'));
-            $this->redirect('/events');
-            exit;
-        }
-
-        // Privileges logic inherited
-        $isAdmin = user_can(SystemRole::ADMIN);
-        $isCreator = ((int)$event['creator_id'] === $this->user->id);
-        
-        $categories = $this->eventCategoryService->getAll();
-        $manageableIds = [];
-        if ($isAdmin) {
-            $manageableIds = array_map(fn($cat) => $cat->id, $categories);
-        } else {
-            foreach ($categories as $cat) {
-                $catRoles = $cat->getRolesArray();
-                foreach ($catRoles as $roleStr) {
-                    $sysRole = SystemRole::tryFrom($roleStr);
-                    if ($sysRole && user_can($sysRole)) {
-                        $manageableIds[] = $cat->id;
-                        break;
-                    }
-                }
-            }
-        }
-
-        $isManager = in_array($event['category'], $manageableIds);
-
-        if (!$isAdmin && !$isCreator && !$isManager) {
-            $this->addFlash('error', trans('events.messages.no_manage_event_permission'));
-            $this->redirect('/events/show?id=' . $eventId);
-            exit;
-        }
-
-        return $event;
-    }
-
     public function index(): void
     {
         $eventId = (int)($_GET['id'] ?? 0);
-        $event = $this->getEventAndCheckPerms($eventId);
+        $event = $this->getEventAndCheckPerms($eventId, $this->user);
 
         $this->render('events/assignments', [
             'title' => trans('events.assignments.title') . ' - ' . $event['name'],
@@ -96,7 +51,7 @@ class EventAssignmentController extends Controller
     public function renderList(): void
     {
         $eventId = (int)($_GET['id'] ?? 0);
-        $event = $this->getEventAndCheckPerms($eventId);
+        $event = $this->getEventAndCheckPerms($eventId, $this->user);
 
         // Fetch accepted and maybe participants
         $participants = $this->eventAssignmentService->getEventParticipants($eventId);
@@ -120,7 +75,7 @@ class EventAssignmentController extends Controller
         $vehicleId = (int)($_POST['vehicle_id'] ?? 0);
         $loc = $_POST['location'] ?? ''; // Format: <type>_<id>
 
-        $this->getEventAndCheckPerms($eventId);
+        $this->getEventAndCheckPerms($eventId, $this->user);
 
         if ($userId && $vehicleId && $loc) {
             $parsedLocation = LocationType::parseComposite((string)$loc, '_');
@@ -148,7 +103,7 @@ class EventAssignmentController extends Controller
         $eventId = (int)($_POST['event_id'] ?? 0);
         $userId = (int)($_POST['user_id'] ?? 0);
 
-        $this->getEventAndCheckPerms($eventId);
+        $this->getEventAndCheckPerms($eventId, $this->user);
 
         if ($userId) {
             $this->eventAssignmentService->removeAssignment($eventId, $userId);

@@ -100,6 +100,9 @@ if (!function_exists('asset_quality_multiplier')) {
 }
 
 if (!function_exists('__')) {
+    /**
+     * @deprecated Use trans() instead. Kept for backward compatibility only.
+     */
     function __(string $key, array $params = []): string
     {
         return Translator::get($key, $params);

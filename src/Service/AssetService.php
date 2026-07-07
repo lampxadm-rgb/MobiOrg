@@ -20,11 +20,42 @@ class AssetService
 {
     private \PDO $db;
     private CreditService $creditService;
+    private ?OperationService $operationService = null;
+    private ?TransactionService $transactionService = null;
+    private ?EventService $eventService = null;
 
-    public function __construct(?CreditService $creditService = null)
+    public function __construct(?CreditService $creditService = null, ?OperationService $operationService = null, ?TransactionService $transactionService = null, ?EventService $eventService = null)
     {
         $this->db = Database::getInstance()->getConnection();
         $this->creditService = $creditService ?? new CreditService();
+        $this->operationService = $operationService;
+        $this->transactionService = $transactionService;
+        $this->eventService = $eventService;
+    }
+
+    /**
+     * Lazy-getter for OperationService (avoids circular dependency at construction time).
+     * If not injected via constructor, instantiates on first use.
+     */
+    private function getOperationService(): OperationService
+    {
+        return $this->operationService ??= new OperationService();
+    }
+
+    /**
+     * Lazy-getter for TransactionService.
+     */
+    private function getTransactionService(): TransactionService
+    {
+        return $this->transactionService ??= new TransactionService();
+    }
+
+    /**
+     * Lazy-getter for EventService.
+     */
+    private function getEventService(): EventService
+    {
+        return $this->eventService ??= new EventService();
     }
 
     /**
@@ -159,6 +190,19 @@ class AssetService
         foreach ($rows as $row) {
             $this->creditService->rejectCredit((int)$row['id']);
         }
+    }
+
+    /**
+     * Delete an asset_log record by ID.
+     *
+     * AssetService owns asset_logs — only it should DELETE from that table.
+     * Operation lifecycle (deleting the parent operation when empty) is
+     * delegated to OperationService::purgeOperationIfEmpty().
+     */
+    public function deleteAssetLog(int $assetLogId): void
+    {
+        $this->db->prepare("DELETE FROM asset_logs WHERE id = :id")
+            ->execute([':id' => $assetLogId]);
     }
 
     /**
@@ -324,15 +368,9 @@ class AssetService
             throw new \Exception(trans('assets.errors.invalid_request_quantity'));
         }
 
-        // --- Credit check: verify the requester can afford this asset ---
-        $creditCost = $this->getAssetCreditCost($asset, $quantity);
-        if ($creditCost > 0 && !$this->creditService->hasSufficientCredits($requesterId, $creditCost)) {
-            throw new \Exception(trans('credits.insufficient'));
-        }
-
         $this->db->beginTransaction();
         try {
-            $operationService = new \App\Service\OperationService();
+            $operationService = $this->getOperationService();
             $operationId = $operationService->createAssetOperation(
                 $requesterId,
                 OperationType::ASSET_REQUEST,
@@ -343,18 +381,6 @@ class AssetService
             );
 
             $this->logAction($assetId, $requesterId, $requesterRole, $asset->owner_id, $asset->role_context, AssetAction::REQUEST, $quantity, $notes, $operationId, AssetRequestType::SHARED_REQUEST, AssetStatus::PENDING, false);
-
-            // --- Credit spend: create PENDING row for this request (anti-duplicate) ---
-            if ($creditCost > 0 && $this->findPendingCreditForOperation($operationId) === null) {
-                $this->creditService->spendCredits(
-                    $requesterId,
-                    $creditCost,
-                    \App\Enum\CreditSourceType::ASSET_PURCHASE->value,
-                    $operationId,
-                    trans('credits.asset_purchase_note', ['quantity' => $quantity, 'asset' => $asset->name ?? '']),
-                    $operationId
-                );
-            }
 
             $this->db->commit();
             return $operationId;
@@ -432,10 +458,7 @@ class AssetService
             );
             $this->updateFirstWorkflowLogStatus($operationId, AssetRequestType::SHARED_REQUEST, AssetStatus::CANCELLED->value);
 
-            // --- Credit refund: reject the PENDING spend row for this request ---
-            $this->rejectPendingCreditForOperation($operationId);
-
-            (new \App\Service\OperationService())->forceUpdateOperationStatus(
+            $this->getOperationService()->forceUpdateOperationStatus(
                 $operationId,
                 \App\Enum\OperationStatus::CANCELLED
             );
@@ -476,10 +499,7 @@ class AssetService
             );
             $this->updateFirstWorkflowLogStatus($operationId, AssetRequestType::SHARED_REQUEST, AssetStatus::DENIED->value);
 
-            // --- Credit refund: reject the PENDING spend row for this request ---
-            $this->rejectPendingCreditForOperation($operationId);
-
-            (new \App\Service\OperationService())->forceUpdateOperationStatus(
+            $this->getOperationService()->forceUpdateOperationStatus(
                 $operationId,
                 \App\Enum\OperationStatus::CANCELLED
             );
@@ -693,7 +713,7 @@ class AssetService
 
         $this->db->beginTransaction();
         try {
-            $operationService = new \App\Service\OperationService();
+            $operationService = $this->getOperationService();
 
             if (!$locChanged && !$qtyChanged) {
                 // No-op: nothing changed. Commit empty transaction.
@@ -1325,13 +1345,11 @@ class AssetService
                     );
                     // Update the original SHARED_REQUEST log from PENDING to DENIED
                     $this->updateFirstWorkflowLogStatus($operationId, AssetRequestType::SHARED_REQUEST, AssetStatus::DENIED->value);
-                    // --- Credit refund: reject the PENDING spend row for this request ---
-                    $this->rejectPendingCreditForOperation($operationId);
                     break;
                 default:
                     throw new \RuntimeException(trans('assets.errors.unknown_workflow_type', ['type' => $latest['request_type']]));
             }
-            (new \App\Service\OperationService())->updateOperationStatus(
+            $this->getOperationService()->updateOperationStatus(
                 $operationId,
                 \App\Enum\OperationStatus::CANCELLED
             );
@@ -1430,7 +1448,7 @@ class AssetService
             } else {
                 throw new \RuntimeException(trans('assets.errors.confirm_transfer_not_applicable', ['type' => $latest['request_type']]));
             }
-            (new \App\Service\OperationService())->updateOperationStatus(
+            $this->getOperationService()->updateOperationStatus(
                 $operationId,
                 \App\Enum\OperationStatus::COMPLETED
             );
@@ -1477,8 +1495,8 @@ class AssetService
             throw new \RuntimeException(trans('assets.errors.event_use_quantity_exceeds'));
         }
 
-        $operationService = new \App\Service\OperationService();
-        $eventService = new \App\Service\EventService();
+        $operationService = $this->getOperationService();
+        $eventService = $this->getEventService();
 
         $ownTxn = !$this->db->inTransaction();
         if ($ownTxn) {
@@ -1633,7 +1651,9 @@ class AssetService
     /**
      * Deny an EVENT_USE request identified by the specific asset_log ID.
      *
-     * Sets that log's status to DENIED. No quantity change occurs.
+     * Deletes the asset_log record and, if no movements remain (bank_transactions,
+     * asset_logs, user_credits), deletes the parent operation. The PENDING
+     * EVENT_USE_CREDIT row is also deleted. No quantity change occurs.
      */
     public function denyEventAssetUse(int $operationId, int $managerId, int $assetLogId): void
     {
@@ -1658,13 +1678,17 @@ class AssetService
             $this->db->beginTransaction();
         }
         try {
-            // Update the EVENT_USE log status to DENIED (no new log created —
-            // the action stays USE, only the status changes)
-            $this->db->prepare("UPDATE asset_logs SET status = :status WHERE id = :id")
-                ->execute([':status' => AssetStatus::DENIED->value, ':id' => $assetLogId]);
-
-            // Reject (delete) the PENDING EVENT_USE_CREDIT row
+            // Reject (delete) the PENDING EVENT_USE_CREDIT row before removing
+            // the asset_log — the credit row is linked via source_id.
             $this->rejectPendingEventUseCredit($assetLogId);
+
+            // Delete the EVENT_USE asset_log (AssetService owns asset_logs).
+            $this->deleteAssetLog($assetLogId);
+
+            // If no movements remain (bank_transactions, asset_logs, user_credits),
+            // delete the now-empty parent operation. OperationService owns the
+            // operation lifecycle decision.
+            $this->getOperationService()->purgeOperationIfEmpty($operationId);
 
             if ($ownTxn) {
                 $this->db->commit();
@@ -1678,8 +1702,11 @@ class AssetService
     }
 
     /**
-     * Cancel an EVENT_USE request by the initiator (sets status to CANCELLED).
-     * No quantity change occurs. Only the log initiator can cancel.
+     * Cancel an EVENT_USE request by the initiator.
+     * Deletes the asset_log record and, if no movements remain (bank_transactions,
+     * asset_logs, user_credits), deletes the parent operation. The PENDING
+     * EVENT_USE_CREDIT row is also deleted. No quantity change occurs.
+     * Only the log initiator can cancel.
      */
     public function cancelEventAssetUse(int $operationId, int $userId, int $assetLogId): void
     {
@@ -1707,11 +1734,17 @@ class AssetService
             $this->db->beginTransaction();
         }
         try {
-            $this->db->prepare("UPDATE asset_logs SET status = :status WHERE id = :id")
-                ->execute([':status' => AssetStatus::CANCELLED->value, ':id' => $assetLogId]);
-
-            // Reject (delete) the PENDING EVENT_USE_CREDIT row
+            // Reject (delete) the PENDING EVENT_USE_CREDIT row before removing
+            // the asset_log — the credit row is linked via source_id.
             $this->rejectPendingEventUseCredit($assetLogId);
+
+            // Delete the EVENT_USE asset_log (AssetService owns asset_logs).
+            $this->deleteAssetLog($assetLogId);
+
+            // If no movements remain (bank_transactions, asset_logs, user_credits),
+            // delete the now-empty parent operation. OperationService owns the
+            // operation lifecycle decision.
+            $this->getOperationService()->purgeOperationIfEmpty($operationId);
 
             if ($ownTxn) {
                 $this->db->commit();
@@ -1882,10 +1915,7 @@ class AssetService
             // 4. Update original SHARED_REQUEST log to COMPLETED
             $this->updateFirstWorkflowLogStatus($operationId, AssetRequestType::SHARED_REQUEST, AssetStatus::COMPLETED->value);
 
-            // --- Credit confirm: finalize the PENDING spend row for this request ---
-            $this->confirmPendingCreditForOperation($operationId);
-
-            (new \App\Service\OperationService())->updateOperationStatus(
+            $this->getOperationService()->updateOperationStatus(
                 $operationId,
                 \App\Enum\OperationStatus::COMPLETED
             );
@@ -2010,10 +2040,11 @@ class AssetService
      */
     public function getPendingOperationsForRole(string $roleContext): array
     {
+        $assetTypes = "'" . implode("','", OperationType::getAssetTypes()) . "'";
         $sql = "WITH latest_status AS (
                     SELECT DISTINCT ON (operation_id) *
                     FROM asset_logs
-                    WHERE request_type IS NOT NULL AND status != '" . AssetStatus::CANCELLED->value . "'
+                    WHERE status != '" . AssetStatus::CANCELLED->value . "'
                     ORDER BY operation_id, id DESC
                 )
                 SELECT
@@ -2021,16 +2052,16 @@ class AssetService
                     o.type         AS operation_type,
                     ui.username    AS initiator_username,
                     ut.username    AS target_username
-                FROM latest_status ls
-                JOIN operations o ON o.id = ls.operation_id
+                FROM operations o
+                LEFT JOIN latest_status ls ON ls.operation_id = o.id
                 LEFT JOIN users ui ON ui.id = ls.initiator_id
                 LEFT JOIN users ut ON ut.id = ls.target_id
-                WHERE ls.status IN ('" . AssetStatus::PENDING->value . "', '" . AssetStatus::CLAIMED->value . "', '" . AssetStatus::AVAILABLE->value . "')
-                  AND o.status != '" . OperationStatus::CANCELLED->value . "'
+                WHERE o.status = '" . OperationStatus::PENDING->value . "'
+                  AND o.type IN (" . $assetTypes . ")
+                  AND EXISTS (SELECT 1 FROM asset_logs al WHERE al.operation_id = o.id AND al.status != '" . AssetStatus::CANCELLED->value . "')
                   AND (
-                    ls.initiator_role_context = :role
-                    OR ls.target_role_context = :role
-                    OR (ls.request_type = '" . AssetRequestType::DONATION->value . "' AND ls.initiator_role_context IS NULL AND ls.target_role_context IS NULL)
+                    EXISTS (SELECT 1 FROM asset_logs al WHERE al.operation_id = o.id AND (al.initiator_role_context = :role OR al.target_role_context = :role))
+                    OR (o.type = '" . OperationType::ASSET_DONATION->value . "' AND (o.manager_role IS NULL OR o.manager_role = '" . SystemRole::UNIT_ROLE->value . "'))
                   )
                 ORDER BY ls.created_at DESC";
 
@@ -2050,10 +2081,11 @@ class AssetService
      */
     public function getPendingOperationsForPersonal(int $userId): array
     {
+        $assetTypes = "'" . implode("','", OperationType::getAssetTypes()) . "'";
         $sql = "WITH latest_status AS (
                     SELECT DISTINCT ON (operation_id) *
                     FROM asset_logs
-                    WHERE request_type IS NOT NULL AND status != '" . AssetStatus::CANCELLED->value . "'
+                    WHERE status != '" . AssetStatus::CANCELLED->value . "'
                     ORDER BY operation_id, id DESC
                 )
                 SELECT
@@ -2070,20 +2102,21 @@ class AssetService
                     a.location_type,
                     a.location_id,
                     COALESCE(it.name, cm.name) AS asset_name
-                FROM latest_status ls
-                JOIN operations o ON o.id = ls.operation_id
+                FROM operations o
+                LEFT JOIN latest_status ls ON ls.operation_id = o.id
                 LEFT JOIN users mu ON mu.id = o.manager_user_id
                 LEFT JOIN users ui ON ui.id = ls.initiator_id
                 LEFT JOIN users ut ON ut.id = ls.target_id
                 LEFT JOIN assets a ON a.id = ls.asset_id
                 LEFT JOIN items it ON a.asset_type = '" . AssetType::ITEM->value . "' AND it.id = a.reference_id
                 LEFT JOIN commodities cm ON a.asset_type = '" . AssetType::COMMODITY->value . "' AND cm.id = a.reference_id
-                WHERE ls.status IN ('" . AssetStatus::PENDING->value . "', '" . AssetStatus::CLAIMED->value . "', '" . AssetStatus::AVAILABLE->value . "')
-                  AND o.status != '" . OperationStatus::CANCELLED->value . "'
+                WHERE o.status = '" . OperationStatus::PENDING->value . "'
+                  AND o.type IN (" . $assetTypes . ")
+                  AND EXISTS (SELECT 1 FROM asset_logs al WHERE al.operation_id = o.id AND al.status != '" . AssetStatus::CANCELLED->value . "')
                   AND (
                     o.manager_user_id = :user_id1 AND (o.manager_role IS NULL OR o.manager_role = '" . SystemRole::UNIT_ROLE->value . "')
-                    OR ls.initiator_id = :user_id2 AND (ls.initiator_role_context IS NULL OR ls.initiator_role_context = '" . SystemRole::UNIT_ROLE->value . "')
-                    OR ls.target_id = :user_id3 AND (ls.target_role_context IS NULL OR ls.target_role_context = '" . SystemRole::UNIT_ROLE->value . "')
+                    OR EXISTS (SELECT 1 FROM asset_logs al WHERE al.operation_id = o.id AND al.initiator_id = :user_id2 AND (al.initiator_role_context IS NULL OR al.initiator_role_context = '" . SystemRole::UNIT_ROLE->value . "'))
+                    OR EXISTS (SELECT 1 FROM asset_logs al WHERE al.operation_id = o.id AND al.target_id = :user_id3 AND (al.target_role_context IS NULL OR al.target_role_context = '" . SystemRole::UNIT_ROLE->value . "'))
                   )
                 ORDER BY ls.created_at DESC";
 
@@ -2106,10 +2139,11 @@ class AssetService
      */
     public function getPendingOperationsForRoleContext(string $roleContext, int $userId): array
     {
+        $assetTypes = "'" . implode("','", OperationType::getAssetTypes()) . "'";
         $sql = "WITH latest_status AS (
                     SELECT DISTINCT ON (operation_id) *
                     FROM asset_logs
-                    WHERE request_type IS NOT NULL AND status != '" . AssetStatus::CANCELLED->value . "'
+                    WHERE status != '" . AssetStatus::CANCELLED->value . "'
                     ORDER BY operation_id, id DESC
                 )
                 SELECT
@@ -2126,21 +2160,22 @@ class AssetService
                     a.location_type,
                     a.location_id,
                     COALESCE(it.name, cm.name) AS asset_name
-                FROM latest_status ls
-                JOIN operations o ON o.id = ls.operation_id
+                FROM operations o
+                LEFT JOIN latest_status ls ON ls.operation_id = o.id
                 LEFT JOIN users mu ON mu.id = o.manager_user_id
                 LEFT JOIN users ui ON ui.id = ls.initiator_id
                 LEFT JOIN users ut ON ut.id = ls.target_id
                 LEFT JOIN assets a ON a.id = ls.asset_id
                 LEFT JOIN items it ON a.asset_type = '" . AssetType::ITEM->value . "' AND it.id = a.reference_id
                 LEFT JOIN commodities cm ON a.asset_type = '" . AssetType::COMMODITY->value . "' AND cm.id = a.reference_id
-                WHERE ls.status IN ('" . AssetStatus::PENDING->value . "', '" . AssetStatus::CLAIMED->value . "', '" . AssetStatus::AVAILABLE->value . "')
-                  AND o.status != '" . OperationStatus::CANCELLED->value . "'
+                WHERE o.status = '" . OperationStatus::PENDING->value . "'
+                  AND o.type IN (" . $assetTypes . ")
+                  AND EXISTS (SELECT 1 FROM asset_logs al WHERE al.operation_id = o.id AND al.status != '" . AssetStatus::CANCELLED->value . "')
                   AND (
-                    o.manager_user_id = :user_id1 AND o.manager_role = :role1
-                    OR ls.initiator_id = :user_id2 AND ls.initiator_role_context = :role2
-                    OR ls.target_id = :user_id3 AND ls.target_role_context = :role3
-                    OR (ls.request_type = '" . AssetRequestType::DONATION->value . "' AND ls.status = '" . AssetStatus::PENDING->value . "' AND (o.manager_role IS NULL OR o.manager_role = '" . SystemRole::UNIT_ROLE->value . "'))
+                    o.manager_user_id = :user_id1 AND o.manager_role = :role
+                    OR EXISTS (SELECT 1 FROM asset_logs al WHERE al.operation_id = o.id AND al.initiator_id = :user_id2 AND al.initiator_role_context = :role)
+                    OR EXISTS (SELECT 1 FROM asset_logs al WHERE al.operation_id = o.id AND al.target_id = :user_id3 AND al.target_role_context = :role)
+                    OR (o.type = '" . OperationType::ASSET_DONATION->value . "' AND (o.manager_role IS NULL OR o.manager_role = '" . SystemRole::UNIT_ROLE->value . "'))
                   )
                 ORDER BY ls.created_at DESC";
 
@@ -2148,9 +2183,7 @@ class AssetService
         $stmt->bindValue(':user_id1', $userId, \PDO::PARAM_INT);
         $stmt->bindValue(':user_id2', $userId, \PDO::PARAM_INT);
         $stmt->bindValue(':user_id3', $userId, \PDO::PARAM_INT);
-        $stmt->bindValue(':role1', $roleContext);
-        $stmt->bindValue(':role2', $roleContext);
-        $stmt->bindValue(':role3', $roleContext);
+        $stmt->bindValue(':role', $roleContext);
         $stmt->execute();
         return $stmt->fetchAll(\PDO::FETCH_ASSOC);
     }
@@ -2163,10 +2196,11 @@ class AssetService
      */
     public function getAllPendingOperations(): array
     {
+        $assetTypes = "'" . implode("','", OperationType::getAssetTypes()) . "'";
         $sql = "WITH latest_status AS (
                     SELECT DISTINCT ON (operation_id) *
                     FROM asset_logs
-                    WHERE request_type IS NOT NULL AND status != '" . AssetStatus::CANCELLED->value . "'
+                    WHERE status != '" . AssetStatus::CANCELLED->value . "'
                     ORDER BY operation_id, id DESC
                 )
                 SELECT
@@ -2183,16 +2217,17 @@ class AssetService
                     a.location_type,
                     a.location_id,
                     COALESCE(it.name, cm.name) AS asset_name
-                FROM latest_status ls
-                JOIN operations o ON o.id = ls.operation_id
+                FROM operations o
+                LEFT JOIN latest_status ls ON ls.operation_id = o.id
                 LEFT JOIN users mu ON mu.id = o.manager_user_id
                 LEFT JOIN users ui ON ui.id = ls.initiator_id
                 LEFT JOIN users ut ON ut.id = ls.target_id
                 LEFT JOIN assets a ON a.id = ls.asset_id
                 LEFT JOIN items it ON a.asset_type = '" . AssetType::ITEM->value . "' AND it.id = a.reference_id
                 LEFT JOIN commodities cm ON a.asset_type = '" . AssetType::COMMODITY->value . "' AND cm.id = a.reference_id
-                WHERE ls.status IN ('" . AssetStatus::PENDING->value . "', '" . AssetStatus::CLAIMED->value . "', '" . AssetStatus::AVAILABLE->value . "')
-                  AND o.status != '" . OperationStatus::CANCELLED->value . "'
+                WHERE o.status = '" . OperationStatus::PENDING->value . "'
+                  AND o.type IN (" . $assetTypes . ")
+                  AND EXISTS (SELECT 1 FROM asset_logs al WHERE al.operation_id = o.id AND al.status != '" . AssetStatus::CANCELLED->value . "')
                 ORDER BY ls.created_at DESC";
 
         $stmt = $this->db->prepare($sql);
@@ -2261,7 +2296,7 @@ class AssetService
 
         $this->db->beginTransaction();
         try {
-            $operationService = new \App\Service\OperationService();
+            $operationService = $this->getOperationService();
             $operationId = $operationService->createAssetOperation(
                 $requesterId,
                 OperationType::ASSET_PURCHASE,
@@ -2298,7 +2333,7 @@ class AssetService
             }
 
             if ($payWithAuec && $auecCost > 0) {
-                $transactionService = new \App\Service\TransactionService();
+                $transactionService = $this->getTransactionService();
                 $transactionService->createTransaction(
                     $requesterId,
                     \App\Enum\TransactionType::ASSET_PURCHASE,
@@ -2385,7 +2420,7 @@ class AssetService
         // The banker doesn't pay aUEC to themselves, so we confirm/skip it.
         $pendingTx = $this->findPendingAuecTransactionForOperation($operationId);
         if ($pendingTx) {
-            $operationService = new \App\Service\OperationService();
+            $operationService = $this->getOperationService();
             $operationService->approveOperationAndTransactions(
                 (int)$pendingTx['id'],
                 $asset->owner_id,
@@ -2502,13 +2537,13 @@ class AssetService
             $auecCost = (int)round($auecPrice * $qualityMultiplier * $confirmedQuantity);
             $existingTx = $this->findPendingAuecTransactionForOperation($operationId);
             if ($existingTx && $auecCost > 0) {
-                $transactionService = new \App\Service\TransactionService();
+                $transactionService = $this->getTransactionService();
                 if ((int)$existingTx['amount'] !== $auecCost) {
                     $transactionService->updateTransactionAmount((int)$existingTx['id'], $auecCost);
                 }
             } elseif ($existingTx && $auecCost <= 0) {
                 // aUEC cost became 0 — delete the pending transaction
-                (new \App\Service\TransactionService())->deleteTransaction((int)$existingTx['id']);
+                $this->getTransactionService()->deleteTransaction((int)$existingTx['id']);
             }
             // If no existing transaction and auecCost > 0, the user did not choose aUEC
             // in Phase 1, so we do NOT create one.
@@ -2671,7 +2706,7 @@ class AssetService
             $this->confirmPendingCreditForOperation($operationId);
 
             // 4. Check for PENDING aUEC transaction
-            $operationService = new \App\Service\OperationService();
+            $operationService = $this->getOperationService();
             if (!$this->hasPendingAuecTransaction($operationId)) {
                 // Phase 3a: no aUEC payment → auto-complete
                 $operationService->forceUpdateOperationStatus($operationId, OperationStatus::COMPLETED);
@@ -2730,10 +2765,10 @@ class AssetService
             // Delete PENDING aUEC transaction
             $existingTx = $this->findPendingAuecTransactionForOperation($operationId);
             if ($existingTx) {
-                (new \App\Service\TransactionService())->deleteTransaction((int)$existingTx['id']);
+                $this->getTransactionService()->deleteTransaction((int)$existingTx['id']);
             }
 
-            (new \App\Service\OperationService())->forceUpdateOperationStatus($operationId, OperationStatus::CANCELLED);
+            $this->getOperationService()->forceUpdateOperationStatus($operationId, OperationStatus::CANCELLED);
             $this->db->commit();
         } catch (\Exception $e) {
             if ($this->db->inTransaction()) {
@@ -2786,10 +2821,10 @@ class AssetService
             // Delete PENDING aUEC transaction
             $existingTx = $this->findPendingAuecTransactionForOperation($operationId);
             if ($existingTx) {
-                (new \App\Service\TransactionService())->deleteTransaction((int)$existingTx['id']);
+                $this->getTransactionService()->deleteTransaction((int)$existingTx['id']);
             }
 
-            (new \App\Service\OperationService())->forceUpdateOperationStatus($operationId, OperationStatus::CANCELLED);
+            $this->getOperationService()->forceUpdateOperationStatus($operationId, OperationStatus::CANCELLED);
             $this->db->commit();
         } catch (\Exception $e) {
             if ($this->db->inTransaction()) {

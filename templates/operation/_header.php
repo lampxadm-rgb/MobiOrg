@@ -21,8 +21,8 @@ $statusColors = [
 ];
 
 $viewContext = $viewContext ?? null;
-// Show delete operation button only in admin context
-$showDeleteOperation = $canDelete && ($viewContext === SystemRole::ADMIN->value);
+// Show delete operation button only in admin or banker context
+$showDeleteOperation = $canDelete && in_array($viewContext, [SystemRole::ADMIN->value, SystemRole::BANKER->value], true);
 ?>
 <div class="card shadow-sm border-0 mb-4 <?= $isPendingOp ? 'border-warning' : '' ?>">
     <div class="card-header d-flex justify-content-between align-items-center">

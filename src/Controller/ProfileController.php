@@ -145,7 +145,7 @@ class ProfileController extends Controller
         // Credit source breakdown
         $eventBreakdown = $this->creditService->getEventCreditBreakdown($targetUserId);
         $totalEventCredits = $this->creditService->calculateTotalEventCredits($targetUserId);
-        $totalDonationCredits = $this->creditService->calculateTotalDonationCredits($targetUserId);
+        $totalLedgerEarned = $this->creditService->getTotalLedgerEarnedCredits($targetUserId);
         $totalSpent = $this->creditService->getTotalSpentCredits($targetUserId);
 
         $this->render('user/credits', [
@@ -157,7 +157,7 @@ class ProfileController extends Controller
             'isAdminView' => $isAdminView,
             'eventBreakdown' => $eventBreakdown,
             'totalEventCredits' => $totalEventCredits,
-            'totalDonationCredits' => $totalDonationCredits,
+            'totalLedgerEarned' => $totalLedgerEarned,
             'totalSpent' => $totalSpent,
         ]);
     }

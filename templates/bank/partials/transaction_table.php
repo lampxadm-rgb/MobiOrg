@@ -39,7 +39,7 @@ $showRoles = $showRoles ?? true;
                                 <?php if ($tx->initiator_user_id): ?>
                                     <small class="text-muted"><?= htmlspecialchars($tx->initiator_username ?? $tx->initiator_user_id) ?></small><br>
                                 <?php endif; ?>
-                                <span class="badge bg-dark"><?= htmlspecialchars($tx->initiator_role_context ?? 'Personal') ?></span>
+                                <span class="badge bg-secondary"><?= htmlspecialchars($tx->initiator_role_context ?? 'Personal') ?></span>
                             </td>
                             <td>
                                 <?php if ($tx->target_user_id): ?>

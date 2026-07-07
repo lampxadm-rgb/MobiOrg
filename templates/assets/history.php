@@ -1,5 +1,7 @@
 <?php
 /** @var string|null $roleContext */
+use App\Enum\SystemRole;
+
 $roleContext  = $roleContext ?? null;
 $backUrl      = $roleContext ? '/assets/' . htmlspecialchars($roleContext) : '/assets';
 $opBasePath   = $roleContext
@@ -11,6 +13,7 @@ $opBasePath   = $roleContext
 // with "invalid asset ID" after a successful edit.
 $_currentPath = $_SERVER['REQUEST_URI'] ?? '/';
 $_fromParam   = urlencode($_currentPath);
+$canDeleteLog = ($canDelete ?? false) && $roleContext === SystemRole::ADMIN->value;
 ?>
 <div class="container mt-4">
     <div class="d-flex justify-content-between align-items-center mb-4">
@@ -96,6 +99,9 @@ $_fromParam   = urlencode($_currentPath);
                             <th><?= trans('assets.target') ?></th>
                             <th><?= trans('assets.quantity') ?></th>
                             <th><?= trans('assets.notes') ?></th>
+                            <?php if ($canDeleteLog): ?>
+                            <th class="text-end"><?= trans('common.actions') ?></th>
+                            <?php endif; ?>
                         </tr>
                     </thead>
                     <tbody>
@@ -124,6 +130,21 @@ $_fromParam   = urlencode($_currentPath);
                                 </td>
                                 <td><?= htmlspecialchars((string)$log->quantity) ?></td>
                                 <td><?= htmlspecialchars($log->notes ?? '') ?></td>
+                                <?php if ($canDeleteLog): ?>
+                                <td class="text-end">
+                                    <form method="post" action="/assets/delete-log" class="d-inline">
+                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                        <input type="hidden" name="asset_log_id" value="<?= (int)$log->id ?>">
+                                        <input type="hidden" name="asset_id" value="<?= (int)$asset->id ?>">
+                                        <input type="hidden" name="operation_id" value="<?= (int)($log->operation_id ?? 0) ?>">
+                                        <input type="hidden" name="return_path" value="<?= htmlspecialchars($_currentPath) ?>">
+                                        <button type="submit" class="btn btn-sm btn-outline-danger"
+                                            data-confirm="<?= trans('operations.delete_record_warning') ?>" data-confirm-btn-class="btn-danger" data-confirm-btn-text="<?= trans('operations.delete_record') ?>" data-confirm-title="<?= trans('operations.confirm_delete_record') ?>">
+                                            <i class="bi bi-trash me-1"></i><?= trans('operations.delete_record') ?>
+                                        </button>
+                                    </form>
+                                </td>
+                                <?php endif; ?>
                             </tr>
                         <?php endforeach; ?>
                     </tbody>

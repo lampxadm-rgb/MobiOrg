@@ -232,6 +232,10 @@ By continuing to browse, you accept the use of these operational cookies.',
       'invalid_event_id' => 'Invalid Event ID.',
       'credits_confirmed_success' => 'Event credits confirmed successfully.',
     ],
+    'notifications' =>
+    [
+      'new_event_published' => 'New event published: :name',
+    ],
     'assignments' => 
     [
       'title' => 'Vehicle Assignments',
@@ -411,6 +415,8 @@ By continuing to browse, you accept the use of these operational cookies.',
       'event_withholding' => 'Event Withholding',
       'salary_payout' => 'Salary Payout',
       'asset_purchase' => 'Asset Purchase Payment',
+      'wipe_auec' => 'aUEC Wipe Compensation',
+      'opening_balance' => 'Opening Balance',
     ],
     'status' => 
     [
@@ -496,6 +502,12 @@ By continuing to browse, you accept the use of these operational cookies.',
       'transaction_approved' => 'Transaction approved.',
       'transfer_completed' => 'Transfer completed successfully.',
     ],
+    'notifications' =>
+    [
+      'donation_received' => 'New donation from :user (:amount aUEC) awaiting confirmation.',
+      'donation_approved' => 'Your donation of :amount aUEC has been approved.',
+      'donation_rejected' => 'Your donation of :amount aUEC has been rejected.',
+    ],
   ],
   'operations' => 
   [
@@ -544,6 +556,11 @@ By continuing to browse, you accept the use of these operational cookies.',
     'confirm_approval' => 'Confirm Approval',
     'confirm_delete_transaction' => 'Confirm transaction deletion',
     'delete_transaction_warning' => 'This will remove the selected transaction from the operation.',
+    'delete_record' => 'Delete',
+    'delete_log' => 'Delete Log',
+    'delete_credit' => 'Delete Credit',
+    'confirm_delete_record' => 'Confirm record deletion',
+    'delete_record_warning' => 'This will permanently remove the selected record from the operation. If it is the last movement, the operation itself will be removed.',
     'deleting' => 'Deleting...',
     'approving' => 'Approving...',
     'note_banker_to_user' => 'Banker will transfer this net amount to the user (including tax once on net).',
@@ -623,6 +640,7 @@ By continuing to browse, you accept the use of these operational cookies.',
       'event_payment' => 'Event Payment',
       'salary_payment' => 'Salary Payment',
       'asset_purchase' => 'Asset Purchase',
+      'opening_balance' => 'Opening Balance',
     ],
     'status' => 
     [
@@ -645,6 +663,9 @@ By continuing to browse, you accept the use of these operational cookies.',
       'unauthorized_unlink' => 'Unauthorized to unlink events.',
       'unauthorized_asset_manage' => 'Unauthorized to manage asset operations.',
       'unauthorized_confirm_payout' => 'Unauthorized to confirm payouts.',
+      'unauthorized_delete_record' => 'Unauthorized to delete records.',
+      'invalid_asset_log_id' => 'Invalid asset log id.',
+      'invalid_credit_id' => 'Invalid credit id.',
       'invalid_action' => 'Invalid action.',
       'manage_failed' => 'Manage operation failed: :message',
       'invalid_event_type' => 'Invalid event transaction type.',
@@ -663,6 +684,8 @@ By continuing to browse, you accept the use of these operational cookies.',
       'transaction_approved' => 'Transaction approved successfully.',
       'event_linked' => 'Event linked successfully.',
       'event_unlinked' => 'Event unlinked successfully.',
+      'asset_log_deleted' => 'Asset log deleted successfully.',
+      'credit_deleted' => 'Credit movement deleted successfully.',
     ],
   ],
   'assets' =>
@@ -979,6 +1002,8 @@ By continuing to browse, you accept the use of these operational cookies.',
     'bank_desc' => 'Manage transactions, funds, and taxes.',
     'assets_title' => 'Assets Management',
     'assets_desc' => 'Manage organization assets and inventory.',
+    'wipe_title' => 'Wipe & Close',
+    'wipe_desc' => 'Database wipe and periodic year-end close.',
   ],
   'admin_homepage' => 
   [
@@ -1144,6 +1169,7 @@ By continuing to browse, you accept the use of these operational cookies.',
     'account_locked' => 'Account locked',
     'saved_success' => 'Saved',
     'access_denied' => 'Access denied.',
+    'unauthorized' => 'You do not have permission to access this page.',
   ],
   'api' => 
   [
@@ -1161,6 +1187,15 @@ By continuing to browse, you accept the use of these operational cookies.',
       'subscription_failed' => 'Failed to save subscription.',
       'could_not_mark_read' => 'Could not mark as read.',
       'could_not_mark_all_read' => 'Could not mark all as read.',
+      'forbidden_localhost_only' => 'Forbidden: Localhost only',
+      'unauthorized_invalid_secret' => 'Unauthorized: Invalid Secret',
+      'invalid_json_payload' => 'Invalid JSON payload',
+      'invalid_json_or_missing_discord_id' => 'Invalid JSON payload or missing discord_id',
+      'user_not_found' => 'User not found',
+      'method_not_allowed' => 'Method not allowed',
+      'invalid_payload' => 'Invalid Payload',
+      'database_save_failed' => 'Database Save Failed',
+      'missing_discord_id' => 'Missing Discord ID',
     ],
   ],
   'members' => 
@@ -1218,6 +1253,7 @@ By continuing to browse, you accept the use of these operational cookies.',
     'amount' => 'Amount',
     'status' => 'Status',
     'note' => 'Note',
+    'operation' => 'Operation',
     'user' => 'User',
     'admin_adjust_title' => 'Adjust User Credits',
     'admin_adjust_desc' => 'Manually add or remove credits for this user.',
@@ -1232,6 +1268,7 @@ By continuing to browse, you accept the use of these operational cookies.',
     'event_details' => 'Event Credits Detail',
     'total_event_credits' => 'Total Event Credits',
     'total_donation_credits' => 'Total Donation Credits',
+    'total_ledger_earned' => 'Total Ledger Credits',
     'total_spent' => 'Total Spent',
     'category' => 'Category',
     'event_name' => 'Event',
@@ -1240,5 +1277,165 @@ By continuing to browse, you accept the use of these operational cookies.',
     'confirm' => 'Confirm',
     'actions' => 'Actions',
     'credit_confirmed' => 'Credit confirmed successfully.',
+  ],
+  'payment' => 
+  [
+    'errors' => 
+    [
+      'operation_not_found' => 'Operation not found.',
+      'no_events' => 'No events found for the selected operation.',
+      'zero_amount' => 'The calculated amount is zero.',
+      'insufficient_participants' => 'Insufficient participants for payout.',
+      'no_eligible_users' => 'No eligible users found for payout.',
+      'transaction_not_found' => 'Transaction not found.',
+      'not_payout_type' => 'Transaction is not a payout type.',
+      'not_pending_status' => 'Transaction is not in PENDING status.',
+      'no_associated_operation' => 'Transaction has no associated operation.',
+    ],
+  ],
+  'roles' => 
+  [
+    'unknown_role' => 'Unknown Role',
+  ],
+  'wipe' =>
+  [
+    'dashboard_title' => 'Wipe & Periodic Close',
+    'dashboard_desc' => 'Database wipe and periodic year-end close operations. Every action requires a preview and typed confirmation.',
+    'operations_section' => 'Individual Operations',
+    'loading' => 'Loading…',
+    'cancel' => 'Cancel',
+    'invalid_operation' => 'Invalid wipe operation.',
+    'execute_success' => 'Wipe operation executed successfully.',
+    'execute_annual_success' => 'Annual close executed successfully.',
+    'execute_failed' => 'Wipe execution failed',
+    'prepare_button' => 'Prepare',
+    'annual_close_title' => 'Annual Financial Close',
+    'annual_close_desc' => 'Coordinated year-end close: archives and truncates bank transactions, operations, asset logs, user credits, the events tree, sessions and logs, then recreates opening balances and init logs.',
+    'annual_close_prepare' => 'Prepare Annual Close',
+    'op' =>
+    [
+      'auec_game_wipe' =>
+      [
+        'title' => 'aUEC Game Wipe',
+        'desc' => 'Reset every aUEC account balance to 0 via compensating transactions. History is preserved.',
+        'warning' => null,
+      ],
+      'auec_financial_close' =>
+      [
+        'title' => 'aUEC Financial Close',
+        'desc' => 'Archive and truncate bank transactions + bank-type operations, recreate opening balances.',
+        'warning' => null,
+      ],
+      'assets_game_wipe' =>
+      [
+        'title' => 'Assets Game Wipe',
+        'desc' => 'Archive and delete ALL assets and asset logs (full in-game asset wipe).',
+        'warning' => 'This deletes every asset and its history. Irreversible.',
+      ],
+      'assets_commodity_wipe' =>
+      [
+        'title' => 'Assets Commodity Wipe',
+        'desc' => 'Zero out all commodity assets (quantity=0, status=EMPTY). Items are untouched.',
+        'warning' => null,
+      ],
+      'assets_financial_close' =>
+      [
+        'title' => 'Assets Financial Close',
+        'desc' => 'Archive and truncate ASSET* operations + asset logs, recreate an init log per surviving asset.',
+        'warning' => null,
+      ],
+      'credits_wipe' =>
+      [
+        'title' => 'Credits Wipe',
+        'desc' => 'Archive and delete user_credits ledger rows + offset dynamic event credits so balances become 0.',
+        'warning' => 'Dynamic event credits are zeroed with an offset MANUAL_ADJUSTMENT row.',
+      ],
+      'credits_financial_close' =>
+      [
+        'title' => 'Credits Financial Close',
+        'desc' => 'Archive and truncate user_credits + related operations; optionally carry over balances.',
+        'warning' => null,
+      ],
+      'vehicles_game_wipe' =>
+      [
+        'title' => 'Vehicles Game Wipe',
+        'desc' => 'Archive and delete in-game purchased vehicles (pledge=0). Pledge vehicles are kept.',
+        'warning' => null,
+      ],
+      'events_financial_close' =>
+      [
+        'title' => 'Events Financial Close',
+        'desc' => 'Archive and truncate the events tree (events, squads, members, signups, assignments) and EVENT operations.',
+        'warning' => 'discord_events_category is preserved.',
+      ],
+      'sessions_logs_cleanup' =>
+      [
+        'title' => 'Sessions & Logs Cleanup',
+        'desc' => 'Truncate user_sessions and login_security; archive and truncate notifications and system_logs.',
+        'warning' => 'All users will be logged out.',
+      ],
+    ],
+    'preview' =>
+    [
+      'title' => 'Preview',
+      'table' => 'Table',
+      'rows' => 'Rows',
+      'affected_accounts' => 'Affected accounts / balances',
+      'user_id' => 'User ID',
+      'role_context' => 'Role',
+      'balance' => 'Balance',
+    ],
+    'confirm' =>
+    [
+      'title' => 'Confirm Wipe',
+      'danger' => 'DANGER: this action is destructive.',
+      'danger_desc' => 'A backup will be created before destructive changes. Review the preview above carefully.',
+      'type_wipe_label' => 'Type WIPE to confirm',
+      'type_wipe_placeholder' => 'WIPE',
+      'type_wipe_mismatch' => 'Confirmation text does not match. Operation aborted.',
+      'execute' => 'Execute Wipe',
+      'execute_annual' => 'Execute Annual Close',
+    ],
+    'option' =>
+    [
+      'keep_credits' => 'Keep user credits (carry over balances)',
+      'keep_credits_help' => 'If checked, a MANUAL_ADJUSTMENT row will be created for each user with a nonzero balance.',
+    ],
+    'schedule' =>
+    [
+      'title' => 'Scheduled Close',
+      'date' => 'Scheduled date',
+      'scope' => 'Scope',
+      'scope_annual' => 'Annual close',
+      'enabled' => 'Enabled',
+      'save' => 'Save Schedule',
+      'saved' => 'Wipe schedule saved.',
+      'invalid_date' => 'Invalid date format (expected YYYY-MM-DD).',
+      'help' => 'The cron job (cron/wipe_check.php) will execute the annual close automatically when the date is reached.',
+    ],
+    'backups' =>
+    [
+      'title' => 'Backups Archive',
+      'view_title' => 'Backup Detail',
+      'no_backups' => 'No backups yet.',
+      'date' => 'Date',
+      'operation' => 'Operation',
+      'scope' => 'Scope',
+      'rows' => 'Rows',
+      'status' => 'Status',
+      'admin' => 'Admin',
+      'type' => 'Type',
+      'annual' => 'Annual',
+      'manual' => 'Manual',
+      'notes' => 'Notes',
+      'detail' => 'Backup Detail',
+      'archive_tables' => 'Archive Tables',
+      'source_table' => 'Source table',
+      'browse' => 'Browse',
+      'no_archive' => 'No archived data for this backup.',
+      'no_rows' => 'No rows in this archive table.',
+      'total' => 'Total',
+      'not_found' => 'Backup not found.',
+    ],
   ],
 ];

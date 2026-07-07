@@ -4,11 +4,14 @@ namespace App\Controller;
 
 use App\Core\Controller;
 use App\Core\Database;
+use App\Core\EventContextTrait;
 use App\Enum\SystemRole;
 use PDO;
 
 class AdminEventController extends Controller
 {
+    use EventContextTrait;
+
     private \App\Service\EventCategoryService $eventCategoryService;
     private \App\Service\SystemSettingService $settingService;
 
@@ -27,34 +30,19 @@ class AdminEventController extends Controller
     }
 
     /**
-     * Helper to get categories the user is allowed to manage based on their roles
+     * Override to provide getManageableCategories() without an explicit User argument.
+     * Delegates to the trait method with the current session user.
      */
-    protected function getManageableCategories()
+    protected function getManageableCategoriesForCurrentUser(): array
     {
-        $categories = $this->eventCategoryService->getAll();
-        
-        if (user_can(SystemRole::ADMIN)) {
-            return $categories;
-        }
-
         $userId = $_SESSION['user_id'] ?? null;
         if (!$userId) return [];
 
         $userService = new \App\Service\UserService();
-        $user = $userService->find($userId);
+        $user = $userService->find((int)$userId);
         if (!$user) return [];
 
-        $userRoles = $user->getRolesArray();
-
-        $manageable = [];
-        foreach ($categories as $cat) {
-            $catRoles = json_decode($cat['roles'] ?? '[]', true) ?: [];
-            if (!empty(array_intersect($userRoles, $catRoles))) {
-                $manageable[] = $cat;
-            }
-        }
-
-        return $manageable;
+        return $this->getManageableCategories($user);
     }
 
     /**
@@ -62,7 +50,7 @@ class AdminEventController extends Controller
      */
     protected function canManageAnyEvent()
     {
-        return count($this->getManageableCategories()) > 0;
+        return count($this->getManageableCategoriesForCurrentUser()) > 0;
     }
 
     protected function enforceAdmin()
@@ -208,36 +196,5 @@ class AdminEventController extends Controller
             $this->redirect('/admin/events');
         }
     }
-
-    // --- EVENT CREDITS CONFIRMATION (ADMIN ONLY) ---
-
-    /**
-     * Confirm all PENDING EVENT_CREDIT rows for a specific event.
-     * Called manually by an admin after the event is fully finalized.
-     */
-    public function confirmCredits()
-    {
-        $this->enforceAdmin();
-
-        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-            $eventId = (int)($_POST['event_id'] ?? 0);
-            if ($eventId <= 0) {
-                $this->addFlash('danger', trans('events.messages.invalid_data'));
-                $this->redirect('/admin/events');
-                return;
-            }
-
-            try {
-                $eventService = new \App\Service\EventService();
-                $eventService->confirmEventCredits($eventId);
-                $this->addFlash('success', trans('events.messages.credits_confirmed_success'));
-            } catch (\Exception $e) {
-                $this->addFlash('danger', trans('events.messages.error', ['msg' => $e->getMessage()]));
-            }
-
-            $this->redirect('/admin/events');
-        }
-    }
-
 
 }

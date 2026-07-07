@@ -198,109 +198,20 @@ class AdminController extends Controller
                 $apiId = trim($_POST['api_id'] ?? '');
                 $handle = trim($_POST['handle'] ?? '');
                 
-                $this->settingService->set('star_citizen_handle', $handle);
-                $this->settingService->set('star_citizen_api_id', $apiId);
-                $orgSid = '';
-
-                if (!empty($handle) && !empty($apiId)) {
-                    $client = new \GuzzleHttp\Client(['base_uri' => 'https://api.starcitizen-api.com/', 'timeout' => 15.0]);
-                    try {
-                        $response = $client->get("{$apiId}/v1/auto/user/{$handle}");
-                        $body = (string) $response->getBody();
-                        $decoded = json_decode($body, true);
-
-                        if (isset($decoded['success']) && $decoded['success'] == 1 && !empty($decoded['data']['organization']['sid'])) {
-                            $orgData = $decoded['data']['organization'];
-                            $orgSid = $orgData['sid'];
-                            
-                            // Image Download Logic
-                            $orgImage = $orgData['image'] ?? '';
-                            if (!empty($orgImage)) {
-                                $imgUrl = $orgImage;
-                                if (strpos($imgUrl, '/') === 0) {
-                                    $imgUrl = 'https://robertsspaceindustries.com' . $imgUrl;
-                                }
-
-                                try {
-                                    // Use a new client without base_uri for the image
-                                    $imgClient = new \GuzzleHttp\Client(['timeout' => 15.0]);
-                                    $imgResponse = $imgClient->get($imgUrl);
-                                    
-                                    if ($imgResponse->getStatusCode() === 200) {
-                                        $ext = pathinfo(parse_url($imgUrl, PHP_URL_PATH), PATHINFO_EXTENSION);
-                                        $ext = strtolower($ext) ?: 'jpg';
-                                        if (!in_array($ext, ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg'])) {
-                                            $ext = 'jpg';
-                                        }
-                                        
-                                        $uploadDir = __DIR__ . '/../../public/uploads/org';
-                                        if (!is_dir($uploadDir)) {
-                                            mkdir($uploadDir, 0775, true);
-                                        }
-                                        
-                                        $filename = 'org_logo_' . strtolower($orgSid) . '.' . $ext;
-                                        $localPath = $uploadDir . '/' . $filename;
-                                        
-                                        file_put_contents($localPath, $imgResponse->getBody());
-                                        $orgImage = '/uploads/org/' . $filename;
-                                        
-                                        // Generazione favicon.ico (32x32)
-                                        if (in_array(strtolower($ext), ['jpg', 'jpeg', 'png', 'gif', 'webp'])) {
-                                            $imgString = file_get_contents($localPath);
-                                            $sourceImage = @imagecreatefromstring($imgString);
-                                            if ($sourceImage !== false) {
-                                                $favicon = imagecreatetruecolor(32, 32);
-                                                imagealphablending($favicon, false);
-                                                imagesavealpha($favicon, true);
-                                                $transparent = imagecolorallocatealpha($favicon, 255, 255, 255, 127);
-                                                imagefilledrectangle($favicon, 0, 0, 32, 32, $transparent);
-                                                
-                                                $width = imagesx($sourceImage);
-                                                $height = imagesy($sourceImage);
-                                                
-                                                imagecopyresampled($favicon, $sourceImage, 0, 0, 0, 0, 32, 32, $width, $height);
-                                                imagepng($favicon, __DIR__ . '/../../public/favicon.ico');
-                                                imagedestroy($favicon);
-                                                imagedestroy($sourceImage);
-                                            }
-                                        }
-                                    }
-                                } catch (\Exception $e) {
-                                    $logger->warning('ADMIN', 'Impossibile scaricare immagine org: ' . $e->getMessage());
-                                    // Keep original URL if download fails
-                                }
-                            }
-                            
-                            $this->settingService->set('org_sid', $orgSid);
-                            $this->settingService->set('org_name', $orgData['name'] ?? '');
-                            $this->settingService->set('org_image', $orgImage);
-                            $this->settingService->set('org_rank', $orgData['rank'] ?? '');
-                            $this->settingService->set('org_stars', (string)($orgData['stars'] ?? ''));
-
-                            $this->addFlash('success', trans('admin_settings.api_saved_with_sid', ['sid' => $orgSid]));
-                        } else {
-                            $this->settingService->set('org_sid', '');
-                            $this->settingService->set('org_name', '');
-                            $this->settingService->set('org_image', '');
-                            $this->settingService->set('org_rank', '');
-                            $this->settingService->set('org_stars', '');
-                            $this->addFlash('danger', trans('admin_settings.api_partial_invalid'));
-                        }
-                    } catch (\Exception $e) {
-                        $this->settingService->set('org_sid', '');
-                        $this->settingService->set('org_name', '');
-                        $this->settingService->set('org_image', '');
-                        $this->settingService->set('org_rank', '');
-                        $this->settingService->set('org_stars', '');
-                        $this->addFlash('danger', trans('admin_settings.api_saved_local_failed', ['message' => $e->getMessage()]));
-                    }
-                } else {
-                    $this->settingService->set('org_sid', '');
-                    $this->settingService->set('org_name', '');
-                    $this->settingService->set('org_image', '');
-                    $this->settingService->set('org_rank', '');
-                    $this->settingService->set('org_stars', '');
+                // Delegate API lookup, logo download, favicon generation to BrandingService
+                $brandingService = new \App\Service\BrandingService();
+                $result = $brandingService->fetchAndSaveOrgData($handle, $apiId);
+                
+                if ($result['success'] && !empty($result['org_sid'])) {
+                    $logger->info('ADMIN', 'Updated Star Citizen API settings', ['org_sid' => $result['org_sid']]);
+                    $this->addFlash('success', trans('admin_settings.api_saved_with_sid', ['sid' => $result['org_sid']]));
+                } elseif ($result['success'] && empty($result['org_sid'])) {
+                    // Handle/api empty — settings reset
                     $this->addFlash('success', trans('admin_settings.api_incomplete_reset'));
+                } elseif (($result['error'] ?? '') === 'invalid') {
+                    $this->addFlash('danger', trans('admin_settings.api_partial_invalid'));
+                } else {
+                    $this->addFlash('danger', trans('admin_settings.api_saved_local_failed', ['message' => $result['error'] ?? '']));
                 }
             } 
             elseif ($settingType === 'tag') {

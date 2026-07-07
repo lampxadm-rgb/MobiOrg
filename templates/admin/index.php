@@ -129,6 +129,22 @@
     </div>
 
     <!-- Future Cards can be added here -->
+
+    <!-- Wipe & Periodic Close Card -->
+    <div class="col-6 col-md-4 col-lg-3">
+        <a href="/admin/wipe" class="card h-100 text-decoration-none text-dark shadow-sm admin-card">
+            <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
+                <div class="mb-lg-3 mb-sm-2 text-danger">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" fill="currentColor" class="bi bi-eraser-fill" viewBox="0 0 16 16">
+                        <path d="M8.086 2.207a2 2 0 0 1 2.828 0l3.879 3.879a2 2 0 0 1 0 2.828l-5.006 5.006H7.5a.5.5 0 0 1-.354-.146L1.793 8.621a2 2 0 0 1 0-2.828z"/>
+                        <path d="M9.207 1.793a3 3 0 0 0-4.243 0L.5 6.257v4.243L5.5 15.5h7l3.5-3.5a3 3 0 0 0 0-4.243z" opacity=".4"/>
+                    </svg>
+                </div>
+                <h5 class="card-title text-danger fw-bold mb-lg-2 mb-sm-1"><?= trans('admin_dashboard.wipe_title') ?></h5>
+                <p class="card-text small text-muted"><?= trans('admin_dashboard.wipe_desc') ?></p>
+            </div>
+        </a>
+    </div>
     
 </div>
 

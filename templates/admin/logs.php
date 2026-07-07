@@ -78,7 +78,7 @@
                                             Show
                                         </button>
                                         <div class="collapse mt-1" id="ctx-<?= $log['id'] ?>">
-                                            <pre class="small bg-light p-2 mb-0" style="max-width: 300px; overflow:auto;"><?= htmlspecialchars(json_encode(json_decode($log['context']), JSON_PRETTY_PRINT)) ?></pre>
+                                            <pre class="small bg-body-tertiary p-2 mb-0" style="max-width: 300px; overflow:auto;"><?= htmlspecialchars(json_encode(json_decode($log['context']), JSON_PRETTY_PRINT)) ?></pre>
                                         </div>
                                     <?php endif; ?>
                                 </td>

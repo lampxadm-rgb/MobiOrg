@@ -56,7 +56,7 @@ class RoleService
                 if (empty($role['id'])) continue;
                 $stmt->execute([
                     $role['id'],
-                    $role['name'] ?? 'Unknown Role'
+                    $role['name'] ?? trans('roles.unknown_role')
                 ]);
             }
             $db->commit();

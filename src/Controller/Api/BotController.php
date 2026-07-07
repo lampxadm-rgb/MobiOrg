@@ -19,7 +19,7 @@ class BotController extends Controller
 
         // Security Check: Only allow localhost
         if ($_SERVER['REMOTE_ADDR'] !== '127.0.0.1' && $_SERVER['REMOTE_ADDR'] !== '::1') {
-            $this->jsonResponse(['error' => 'Forbidden: Localhost only'], 403);
+            $this->jsonResponse(['error' => trans('api.errors.forbidden_localhost_only')], 403);
             exit;
         }
 
@@ -30,7 +30,7 @@ class BotController extends Controller
             $receivedSecret = $headers['X-BOT-SECRET'] ?? ($headers['X-Bot-Secret'] ?? '');
             
             if ($receivedSecret !== $envSecret) {
-                $this->jsonResponse(['error' => 'Unauthorized: Invalid Secret'], 401);
+                $this->jsonResponse(['error' => trans('api.errors.unauthorized_invalid_secret')], 401);
                 exit;
             }
         }
@@ -42,7 +42,7 @@ class BotController extends Controller
         $input = json_decode(file_get_contents('php://input'), true);
         if (!$input || !isset($input['roles'])) {
             $this->logger->warning('API', 'Invalid SyncRoles payload', ['input' => $input]);
-            return $this->jsonResponse(['error' => 'Invalid JSON payload', 'debug' => $input], 400);
+            return $this->jsonResponse(['error' => trans('api.errors.invalid_json_payload'), 'debug' => $input], 400);
         }
 
         // 3. Sync
@@ -84,7 +84,7 @@ class BotController extends Controller
         // 1. Get JSON Payload
         $input = json_decode(file_get_contents('php://input'), true);
         if (!$input || !isset($input['discord_id'])) {
-            return $this->jsonResponse(['error' => 'Invalid JSON payload or missing discord_id'], 400);
+            return $this->jsonResponse(['error' => trans('api.errors.invalid_json_or_missing_discord_id')], 400);
         }
 
         // 3. Find User
@@ -93,7 +93,7 @@ class BotController extends Controller
         if (!$user) {
             // User not found. Bot might send sync for users not registered on site.
             // Returning 404 is standard.
-            return $this->jsonResponse(['error' => 'User not found'], 404);
+            return $this->jsonResponse(['error' => trans('api.errors.user_not_found')], 404);
         }
 
         // 4. Handle Lock (if reason is present)
@@ -151,14 +151,14 @@ class BotController extends Controller
     public function register()
     {
         if (!$this->isPost()) {
-            $this->jsonResponse(['error' => 'Method not allowed'], 405);
+            $this->jsonResponse(['error' => trans('api.errors.method_not_allowed')], 405);
         }
 
         $json = file_get_contents('php://input');
         $data = json_decode($json, true);
 
         if (!$data || !isset($data['discord_id']) || !isset($data['name'])) {
-            $this->jsonResponse(['error' => 'Invalid Payload'], 400);
+            $this->jsonResponse(['error' => trans('api.errors.invalid_payload')], 400);
         }
 
         // 1. Check User
@@ -192,26 +192,26 @@ class BotController extends Controller
                 'password' => $rawPassword
             ]);
         } else {
-            return $this->jsonResponse(['error' => 'Database Save Failed'], 500);
+            return $this->jsonResponse(['error' => trans('api.errors.database_save_failed')], 500);
         }
     }
 
     public function resetPassword()
     {
         if (!$this->isPost()) {
-            $this->jsonResponse(['error' => 'Method not allowed'], 405);
+            $this->jsonResponse(['error' => trans('api.errors.method_not_allowed')], 405);
         }
 
         $json = file_get_contents('php://input');
         $data = json_decode($json, true);
 
         if (!isset($data['discord_id'])) {
-            $this->jsonResponse(['error' => 'Missing Discord ID'], 400);
+            $this->jsonResponse(['error' => trans('api.errors.missing_discord_id')], 400);
         }
 
         $user = $this->userService->findByDiscordId((string)$data['discord_id']);
         if (!$user) {
-             return $this->jsonResponse(['error' => 'User not found'], 404);
+             return $this->jsonResponse(['error' => trans('api.errors.user_not_found')], 404);
         }
 
         $rawPassword = $this->generatePassword(10);
@@ -224,7 +224,7 @@ class BotController extends Controller
                 'password' => $rawPassword
             ]);
         } else {
-            return $this->jsonResponse(['error' => 'Database Save Failed'], 500);
+            return $this->jsonResponse(['error' => trans('api.errors.database_save_failed')], 500);
         }
     }
 

@@ -24,7 +24,7 @@ class AuthController extends Controller
         if ($this->authService->isAuthenticated()) {
             $this->redirect('/');
         }
-        $data = ['pageTitle' => 'Login'];
+        $data = ['pageTitle' => trans('general.login')];
         $this->render('user/login', $data);
     }
 

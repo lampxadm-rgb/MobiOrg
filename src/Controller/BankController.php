@@ -13,6 +13,7 @@ use App\Service\RoleService;
 use App\Service\OperationService;
 use App\Service\UserService;
 use App\Service\EventService;
+use App\Service\NotificationService;
 use App\Controller\OperationController;
 
 class BankController extends Controller
@@ -79,6 +80,8 @@ class BankController extends Controller
     {
         $this->requireRole(SystemRole::ADMIN, '/bank');
         $operations = $this->operationService->getAdminHistoryOperations();
+        $emptyPendingOperations = $this->operationService->getEmptyPendingOperations(null);
+        $operations = array_merge($operations, $emptyPendingOperations);
         $this->render('bank/admin', [
             'operations' => $operations,
         ]);
@@ -259,13 +262,12 @@ class BankController extends Controller
         if (!$this->authService->isAuthenticated()) {
             return $this->redirect('/');
         }
-        if (!user_can(SystemRole::BANKER)) {
-            $this->addFlash('error', trans('bank.errors.unauthorized'));
-            return $this->redirect('/bank');
-        }
+        $this->requireRoleOrFlash(SystemRole::BANKER, '/bank', trans('bank.errors.unauthorized'));
 
         $operations = $this->operationService->getAllRoleContextOperations(0, false, SystemRole::BANKER);
         $pendingOperations = $this->operationService->getPendingOperationsForBanker(0, false, SystemRole::BANKER);
+        $emptyPendingOperations = $this->operationService->getEmptyPendingOperations(SystemRole::BANKER);
+        $pendingOperations = array_merge($pendingOperations, $emptyPendingOperations);
         $this->render('bank/banker', [
             'operations' => $operations,
             'pendingOperations' => $pendingOperations,
@@ -277,10 +279,7 @@ class BankController extends Controller
         if (!$this->authService->isAuthenticated()) {
             return $this->redirect('/');
         }
-        if (!user_can(SystemRole::BANKER)) {
-            $this->addFlash('error', trans('bank.errors.unauthorized'));
-            return $this->redirect('/bank');
-        }
+        $this->requireRoleOrFlash(SystemRole::BANKER, '/bank', trans('bank.errors.unauthorized'));
 
         $taxPercentage = $this->transactionService->getTaxPercentage();
         $captains = $this->roleService->getUsersByRole(SystemRole::CAPTAIN);
@@ -318,10 +317,7 @@ class BankController extends Controller
         if (!$this->authService->isAuthenticated()) {
             return $this->redirect('/');
         }
-        if (!user_can(SystemRole::BANKER)) {
-            $this->addFlash('error', trans('bank.errors.unauthorized'));
-            return $this->redirect('/bank');
-        }
+        $this->requireRoleOrFlash(SystemRole::BANKER, '/bank', trans('bank.errors.unauthorized'));
 
         $operations = $this->operationService->getAllRoleContextOperations();
 
@@ -338,10 +334,7 @@ class BankController extends Controller
         if (!$this->authService->isAuthenticated()) {
             return $this->redirect('/');
         }
-        if (!user_can(SystemRole::BANKER)) {
-            $this->addFlash('error', trans('bank.errors.unauthorized'));
-            return $this->redirect('/bank');
-        }
+        $this->requireRoleOrFlash(SystemRole::BANKER, '/bank', trans('bank.errors.unauthorized'));
 
         $this->render('bank/expense_form', [
             'backUrl' => '/bank/banker',
@@ -356,10 +349,7 @@ class BankController extends Controller
         if (!$this->authService->isAuthenticated()) {
             return $this->redirect('/');
         }
-        if (!user_can(SystemRole::CAPTAIN) && !user_can(SystemRole::BANKER)) {
-            $this->addFlash('error', trans('bank.errors.unauthorized'));
-            return $this->redirect('/bank');
-        }
+        $this->requireAnyRole([SystemRole::CAPTAIN, SystemRole::BANKER], '/bank', trans('bank.errors.unauthorized'));
 
         $user = $this->authService->getCurrentUser();
         $operations = $this->operationService->getRoleHistoryOperations(SystemRole::CAPTAIN->value, $user->id);
@@ -377,10 +367,7 @@ class BankController extends Controller
         if (!$this->authService->isAuthenticated()) {
             return $this->redirect('/');
         }
-        if (!user_can(SystemRole::CAPTAIN) && !user_can(SystemRole::BANKER)) {
-            $this->addFlash('error', trans('bank.errors.unauthorized'));
-            return $this->redirect('/bank');
-        }
+        $this->requireAnyRole([SystemRole::CAPTAIN, SystemRole::BANKER], '/bank', trans('bank.errors.unauthorized'));
 
         $user = $this->authService->getCurrentUser();
         
@@ -399,10 +386,7 @@ class BankController extends Controller
         if (!$this->authService->isAuthenticated()) {
             return $this->redirect('/');
         }
-        if (!user_can(SystemRole::CAPTAIN) && !user_can(SystemRole::BANKER)) {
-            $this->addFlash('error', trans('bank.errors.unauthorized'));
-            return $this->redirect('/bank');
-        }
+        $this->requireAnyRole([SystemRole::CAPTAIN, SystemRole::BANKER], '/bank', trans('bank.errors.unauthorized'));
 
         $this->render('bank/expense_form', [
             'backUrl' => '/bank/captain',
@@ -481,10 +465,7 @@ class BankController extends Controller
         if (!$this->authService->isAuthenticated()) {
             return $this->redirect('/');
         }
-        if (!user_can(SystemRole::MERCHANT) && !user_can(SystemRole::BANKER)) {
-            $this->addFlash('error', trans('bank.errors.unauthorized'));
-            return $this->redirect('/bank');
-        }
+        $this->requireAnyRole([SystemRole::MERCHANT, SystemRole::BANKER], '/bank', trans('bank.errors.unauthorized'));
 
         $user = $this->authService->getCurrentUser();
         $operations = $this->operationService->getRoleHistoryOperations(SystemRole::MERCHANT->value, $user->id);
@@ -498,10 +479,7 @@ class BankController extends Controller
         if (!$this->authService->isAuthenticated()) {
             return $this->redirect('/');
         }
-        if (!user_can(SystemRole::MERCHANT) && !user_can(SystemRole::BANKER)) {
-            $this->addFlash('error', trans('bank.errors.unauthorized'));
-            return $this->redirect('/bank');
-        }
+        $this->requireAnyRole([SystemRole::MERCHANT, SystemRole::BANKER], '/bank', trans('bank.errors.unauthorized'));
         
         $taxPercentage = $this->transactionService->getTaxPercentage();
         $bankers = $this->roleService->getUsersByRole(SystemRole::BANKER);
@@ -530,10 +508,7 @@ class BankController extends Controller
         if (!$this->authService->isAuthenticated()) {
             return $this->redirect('/');
         }
-        if (!user_can(SystemRole::MERCHANT) && !user_can(SystemRole::BANKER)) {
-            $this->addFlash('error', trans('bank.errors.unauthorized'));
-            return $this->redirect('/bank');
-        }
+        $this->requireAnyRole([SystemRole::MERCHANT, SystemRole::BANKER], '/bank', trans('bank.errors.unauthorized'));
 
         $user = $this->authService->getCurrentUser();
 
@@ -573,11 +548,24 @@ class BankController extends Controller
             } else {
                 $isBanker = user_can(SystemRole::BANKER);
                 if ($type === TransactionType::DONATION) {
-                    $this->operationService->createUserIncome($user->getId(), $type, $amount, $notes, $isBanker);
+                    $operationId = $this->operationService->createUserIncome($user->getId(), $type, $amount, $notes, $isBanker);
                     if ($isBanker) {
                         $this->addFlash('success', trans('bank.messages.donation_auto_approved'));
                     } else {
                         $this->addFlash('success', trans('bank.messages.donation_pending'));
+                        // Notify all BANKER users (with push) that a donation is awaiting confirmation
+                        $displayName = $user->display_name ?: $user->username;
+                        $message = trans('bank.notifications.donation_received', [
+                            'user'   => $displayName,
+                            'amount' => number_format((float)$amount),
+                        ]);
+                        $link = '/bank/banker/operation?id=' . $operationId;
+                        try {
+                            $notificationService = new NotificationService();
+                            $notificationService->notifyRole(SystemRole::BANKER, $message, $link, true);
+                        } catch (\Throwable $ne) {
+                            error_log('Donation notification failed: ' . $ne->getMessage());
+                        }
                     }
                 } else if ($type === TransactionType::EVENT_PROFIT) {
                     $this->operationService->createUserIncome($user->getId(), $type, $amount, $notes);
@@ -657,71 +645,10 @@ class BankController extends Controller
             }
         }
 
-        // Check acting manager role.
-        // Logic:
-        //   - Existing operation: inherit its manager_role/manager_user_id
-        //   - Event with category roles:
-        //     - UNIT_ROLE → actingManagerRole=null (Personal), managerUserId=creator
-        //     - Other roles  → actingManagerRole=role, managerUserId=creator
-        //   - Event with empty category (org event) → actingManagerRole=banker, managerUserId=null
-        //   - No specific event (sell_group) → actingManagerRole=banker, managerUserId=null
-        $actingManagerRole = null;
-        $managerUserId = null;
-        
-        if ($operationId !== null && $operationId > 0) {
-            $op = $this->operationService->getOperationById($operationId);
-            if ($op) {
-                if (!empty($op->manager_role)) {
-                    // Inherit from existing operation (non-UNIT_ROLE).
-                    // Always set the manager role for the operation context (determines who manages it),
-                    // regardless of whether the current user has that role.
-                    // The initiator_role_context on the transaction will be set correctly in the service
-                    // based on whether the user actually has the role.
-                    $actingManagerRole = $op->manager_role;
-                    $managerUserId = $op->manager_user_id;
-                } elseif ($op->manager_user_id !== null) {
-                    // UNIT_ROLE (Personal): manager_role is NULL, inherit manager_user_id
-                    $actingManagerRole = null;
-                    $managerUserId = $op->manager_user_id;
-                }
-            }
-        } elseif ($eventId !== null && $eventId > 0) {
-            $ev = $eventService->getEventById($eventId);
-            if ($ev) {
-                $evManagerRole = null;
-                if (!empty($ev['category_roles'])) {
-                    $decoded = json_decode($ev['category_roles'], true);
-                    if (is_array($decoded) && !empty($decoded)) {
-                        $evManagerRole = strtolower(trim($decoded[0]));
-                    }
-                }
-
-                if (empty($evManagerRole)) {
-                    // Empty category → org event, manager is BANKER with no specific user
-                    $actingManagerRole = SystemRole::BANKER->value;
-                    $managerUserId = null;
-                } elseif ($evManagerRole === SystemRole::UNIT_ROLE->value) {
-                    // UNIT_ROLE → Personal, manager_role stays null in DB
-                    $actingManagerRole = null;
-                    $managerUserId = (int)$ev['creator_id'];
-                } else {
-                    // Other roles → manager_role is always set from the event category,
-                    // but the user must have the required role to act as that role's initiator.
-                    // If the user lacks the role, they can still create the transaction (as a participant)
-                    // but their initiator_role_context will be null (personal context).
-                    $roleEnum = SystemRole::tryFrom($evManagerRole);
-                    if ($roleEnum) {
-                        // Always set the manager role for the operation (determines who manages it)
-                        $actingManagerRole = $evManagerRole;
-                        $managerUserId = (int)$ev['creator_id'];
-                    }
-                }
-            }
-        } else {
-            // Generic operation with no specific event bound (sell_group) → BANKER
-            $actingManagerRole = SystemRole::BANKER->value;
-            $managerUserId = null;
-        }
+        // Delegate manager-role resolution to service (Phase 2 follow-up)
+        $managerRole = $this->operationService->resolveEventManagerRole($operationId, $eventId);
+        $actingManagerRole = $managerRole['actingManagerRole'];
+        $managerUserId = $managerRole['managerUserId'];
 
         try {
             $createdOpId = $this->operationService->createEventMovement(
@@ -863,56 +790,14 @@ class BankController extends Controller
         }
 
         try {
-            $fromRole = null;
-            $toRole = null;
-
-            if ($type === 'banker_to_captain') {
-                if (!user_can(SystemRole::BANKER)) {
-                    throw new \Exception(trans('bank.errors.missing_banker_permission'));
-                }
-                $fromRole = SystemRole::BANKER;
-                $toRole = SystemRole::CAPTAIN;
-            } elseif ($type === 'banker_to_merchant') {
-                if (!user_can(SystemRole::BANKER)) {
-                    throw new \Exception(trans('bank.errors.missing_banker_permission'));
-                }
-                $fromRole = SystemRole::BANKER;
-                $toRole = SystemRole::MERCHANT;
-            } elseif ($type === 'merchant_to_banker') {
-                if (!user_can(SystemRole::MERCHANT)) {
-                    throw new \Exception(trans('bank.errors.missing_merchant_permission'));
-                }
-                $fromRole = SystemRole::MERCHANT;
-                $toRole = SystemRole::BANKER;
-            } else {
-                throw new \Exception(trans('bank.errors.invalid_transfer_type'));
-            }
-
-            // Calculate Tax
-            $taxPercentage = $this->transactionService->getTaxPercentage();
-            $taxFattore = ($taxPercentage / 100);
-            $taxAmount = (int)round($amount * $taxFattore);
-
-            if ($actionType === 'convert') {
-                $incomeAmount = $amount - $taxAmount;
-                $expenseAmount = $amount;
-            } else {
-                $incomeAmount = $amount;
-                $expenseAmount = $amount + $taxAmount;
-            }
-
-            // Check if fromRole has enough funds
-            $currentFunds = $this->transactionService->getUserRoleFunds($initiatorId, $fromRole);
-            if ($expenseAmount > $currentFunds) {
-                throw new \Exception(trans('bank.errors.insufficient_funds_detail', [
-                    'role' => $fromRole->value,
-                    'required' => number_format($expenseAmount, 0, ',', '.'),
-                    'tax' => number_format($taxAmount, 0, ',', '.'),
-                    'available' => number_format($currentFunds, 0, ',', '.'),
-                ]));
-            }
-
-            $this->operationService->executeTransfer($initiatorId, $fromRole, $toRole, $incomeAmount, $expenseAmount, $targetUserId, $notes);
+            $this->operationService->resolveAndExecuteTransfer(
+                $initiatorId,
+                $type,
+                $amount,
+                $actionType,
+                $targetUserId,
+                $notes
+            );
             $this->addFlash('success', trans('bank.messages.transfer_completed'));
             return $this->redirect($successUrl);
             
@@ -1084,10 +969,7 @@ class BankController extends Controller
         if (!$this->authService->isAuthenticated()) {
             return $this->redirect('/');
         }
-        if (!user_can(SystemRole::BANKER)) {
-            $this->addFlash('error', trans('bank.errors.unauthorized'));
-            return $this->redirect('/bank');
-        }
+        $this->requireRoleOrFlash(SystemRole::BANKER, '/bank', trans('bank.errors.unauthorized'));
 
         $user = $this->authService->getCurrentUser();
         $bankerBalance = $this->transactionService->getUserRoleFunds($user->getId(), SystemRole::BANKER);
@@ -1110,10 +992,7 @@ class BankController extends Controller
         if (!$this->authService->isAuthenticated()) {
             return $this->redirect('/');
         }
-        if (!user_can(SystemRole::BANKER)) {
-            $this->addFlash('error', trans('bank.errors.unauthorized'));
-            return $this->redirect('/bank');
-        }
+        $this->requireRoleOrFlash(SystemRole::BANKER, '/bank', trans('bank.errors.unauthorized'));
 
         if (!$this->isPost()) {
             return $this->redirect('/bank/banker/salary-payment');

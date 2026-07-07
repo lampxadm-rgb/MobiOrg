@@ -5,14 +5,17 @@ declare(strict_types=1);
 namespace App\Controller;
 
 use App\Core\Controller;
-use App\Enum\LocationType;
+use App\Core\EventContextTrait;
 use App\Service\EventService;
 use App\Service\EventCategoryService;
+use App\Service\NotificationService;
 use App\Model\User;
 use App\Enum\SystemRole;
 
 class EventController extends Controller
 {
+    use EventContextTrait;
+
     private EventService $eventService;
     private \App\Service\UserService $userService;
     private EventCategoryService $eventCategoryService;
@@ -22,42 +25,6 @@ class EventController extends Controller
         $this->eventService = new EventService();
         $this->userService = new \App\Service\UserService();
         $this->eventCategoryService = new EventCategoryService();
-    }
-
-    /**
-     * Helper to get categories the user is allowed to manage based on their roles
-     */
-    protected function getManageableCategories(User $user): array
-    {
-        $categories = $this->eventCategoryService->getAll();
-        
-        if (user_can(SystemRole::ADMIN)) {
-            return $categories;
-        }
-
-        $userRoles = $user->getRolesArray();
-
-        $manageable = [];
-        foreach ($categories as $cat) {
-            $catRoles = $cat->getRolesArray();
-            
-            // Check if either have matching discord role IDs, OR if cat has system_roles that the user has
-            foreach ($catRoles as $roleStr) {
-                // If it matches a system role string directly (since we just changed the UI to save system_roles)
-                $sysRole = SystemRole::tryFrom($roleStr);
-                if ($sysRole && user_can($sysRole)) {
-                    $manageable[] = $cat;
-                    break;
-                }
-                // Fallback for old discord_role_id
-                if (in_array($roleStr, $userRoles)) {
-                    $manageable[] = $cat;
-                    break;
-                }
-            }
-        }
-
-        return $manageable;
     }
 
     public function index(): void
@@ -223,33 +190,8 @@ class EventController extends Controller
                 $data['sell_group'] = 1;
             }
             
-            // Calcola end_time da duration (ore)
-            $durationHours = (int)($data['duration'] ?? 4);
-            $startTs = strtotime($data['start_time']);
-            $data['end_time'] = date('Y-m-d H:i:s', $startTs + ($durationHours * 3600));
-
-            // Estrai location da location_data (formato: "<type>|<id>")
-            $data['location_type'] = null;
-            $data['location_id'] = null;
-            if (!empty($data['location_data'])) {
-                $parsedLocation = LocationType::parseComposite((string)$data['location_data']);
-                if ($parsedLocation !== null) {
-                    $data['location_type'] = $parsedLocation['type'];
-                    $data['location_id'] = $parsedLocation['id'];
-                }
-            }
-
-            // Image management using Cropper.js
-            $imageBlob = null;
-            if (!empty($_POST['cropped_image'])) {
-                $imgParts = explode(',', $_POST['cropped_image']);
-                if (count($imgParts) > 1) {
-                    $rawBytes = base64_decode($imgParts[1]);
-                    // Postgres usa il formato hex (\x...) per le stringhe passate come bytea in PDO senza bindParam esplicito
-                    $imageBlob = '\x' . bin2hex($rawBytes);
-                }
-            }
-            $data['image'] = $imageBlob;
+            // Delegate data preparation (end_time, location, image) to service
+            $data = $this->eventService->prepareEventData($data);
 
             try {
                 $newId = $this->eventService->createEvent($data, $user->id);
@@ -340,33 +282,8 @@ class EventController extends Controller
                 return;
             }
             
-            // Calcola end_time da duration (ore)
-            $durationHours = (int)($data['duration'] ?? 4);
-            $startTs = strtotime($data['start_time']);
-            $data['end_time'] = date('Y-m-d H:i:s', $startTs + ($durationHours * 3600));
-
-            // Estrai location da location_data (formato: "<type>|<id>")
-            $data['location_type'] = null;
-            $data['location_id'] = null;
-            if (!empty($data['location_data'])) {
-                $parsedLocation = LocationType::parseComposite((string)$data['location_data']);
-                if ($parsedLocation !== null) {
-                    $data['location_type'] = $parsedLocation['type'];
-                    $data['location_id'] = $parsedLocation['id'];
-                }
-            }
-
-            // Image management using Cropper.js
-            $imageBlob = null;
-            if (!empty($_POST['cropped_image'])) {
-                $imgParts = explode(',', $_POST['cropped_image']);
-                if (count($imgParts) > 1) {
-                    $rawBytes = base64_decode($imgParts[1]);
-                    // Postgres usa il formato hex (\x...) per le stringhe passate come bytea in PDO
-                    $imageBlob = '\x' . bin2hex($rawBytes);
-                }
-            }
-            $data['image'] = $imageBlob;
+            // Delegate data preparation (end_time, location, image) to service
+            $data = $this->eventService->prepareEventData($data);
 
             try {
                 $this->eventService->updateEvent($id, $data);
@@ -456,8 +373,25 @@ class EventController extends Controller
             }
 
             try {
+                // Determine if this is the first publication (not a re-sync/update)
+                $isFirstPublish = empty($event['discord_event_id']);
+
                 $this->eventService->publishEventToDiscord($id);
                 $this->addFlash('success', trans('events.messages.published_success'));
+
+                // Notify all registered users (with push) only on first publication
+                if ($isFirstPublish) {
+                    $message = trans('events.notifications.new_event_published', [
+                        'name' => $event['name'],
+                    ]);
+                    $link = '/events/show?id=' . $id;
+                    try {
+                        $notificationService = new NotificationService();
+                        $notificationService->notifyAllUsers($message, $link, true);
+                    } catch (\Throwable $ne) {
+                        error_log('Event publish notification failed: ' . $ne->getMessage());
+                    }
+                }
             } catch (\Exception $e) {
                 $this->addFlash('danger', trans('events.messages.error', ['msg' => $e->getMessage()]));
             }

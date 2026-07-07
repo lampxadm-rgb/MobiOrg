@@ -62,7 +62,7 @@
         
         <!-- Add Squad Form -->
         <div class="card mb-4 shadow-sm border-0">
-            <div class="card-body bg-light rounded d-flex align-items-center">
+            <div class="card-body bg-body-tertiary rounded d-flex align-items-center">
                 <form hx-post="/events/squads/create" hx-target="#squads-container" hx-swap="outerHTML" class="d-flex w-100 gap-2 m-0 align-items-center">
                     <input type="hidden" name="event_id" value="<?= $event['id'] ?>">
                     <label class="fw-bold mb-0"><?= trans('events.squads.new_squad') ?></label>
@@ -94,7 +94,7 @@
                         <?php else: ?>
                             <ul class="list-group list-group-flush">
                             <?php foreach ($members as $m): ?>
-                                <li class="list-group-item d-flex flex-wrap flex-md-nowrap justify-content-between align-items-center gap-2 mb-1 border rounded bg-light">
+                                <li class="list-group-item d-flex flex-wrap flex-md-nowrap justify-content-between align-items-center gap-2 mb-1 border rounded bg-body-tertiary">
                                     <div class="fw-bold d-flex align-items-center gap-2">
                                         <?php if ($m['is_leader']): ?>
                                             <span class="badge bg-warning text-dark"><i class="bi bi-star-fill"></i> <?= trans('events.squads.leader_badge') ?></span>

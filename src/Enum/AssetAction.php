@@ -23,6 +23,7 @@ enum AssetAction: string
     case DONATE = 'DONATE';   // Personal donates to Org
     case CLAIM = 'CLAIM';     // Systemrole claims a pending donation
     case USE = 'USE';         // Use asset in an event (quantity decrement on confirm)
+    case INIT = 'INIT';         // Initial provenance log after annual close
 
     public function label(): string
     {

@@ -58,7 +58,7 @@ class PaymentService
         // 1. Get operation
         $operation = $this->operationService->getOperationById($operationId);
         if (!$operation) {
-            return ['error' => 'operation_not_found'];
+            return ['error' => trans('payment.errors.operation_not_found')];
         }
 
         // 2. Get linked events
@@ -71,7 +71,7 @@ class PaymentService
 
         // 4. If still no events, return error
         if (empty($events)) {
-            return ['error' => 'no_events'];
+            return ['error' => trans('payment.errors.no_events')];
         }
 
         // 5. Get category info for each event — collect percentage values
@@ -109,7 +109,7 @@ class PaymentService
 
         // 8. If total <= 0, return error
         if ($operationTotal <= 0) {
-            return ['error' => 'zero_amount'];
+            return ['error' => trans('payment.errors.zero_amount')];
         }
 
         // 9. Get participants
@@ -117,7 +117,7 @@ class PaymentService
 
         // 10. Validate: need at least 2 participants
         if (count($participants) < 2) {
-            return ['error' => 'insufficient_participants'];
+            return ['error' => trans('payment.errors.insufficient_participants')];
         }
 
         // 11. Calculate org tax
@@ -131,8 +131,13 @@ class PaymentService
         $managerUserId = $operation->manager_user_id ?? null;
 
         // 13. Distribute based on mode
+        //     The distributable pool must cover BOTH net payouts AND transfer taxes, so that
+        //     Σ(amount + tax) = distributable exactly. The `k` formula is designed so that the
+        //     sum of (amount + tax) over all users equals distributable; the remainder block
+        //     below reconciles the floor() rounding gap on both amount and tax.
         $distributions = [];
-        $totalDistributed = 0;
+        $totalDistributed = 0; // Σ amount (net payouts)
+        $totalTax = 0;         // Σ tax (transfer taxes)
 
         if ($isTimeBased) {
             // Time-based mode: distribute by minutes_present
@@ -151,7 +156,7 @@ class PaymentService
 
             $totalMinutes = $taxExemptMinutes + $taxableMinutes;
             if ($totalMinutes <= 0) {
-                return ['error' => 'zero_amount'];
+                return ['error' => trans('payment.errors.zero_amount')];
             }
 
             $k = $distributable / ($taxExemptMinutes + $taxableMinutes * (1 + $transferTaxRate));
@@ -169,6 +174,7 @@ class PaymentService
                     'is_self' => $isSelf,
                 ];
                 $totalDistributed += $amount;
+                $totalTax += $tax;
             }
         } else {
             // Equal mode: distribute by event participation count
@@ -188,7 +194,7 @@ class PaymentService
 
             $totalShares = $taxExemptShares + $taxableShares;
             if ($totalShares <= 0) {
-                return ['error' => 'zero_amount'];
+                return ['error' => trans('payment.errors.zero_amount')];
             }
 
             $k = $distributable / ($taxExemptShares + $taxableShares * (1 + $transferTaxRate));
@@ -207,6 +213,7 @@ class PaymentService
                     'is_self' => $isSelf,
                 ];
                 $totalDistributed += $amount;
+                $totalTax += $tax;
             }
         }
 
@@ -215,14 +222,20 @@ class PaymentService
         //     unequal shares are acceptable. The first user (typically the manager/organizer)
         //     receives the small remainder so the total is exactly consumed.
         //     Note: This differs from SALARY_PAYMENT where all users must receive exactly equal amounts.
-        $remainder = $distributable - $totalDistributed;
+        //
+        //     The remainder accounts for BOTH amount and tax floor() rounding: it is computed
+        //     as `distributable - (totalDistributed + totalTax)`, i.e. the true shortfall of the
+        //     outgoing pool. The remainder is added to `distributions[0]['amount']` ONLY — the
+        //     first user's tax is NOT recalculated, because the remainder is pool leftover that
+        //     goes to the first user tax-free. This guarantees:
+        //         Σ(amount) + Σ(tax) = (totalDistributed + remainder) + totalTax = distributable
+        //     so the manager's total outgoing transactions sum exactly to `distributable`.
+        $remainder = $distributable - ($totalDistributed + $totalTax);
         if ($remainder > 0 && !empty($distributions)) {
+            // Add the remainder to the first user's net amount without recalculating tax.
+            // The remainder is the pool's leftover from floor() on amount and tax; assigning it
+            // to the first user (tax-free) keeps Σ(amount + tax) = distributable exact.
             $distributions[0]['amount'] += $remainder;
-            // Recalculate tax for the first user since amount changed
-            // If the first user is tax-exempt (self), tax stays 0
-            $distributions[0]['tax'] = $distributions[0]['is_self']
-                ? 0
-                : (int)floor($distributions[0]['amount'] * $transferTaxRate);
             $totalDistributed += $remainder;
         }
 
@@ -235,6 +248,8 @@ class PaymentService
             'tax_rate' => $transferTaxRate,
             'distributions' => $distributions,
             'total_distributed' => $totalDistributed,
+            'total_tax' => $totalTax,
+            'total_outgoing' => $totalDistributed + $totalTax, // Σ(amount + tax) = distributable
             'remainder' => 0, // Remainder is included in the first user's amount (acceptable for events)
             'remainder_recipient' => 'manager',
         ];
@@ -259,7 +274,7 @@ class PaymentService
         $totalAmount = (int)floor($amount);
 
         if ($totalAmount <= 0) {
-            return ['error' => 'zero_amount'];
+            return ['error' => trans('payment.errors.zero_amount')];
         }
 
         // 1. Get salary-eligible roles
@@ -293,7 +308,7 @@ class PaymentService
 
         // 3. If no eligible users, return error
         if (empty($eligibleUsers)) {
-            return ['error' => 'no_eligible_users'];
+            return ['error' => trans('payment.errors.no_eligible_users')];
         }
 
         // 4. Calculate distribution
@@ -417,13 +432,17 @@ class PaymentService
             ]);
             $newOperationId = (int)$stmt->fetchColumn();
 
-            // 2. Create paired incoming/outgoing transactions for each distribution
-            //    When the recipient is the same user as the manager (self-transfer),
-            //    no transfer tax is needed because no in-game transfer actually occurs.
+            // 2. Create paired incoming/outgoing transactions for each distribution.
+            //    The transfer tax is taken from the pre-computed `tax` field of the distribution
+            //    (calculated by calculateEventPayment()) rather than recalculated here. This is
+            //    critical for correctness: the remainder reconciliation in calculateEventPayment()
+            //    adds the pool leftover to the first user's `amount` WITHOUT recalculating their
+            //    tax, so recalculating here would break the invariant Σ(amount + tax) = distributable.
+            //    When the recipient is the same user as the manager (self-transfer), no transfer
+            //    tax is needed because no in-game transfer actually occurs.
             foreach ($calculation['distributions'] as $distribution) {
                 $payoutAmount = $distribution['amount'];
-                $isSelf = $managerUserId !== null && (int)$distribution['user_id'] === $managerUserId;
-                $transferTax = $isSelf ? 0 : (int)floor($payoutAmount * $transferTaxRate);
+                $transferTax = (int)($distribution['tax'] ?? 0);
                 $outgoingAmount = $payoutAmount + $transferTax;
 
                 // Incoming: money arrives to the recipient's personal account
@@ -632,27 +651,27 @@ class PaymentService
         // 1. Get the PENDING transaction
         $transaction = $this->transactionService->getTransactionById($transactionId);
         if (!$transaction) {
-            throw new \RuntimeException('Transaction not found');
+            throw new \RuntimeException(trans('payment.errors.transaction_not_found'));
         }
 
         // 2. Validate it's an EVENT_PAYOUT, EVENT_WITHHOLDING, or SALARY_PAYOUT with status PENDING
         $validTypes = [TransactionType::EVENT_PAYOUT->value, TransactionType::EVENT_WITHHOLDING->value, TransactionType::SALARY_PAYOUT->value];
         if (!in_array($transaction->transaction_type, $validTypes, true)) {
-            throw new \RuntimeException('Transaction is not a payout type');
+            throw new \RuntimeException(trans('payment.errors.not_payout_type'));
         }
         if ($transaction->status !== TransactionStatus::PENDING->value) {
-            throw new \RuntimeException('Transaction is not in PENDING status');
+            throw new \RuntimeException(trans('payment.errors.not_pending_status'));
         }
 
         // 3. Get the operation to find manager info
         $operationId = $transaction->operation_id;
         if ($operationId === null) {
-            throw new \RuntimeException('Transaction has no associated operation');
+            throw new \RuntimeException(trans('payment.errors.no_associated_operation'));
         }
 
         $operation = $this->operationService->getOperationById($operationId);
         if (!$operation) {
-            throw new \RuntimeException('Operation not found');
+            throw new \RuntimeException(trans('payment.errors.operation_not_found'));
         }
 
         // 4. Find the paired transaction (same operation, opposite sign)

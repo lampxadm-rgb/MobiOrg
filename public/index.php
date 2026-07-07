@@ -32,519 +32,417 @@ date_default_timezone_set($globalTimezone);
 
 // Basic Router (Example)
 $requestUri = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
-
-// Simple Route Dispatcher
-try {
-    if ($requestUri === '/' || $requestUri === '/index.php') {
-        $controller = new \App\Controller\HomeController();
-        $controller->index(); // Now handles rendering entirely
-    
-    } elseif ($requestUri === '/login') {
-        $controller = new \App\Controller\AuthController();
-        $controller->showLoginForm(); // Mostra il form (Classic + Oauth)
-    
-    } elseif ($requestUri === '/login/oauth') {
-        $controller = new \App\Controller\AuthController();
-        $controller->login(); // Avvia flow Discord
-
-    } elseif ($requestUri === '/login/password') {
-        $controller = new \App\Controller\AuthController();
-        $controller->processPasswordLogin();
-
-    } elseif (strpos($requestUri, '/callback') === 0) { // Gestisce i parametri GET query string
-        $controller = new \App\Controller\AuthController();
-        $controller->callback();
-
-    } elseif ($requestUri === '/logout') {
-        $controller = new \App\Controller\AuthController();
-        $controller->logout();
-
-    // --- ADMIN ROUTES ---
-    } elseif ($requestUri === '/admin') {
-        $controller = new \App\Controller\AdminController();
-        $controller->index();
-
-    } elseif ($requestUri === '/admin/settings') {
-        $controller = new \App\Controller\AdminController();
-        $controller->settings();
-
-    } elseif ($requestUri === '/admin/settings/update') {
-        $controller = new \App\Controller\AdminController();
-        $controller->updateSettings();
-        
-    } elseif ($requestUri === '/admin/bank') {
-        $controller = new \App\Controller\AdminController();
-        $controller->bankSettings();
-
-    } elseif ($requestUri === '/admin/bank/update') {
-        $controller = new \App\Controller\AdminController();
-        $controller->updateBankSettings();
-
-    } elseif ($requestUri === '/admin/theme') {
-        $controller = new \App\Controller\AdminController();
-        $controller->siteTheme();
-
-    } elseif ($requestUri === '/admin/theme/save') {
-        $controller = new \App\Controller\AdminController();
-        $controller->saveSiteTheme();
-
-    } elseif ($requestUri === '/admin/roles') {
-        $controller = new \App\Controller\AdminController();
-        $controller->rolesConfig();
-        
-    } elseif ($requestUri === '/admin/roles/update') {
-        $controller = new \App\Controller\AdminController();
-        $controller->updateRole();
-
-    } elseif ($requestUri === '/admin/homepage') {
-        $controller = new \App\Controller\AdminController();
-        $controller->homepageConfig();
-
-    } elseif ($requestUri === '/admin/homepage/update') {
-        $controller = new \App\Controller\AdminController();
-        $controller->updateHomepageConfig();
-
-    } elseif ($requestUri === '/admin/logs') {
-        $controller = new \App\Controller\AdminController();
-        $controller->logs();
-
-    } elseif ($requestUri === '/admin/uex') {
-        $controller = new \App\Controller\UexAdminController();
-        $controller->index();
-
-    } elseif ($requestUri === '/admin/uex/sync') {
-        $controller = new \App\Controller\UexAdminController();
-        $controller->sync();
-
-    } elseif ($requestUri === '/admin/events') {
-        $controller = new \App\Controller\AdminEventController();
-        $controller->index(); // Categories config
-
-    } elseif ($requestUri === '/admin/events/save') {
-        $controller = new \App\Controller\AdminEventController();
-        $controller->save(); // Save Category
-    
-    } elseif ($requestUri === '/admin/events/delete') {
-        $controller = new \App\Controller\AdminEventController();
-        $controller->delete(); // Delete Category
-
-    } elseif ($requestUri === '/admin/events/save-voice-channels') {
-        $controller = new \App\Controller\AdminEventController();
-        $controller->saveVoiceChannels(); // Save Voice Channels for Presence
-
-    } elseif ($requestUri === '/admin/events/confirm-credits') {
-        $controller = new \App\Controller\AdminEventController();
-        $controller->confirmCredits(); // Confirm PENDING event credits
-
-    } elseif ($requestUri === '/api/bot/sync-roles') {
-        $controller = new \App\Controller\Api\BotController();
-        $controller->syncRoles();
-    
-    } elseif ($requestUri === '/api/bot/config') {
-        $controller = new \App\Controller\Api\BotController();
-        $controller->getConfig();
-
-    } elseif ($requestUri === '/api/bot/register') {
-        $controller = new \App\Controller\Api\BotController();
-        $controller->register();
-    
-    } elseif ($requestUri === '/api/bot/reset-password') {
-        $controller = new \App\Controller\Api\BotController();
-        $controller->resetPassword();
-        
-    } elseif ($requestUri === '/api/bot/user') {
-        $controller = new \App\Controller\Api\BotController();
-        $controller->updateUser();
-
-    } elseif ($requestUri === '/api/bot/event-channels') {
-        \App\Core\AppMiddleware::requireBotSecret();
-        $controller = new \App\Controller\Api\EventApiController();
-        $controller->getChannels();
-
-    } elseif ($requestUri === '/api/bot/event-signup') {
-        \App\Core\AppMiddleware::requireBotSecret();
-        $controller = new \App\Controller\Api\EventApiController();
-        $controller->saveSubscription();
-
-    } elseif ($requestUri === '/api/bot/presence') {
-        \App\Core\AppMiddleware::requireBotSecret();
-        $controller = new \App\Controller\Api\EventApiController();
-        $controller->markPresence();
-
-    // --- API NOTIFICATIONS ---
-    } elseif ($requestUri === '/api/notifications/subscribe') {
-        $controller = new \App\Controller\Api\NotificationController();
-        $controller->subscribe();
-
-    } elseif ($requestUri === '/api/notifications') {
-        $controller = new \App\Controller\Api\NotificationController();
-        $controller->getLatest();
-
-    } elseif ($requestUri === '/api/notifications/mark-read') {
-        $controller = new \App\Controller\Api\NotificationController();
-        $controller->markRead();
-
-    } elseif ($requestUri === '/api/notifications/mark-all-read') {
-        $controller = new \App\Controller\Api\NotificationController();
-        $controller->markAllRead();
-
-    } elseif ($requestUri === '/api/channels') {
-        $controller = new \App\Controller\Api\EventApiController();
-        $controller->getDiscordChannels();
-
-    // --- EVENTS ROUTES ---
-    } elseif ($requestUri === '/events') {
-        $controller = new \App\Controller\EventController();
-        $controller->index();
-        
-    } elseif ($requestUri === '/events/show') {
-        $controller = new \App\Controller\EventController();
-        $controller->show();
-
-    } elseif ($requestUri === '/events/signup') {
-        $controller = new \App\Controller\EventController();
-        $controller->signup();
-
-    } elseif ($requestUri === '/events/publish') {
-        $controller = new \App\Controller\EventController();
-        $controller->publish();
-
-        } elseif (strpos($requestUri, '/events/squads') === 0) {
-        $controller = new \App\Controller\EventSquadController();
-        if ($requestUri === '/events/squads') $controller->index();
-        elseif ($requestUri === '/events/squads/create') $controller->createSquad();
-        elseif ($requestUri === '/events/squads/delete') $controller->deleteSquad();
-        elseif ($requestUri === '/events/squads/member/add') $controller->addMember();
-        elseif ($requestUri === '/events/squads/member/remove') $controller->removeMember();
-        elseif ($requestUri === '/events/squads/member/update') $controller->updateMember();
-        elseif ($requestUri === '/events/squads/list') $controller->renderSquadsList();
-
-    } elseif (strpos($requestUri, '/events/assignments') === 0) {
-        $controller = new \App\Controller\EventAssignmentController();
-        if ($requestUri === '/events/assignments') $controller->index();
-        elseif ($requestUri === '/events/assignments/list') $controller->renderList();
-        elseif ($requestUri === '/events/assignments/assign') $controller->assignVehicle();
-        elseif ($requestUri === '/events/assignments/remove') $controller->removeAssignment();
-
-    } elseif ($requestUri === '/events/create') {
-        $controller = new \App\Controller\EventController();
-        $controller->create();
-
-    } elseif ($requestUri === '/events/store') {
-        $controller = new \App\Controller\EventController();
-        $controller->store();
-
-    } elseif (strpos($requestUri, '/events/edit') === 0) {
-        $controller = new \App\Controller\EventController();
-        $controller->edit();
-        
-    } elseif (strpos($requestUri, '/events/update') === 0) {
-        $controller = new \App\Controller\EventController();
-        $controller->update();
-
-    } elseif ($requestUri === '/events/delete') {
-        $controller = new \App\Controller\EventController();
-        $controller->delete();
-
-    // --- USER PROFILE ---
-    } elseif ($requestUri === '/profile') {
-        $controller = new \App\Controller\ProfileController();
-        $controller->index();
-        
-    } elseif ($requestUri === '/profile/theme') {
-        $controller = new \App\Controller\ProfileController();
-        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-            $controller->updateTheme();
-        } else {
-             http_response_code(405);
-        }
-
-    } elseif ($requestUri === '/profile/credits') {
-        $controller = new \App\Controller\ProfileController();
-        $controller->credits();
-
-    } elseif ($requestUri === '/profile/credits-widget') {
-        $controller = new \App\Controller\ProfileController();
-        $controller->creditsWidget();
-
-    } elseif ($requestUri === '/admin/credits/adjust') {
-        $controller = new \App\Controller\ProfileController();
-        $controller->adminAdjustCredits();
-
-    // --- VEHICLES ---
-    } elseif ($requestUri === '/vehicles') {
-        $service = new \App\Service\UserVehicleService();
-        $auth = new \App\Service\AuthService();
-        $controller = new \App\Controller\VehicleController($service, $auth);
-        $controller->index();
-
-    } elseif (preg_match('#^/vehicles/(\d+)$#', $requestUri, $matches)) {
-        $service = new \App\Service\UserVehicleService();
-        $auth = new \App\Service\AuthService();
-        $controller = new \App\Controller\VehicleController($service, $auth);
-        $controller->view((int)$matches[1]);
-    } elseif ($requestUri === '/vehicles/add') {
-        $service = new \App\Service\UserVehicleService();
-        $auth = new \App\Service\AuthService();
-        $controller = new \App\Controller\VehicleController($service, $auth);
-        $controller->add();
-
-    } elseif ($requestUri === '/vehicles/delete') {
-        $service = new \App\Service\UserVehicleService();
-        $auth = new \App\Service\AuthService();
-        $controller = new \App\Controller\VehicleController($service, $auth);
-        $controller->delete();
-
-    } elseif ($requestUri === '/vehicles/update-loaners') {
-        $service = new \App\Service\UserVehicleService();
-        $auth = new \App\Service\AuthService();
-        $controller = new \App\Controller\VehicleController($service, $auth);
-        $controller->updateLoaners();
-
-    // --- ASSETS ROUTES ---
-    } elseif ($requestUri === '/assets') {
-        $controller = new \App\Controller\AssetController();
-        $controller->index();
-        
-    } elseif ($requestUri === '/assets/add') {
-        $controller = new \App\Controller\AssetController();
-        $controller->add();
-        
-    } elseif ($requestUri === '/assets/transfer') {
-        $controller = new \App\Controller\AssetController();
-        $controller->transfer();
-        
-    } elseif ($requestUri === '/assets/share') {
-        $controller = new \App\Controller\AssetController();
-        $controller->toggleShare();
-
-    } elseif ($requestUri === '/assets/request') {
-        $controller = new \App\Controller\AssetController();
-        $controller->request();
-
-    } elseif ($requestUri === '/assets/history') {
-        $controller = new \App\Controller\AssetController();
-        $controller->history(null);
-
-    } elseif ($requestUri === '/assets/operation') {
-        $controller = new \App\Controller\AssetController();
-        $controller->operation(null);
-
-    } elseif ($requestUri === '/assets/edit') {
-        $controller = new \App\Controller\AssetController();
-        $controller->edit();
-
-    } elseif ($requestUri === '/assets/delete') {
-        $controller = new \App\Controller\AssetController();
-        $controller->delete();
-
-    } elseif (preg_match('#^/assets/(storekeeper|banker|captain|merchant)/operation$#', $requestUri, $matches)) {
-        $controller = new \App\Controller\AssetController();
-        $controller->operation($matches[1]);
-
-    } elseif (preg_match('#^/assets/(storekeeper|banker|captain|merchant)/history$#', $requestUri, $matches)) {
-        $controller = new \App\Controller\AssetController();
-        $controller->history($matches[1]);
-
-    } elseif ($requestUri === '/assets/donate') {
-        $controller = new \App\Controller\AssetController();
-        $controller->donate();
-
-    } elseif ($requestUri === '/assets/use-in-event') {
-        $controller = new \App\Controller\AssetController();
-        $controller->useInEvent();
-
-    } elseif ($requestUri === '/assets/admin') {
-        $controller = new \App\Controller\AssetController();
-        $controller->adminView();
-
-    } elseif ($requestUri === '/assets/admin/operation') {
-        $controller = new \App\Controller\AssetController();
-        $controller->operation('admin');
-
-    } elseif ($requestUri === '/assets/admin/history') {
-        $controller = new \App\Controller\AssetController();
-        $controller->history('admin');
-
-    } elseif ($requestUri === '/assets/shared') {
-        $controller = new \App\Controller\AssetController();
-        $controller->shared();
-
-    } elseif ($requestUri === '/assets/org') {
-        $controller = new \App\Controller\AssetController();
-        $controller->orgView();
-
-    } elseif ($requestUri === '/assets/price') {
-        $controller = new \App\Controller\AssetController();
-        $controller->priceEdit();
-
-    } elseif ($requestUri === '/assets/purchase') {
-        $controller = new \App\Controller\AssetController();
-        $controller->purchase();
-
-    } elseif ($requestUri === '/assets/use-in-event') {
-        $controller = new \App\Controller\AssetController();
-        $controller->useInEvent();
-
-    } elseif (preg_match('#^/assets/(storekeeper|banker|captain|merchant)$#', $requestUri, $matches)) {
-        $controller = new \App\Controller\AssetController();
-        $controller->roleView($matches[1]);
-
-    // --- BANK ROUTES ---
-    } elseif ($requestUri === '/bank') {
-        $controller = new \App\Controller\BankController();
-        $controller->index();
-        
-    } elseif ($requestUri === '/bank/admin') {
-        $controller = new \App\Controller\BankController();
-        $controller->admin();
-        
-    } elseif ($requestUri === '/bank/admin/manage-funds') {
-        $controller = new \App\Controller\BankController();
-        $controller->adminAddFunds();
-        
-    } elseif ($requestUri === '/bank/admin/manage-funds/submit') {
-        $controller = new \App\Controller\BankController();
-        $controller->adminAddFundsSubmit();
-
-    } elseif ($requestUri === '/bank/donate') {
-        $controller = new \App\Controller\BankController();
-        $controller->donate();
-
-    } elseif ($requestUri === '/bank/events') {
-        $controller = new \App\Controller\BankController();
-        $controller->events();
-
-    } elseif ($requestUri === '/bank/events/submit') {
-        $controller = new \App\Controller\BankController();
-        $controller->createEventMovement();
-    
-    } elseif ($requestUri === '/bank/donate/submit') {
-        $controller = new \App\Controller\BankController();
-        $controller->createDonation();
-    
-    } elseif ($requestUri === '/bank/banker') {
-        $controller = new \App\Controller\BankController();
-        $controller->banker();
-
-    } elseif ($requestUri === '/bank/banker/approvals') {
-        $controller = new \App\Controller\BankController();
-        $controller->bankerApprovals();
-
-    } elseif ($requestUri === '/bank/banker/transfer') {
-        $controller = new \App\Controller\BankController();
-        $controller->bankerTransfer();
-
-    } elseif ($requestUri === '/bank/banker/expense') {
-        $controller = new \App\Controller\BankController();
-        $controller->bankerExpense();
-
-    } elseif ($requestUri === '/bank/captain') {
-        $controller = new \App\Controller\BankController();
-        $controller->captain();
-
-    } elseif ($requestUri === '/bank/captain/expense') {
-        $controller = new \App\Controller\BankController();
-        $controller->captainExpense();
-
-    } elseif ($requestUri === '/bank/expense') { // Endpoint generico per expenses (usato da banker e captain)
-        $controller = new \App\Controller\BankController();
-        $controller->expenseSubmit();
-
-    } elseif ($requestUri === '/bank/merchant') {
-        $controller = new \App\Controller\BankController();
-        $controller->merchant();
-
-    } elseif ($requestUri === '/bank/merchant/transfer') {
-        $controller = new \App\Controller\BankController();
-        $controller->merchantTransfer();
-
-    } elseif ($requestUri === '/bank/transaction/manage') { // Endpoint generico per gestione operazione (usato da admin per tutte le operazioni, e banker/captain per proprie operazioni)
-        $controller = new \App\Controller\BankController();
-        $controller->manageTransaction();
-
-    } elseif ($requestUri === '/bank/transfer') { // Endpoint generico per trasferimenti (usato da banker e merchant)
-        $controller = new \App\Controller\BankController();
-        $controller->transferFunds();
-
-    } elseif ($requestUri === '/bank/calculate-event-payment') {
-        $controller = new \App\Controller\BankController();
-        $controller->calculateEventPayment();
-
-    } elseif ($requestUri === '/bank/create-event-payment') {
-        $controller = new \App\Controller\BankController();
-        $controller->createEventPayment();
-
-    } elseif ($requestUri === '/bank/banker/salary-payment') {
-        $controller = new \App\Controller\BankController();
-        $controller->salaryPayment();
-
-    } elseif ($requestUri === '/bank/banker/salary-payment/create') {
-        $controller = new \App\Controller\BankController();
-        $controller->createSalaryPayment();
-
-    } elseif ($requestUri === '/bank/salary-payment') {
-        /** @deprecated Use /bank/banker/salary-payment instead. Remove after 2026-09. */
-        header('Location: /bank/banker/salary-payment', true, 301);
+$requestMethod = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+
+// --- HTTP Method Guard: centralizziamo le rotte POST-only ---
+// Se una rotta state-changing riceve GET (o altro), rispondiamo 405 Method Not Allowed.
+// Le rotte dinamiche (con parametri regex) sono elencate con il loro prefisso.
+$postOnlyRoutes = [
+    // Auth
+    '/login/password',
+    // Admin settings
+    '/admin/settings/update',
+    '/admin/bank/update',
+    '/admin/theme/save',
+    '/admin/roles/update',
+    '/admin/homepage/update',
+    '/admin/uex/sync',
+    '/admin/events/save',
+    '/admin/events/delete',
+    '/admin/events/save-voice-channels',
+    '/admin/credits/adjust',
+    '/admin/loadouts/save',
+    // Events
+    '/events/signup',
+    '/events/publish',
+    '/events/store',
+    '/events/delete',
+    '/events/squads/create',
+    '/events/squads/delete',
+    '/events/squads/member/add',
+    '/events/squads/member/remove',
+    '/events/squads/member/update',
+    '/events/assignments/assign',
+    '/events/assignments/remove',
+    // Profile
+    '/profile/theme',
+    // Vehicles
+    '/vehicles/add',
+    '/vehicles/delete',
+    '/vehicles/update-loaners',
+    // Assets (state-changing — POST-only endpoints, no GET form-render)
+    '/assets/share',
+    // Bank (state-changing submit endpoints)
+    '/bank/admin/manage-funds/submit',
+    '/bank/events/submit',
+    '/bank/donate/submit',
+    '/bank/expense',
+    '/bank/transaction/manage',
+    '/bank/transfer',
+    '/bank/create-event-payment',
+    '/bank/banker/salary-payment/create',
+    // Operations
+    '/operation/manage',
+    // API Notifications (state-changing)
+    '/api/notifications/subscribe',
+    '/api/notifications/mark-read',
+    '/api/notifications/mark-all-read',
+];
+
+// Rotte POST-only dinamiche (regex => true). Controllate con preg_match.
+$postOnlyPatterns = [
+    '#^/admin/loadouts/([0-9]+)/delete$#',
+];
+
+if ($requestMethod !== 'POST') {
+    if (in_array($requestUri, $postOnlyRoutes, true)) {
+        http_response_code(405);
+        header('Allow: POST');
+        echo '405 Method Not Allowed';
         exit;
-
-    } elseif ($requestUri === '/bank/salary-payment/create') {
-        /** @deprecated Use /bank/banker/salary-payment/create instead. Remove after 2026-09. */
-        header('Location: /bank/banker/salary-payment/create', true, 301);
-        exit;
-    
-    // --- SHOW OPERATION ---
-    } elseif ($requestUri === '/bank/operation') {
-        $controller = new \App\Controller\BankController();
-        $controller->operation();
-
-    } elseif (preg_match('#^/bank/(admin|banker|captain|merchant)/operation$#', $requestUri, $matches)) {
-        $controller = new \App\Controller\BankController();
-        $controller->operation($matches[1]);
-
-    } elseif ($requestUri === '/operation') {
-        $controller = new \App\Controller\OperationController();
-        $controller->show();
-
-    } elseif ($requestUri === '/operation/manage') {
-        $controller = new \App\Controller\OperationController();
-        $controller->manage();
-
-    // --- LOADOUTS FPS ---
-    } elseif ($requestUri === '/loadouts') {
-        $controller = new \App\Controller\LoadoutFpsController();
-        $controller->index();
-
-    // --- ADMIN LOADOUTS FPS ---
-    } elseif ($requestUri === '/admin/loadouts/create') {
-        $controller = new \App\Controller\AdminLoadoutFpsController();
-        $controller->create();
-        
-    } elseif (preg_match('#^/admin/loadouts/([0-9]+)/edit$#', $requestUri, $matches)) {
-        $controller = new \App\Controller\AdminLoadoutFpsController();
-        $controller->edit((int)$matches[1]);
-        
-    } elseif ($requestUri === '/admin/loadouts/save') {
-        $controller = new \App\Controller\AdminLoadoutFpsController();
-        $controller->save();
-        
-    } elseif (preg_match('#^/admin/loadouts/([0-9]+)/delete$#', $requestUri, $matches)) {
-        $controller = new \App\Controller\AdminLoadoutFpsController();
-        $controller->delete((int)$matches[1]);
-        
-    // --- MEMBERS ---
-    } elseif ($requestUri === '/members') {
-        $controller = new \App\Controller\UserController();
-        $controller->index();
-
-    } elseif ($requestUri === '/members/list') {
-        $controller = new \App\Controller\UserController();
-        $controller->renderList();
-
-    } else {
-        http_response_code(404);
-        echo "404 Not Found";
     }
+    foreach ($postOnlyPatterns as $pattern) {
+        if (preg_match($pattern, $requestUri)) {
+            http_response_code(405);
+            header('Allow: POST');
+            echo '405 Method Not Allowed';
+            exit;
+        }
+    }
+}
+
+// --- DI Container ---
+$container = new \App\Core\Container();
+
+// Service registrations (singletons — shared within a single request)
+// The lazy getters in AssetService/OperationService prevent circular dependency
+// by only instantiating on first use.
+$container->set(\App\Service\TransactionService::class, fn($c) => new \App\Service\TransactionService());
+$container->set(\App\Service\UserService::class, fn($c) => new \App\Service\UserService());
+$container->set(\App\Service\CreditService::class, fn($c) => new \App\Service\CreditService());
+$container->set(\App\Service\AssetService::class, fn($c) => new \App\Service\AssetService(
+    $c->get(\App\Service\CreditService::class)
+));
+$container->set(\App\Service\OperationService::class, fn($c) => new \App\Service\OperationService(
+    $c->get(\App\Service\TransactionService::class),
+    $c->get(\App\Service\UserService::class),
+    $c->get(\App\Service\AssetService::class),
+    $c->get(\App\Service\CreditService::class)
+));
+$container->set(\App\Service\EventService::class, fn($c) => new \App\Service\EventService());
+$container->set(\App\Service\AuthService::class, fn($c) => new \App\Service\AuthService());
+$container->set(\App\Service\SystemSettingService::class, fn($c) => new \App\Service\SystemSettingService());
+$container->set(\App\Service\BackupService::class, fn($c) => new \App\Service\BackupService());
+$container->set(\App\Service\WipeService::class, fn($c) => new \App\Service\WipeService(
+    $c->get(\App\Service\BackupService::class),
+    $c->get(\App\Service\CreditService::class)
+));
+
+// VehicleController needs constructor DI (the only controller with DI for now)
+$container->set(\App\Controller\VehicleController::class, fn($c) => new \App\Controller\VehicleController(
+    new \App\Service\UserVehicleService(),
+    $c->get(\App\Service\AuthService::class)
+), false); // false = not shared (new instance per request)
+
+// AdminWipeController needs constructor DI for WipeService + BackupService + SystemSettingService
+$container->set(\App\Controller\AdminWipeController::class, fn($c) => new \App\Controller\AdminWipeController(
+    $c->get(\App\Service\WipeService::class),
+    $c->get(\App\Service\BackupService::class),
+    $c->get(\App\Service\SystemSettingService::class)
+), false); // false = not shared (new instance per request)
+
+// --- Route Table ---
+// Each route: 'METHOD /path' => [Controller::class, 'method', $paramExtract]
+// For static routes, $paramExtract is null.
+// For dynamic routes, it's a closure that receives $matches and returns array of args.
+// Routes are grouped by domain for readability.
+
+$routes = [
+    // --- HOME ---
+    'GET /'              => [\App\Controller\HomeController::class, 'index'],
+    'GET /index.php'     => [\App\Controller\HomeController::class, 'index'],
+
+    // --- AUTH ---
+    'GET /login'         => [\App\Controller\AuthController::class, 'showLoginForm'],
+    'GET /login/oauth'   => [\App\Controller\AuthController::class, 'login'],
+    'POST /login/password' => [\App\Controller\AuthController::class, 'processPasswordLogin'],
+    'GET /callback'      => [\App\Controller\AuthController::class, 'callback'],
+    'GET /logout'        => [\App\Controller\AuthController::class, 'logout'],
+
+    // --- ADMIN ---
+    'GET /admin'                  => [\App\Controller\AdminController::class, 'index'],
+    'GET /admin/settings'         => [\App\Controller\AdminController::class, 'settings'],
+    'POST /admin/settings/update' => [\App\Controller\AdminController::class, 'updateSettings'],
+    'GET /admin/bank'             => [\App\Controller\AdminController::class, 'bankSettings'],
+    'POST /admin/bank/update'     => [\App\Controller\AdminController::class, 'updateBankSettings'],
+    'GET /admin/theme'            => [\App\Controller\AdminController::class, 'siteTheme'],
+    'POST /admin/theme/save'      => [\App\Controller\AdminController::class, 'saveSiteTheme'],
+    'GET /admin/roles'            => [\App\Controller\AdminController::class, 'rolesConfig'],
+    'POST /admin/roles/update'    => [\App\Controller\AdminController::class, 'updateRole'],
+    'GET /admin/homepage'         => [\App\Controller\AdminController::class, 'homepageConfig'],
+    'POST /admin/homepage/update' => [\App\Controller\AdminController::class, 'updateHomepageConfig'],
+    'GET /admin/logs'             => [\App\Controller\AdminController::class, 'logs'],
+
+    // --- ADMIN: UEX ---
+    'GET /admin/uex'      => [\App\Controller\UexAdminController::class, 'index'],
+    'POST /admin/uex/sync' => [\App\Controller\UexAdminController::class, 'sync'],
+
+    // --- ADMIN: EVENTS ---
+    'GET /admin/events'                   => [\App\Controller\AdminEventController::class, 'index'],
+    'POST /admin/events/save'             => [\App\Controller\AdminEventController::class, 'save'],
+    'POST /admin/events/delete'           => [\App\Controller\AdminEventController::class, 'delete'],
+    'POST /admin/events/save-voice-channels' => [\App\Controller\AdminEventController::class, 'saveVoiceChannels'],
+
+    // --- ADMIN: CREDITS ---
+    'GET /admin/credits/adjust'  => [\App\Controller\ProfileController::class, 'adminAdjustCredits'],
+    'POST /admin/credits/adjust' => [\App\Controller\ProfileController::class, 'adminAdjustCredits'],
+
+    // --- ADMIN: WIPE & PERIODIC CLOSE ---
+    'GET /admin/wipe'                  => [\App\Controller\AdminWipeController::class, 'index'],
+    'GET /admin/wipe/preview'          => [\App\Controller\AdminWipeController::class, 'preview'],
+    'POST /admin/wipe/execute'          => [\App\Controller\AdminWipeController::class, 'execute'],
+    'GET /admin/wipe/backups'          => [\App\Controller\AdminWipeController::class, 'backups'],
+    'GET /admin/wipe/backups/view'     => [\App\Controller\AdminWipeController::class, 'backupView'],
+    'GET /admin/wipe/backups/browse'   => [\App\Controller\AdminWipeController::class, 'browseArchive'],
+    'POST /admin/wipe/schedule'         => [\App\Controller\AdminWipeController::class, 'updateSchedule'],
+
+    // --- API: BOT (no CSRF, IP/secret auth) ---
+    'POST /api/bot/sync-roles'      => [\App\Controller\Api\BotController::class, 'syncRoles'],
+    'GET /api/bot/config'           => [\App\Controller\Api\BotController::class, 'getConfig'],
+    'POST /api/bot/register'        => [\App\Controller\Api\BotController::class, 'register'],
+    'POST /api/bot/reset-password'  => [\App\Controller\Api\BotController::class, 'resetPassword'],
+    'POST /api/bot/user'            => [\App\Controller\Api\BotController::class, 'updateUser'],
+    // Bot-secured endpoints (requireBotSecret called inline in route)
+    'GET /api/bot/event-channels'   => [\App\Controller\Api\EventApiController::class, 'getChannels'],
+    'POST /api/bot/event-channels'  => [\App\Controller\Api\EventApiController::class, 'getChannels'],
+    'POST /api/bot/event-signup'    => [\App\Controller\Api\EventApiController::class, 'saveSubscription'],
+    'POST /api/bot/presence'        => [\App\Controller\Api\EventApiController::class, 'markPresence'],
+
+    // --- API: NOTIFICATIONS ---
+    'POST /api/notifications/subscribe'   => [\App\Controller\Api\NotificationController::class, 'subscribe'],
+    'GET /api/notifications'              => [\App\Controller\Api\NotificationController::class, 'getLatest'],
+    'POST /api/notifications/mark-read'   => [\App\Controller\Api\NotificationController::class, 'markRead'],
+    'POST /api/notifications/mark-all-read' => [\App\Controller\Api\NotificationController::class, 'markAllRead'],
+
+    // --- API: CHANNELS ---
+    'GET /api/channels' => [\App\Controller\Api\EventApiController::class, 'getDiscordChannels'],
+
+    // --- EVENTS ---
+    'GET /events'        => [\App\Controller\EventController::class, 'index'],
+    'GET /events/show'   => [\App\Controller\EventController::class, 'show'],
+    'POST /events/signup' => [\App\Controller\EventController::class, 'signup'],
+    'POST /events/publish' => [\App\Controller\EventController::class, 'publish'],
+    'GET /events/create' => [\App\Controller\EventController::class, 'create'],
+    'POST /events/store' => [\App\Controller\EventController::class, 'store'],
+    'GET /events/edit'   => [\App\Controller\EventController::class, 'edit'],
+    'POST /events/update' => [\App\Controller\EventController::class, 'update'],
+    'POST /events/delete' => [\App\Controller\EventController::class, 'delete'],
+
+    // --- EVENTS: SQUADS ---
+    'GET /events/squads'              => [\App\Controller\EventSquadController::class, 'index'],
+    'POST /events/squads/create'      => [\App\Controller\EventSquadController::class, 'createSquad'],
+    'POST /events/squads/delete'      => [\App\Controller\EventSquadController::class, 'deleteSquad'],
+    'POST /events/squads/member/add'    => [\App\Controller\EventSquadController::class, 'addMember'],
+    'POST /events/squads/member/remove' => [\App\Controller\EventSquadController::class, 'removeMember'],
+    'POST /events/squads/member/update' => [\App\Controller\EventSquadController::class, 'updateMember'],
+    'GET /events/squads/list'         => [\App\Controller\EventSquadController::class, 'renderSquadsList'],
+
+    // --- EVENTS: ASSIGNMENTS ---
+    'GET /events/assignments'         => [\App\Controller\EventAssignmentController::class, 'index'],
+    'GET /events/assignments/list'    => [\App\Controller\EventAssignmentController::class, 'renderList'],
+    'POST /events/assignments/assign'   => [\App\Controller\EventAssignmentController::class, 'assignVehicle'],
+    'POST /events/assignments/remove'   => [\App\Controller\EventAssignmentController::class, 'removeAssignment'],
+
+    // --- PROFILE ---
+    'GET /profile'             => [\App\Controller\ProfileController::class, 'index'],
+    'POST /profile/theme'      => [\App\Controller\ProfileController::class, 'updateTheme'],
+    'GET /profile/credits'     => [\App\Controller\ProfileController::class, 'credits'],
+    'GET /profile/credits-widget' => [\App\Controller\ProfileController::class, 'creditsWidget'],
+
+    // --- VEHICLES (DI controller) ---
+    'GET /vehicles'                 => [\App\Controller\VehicleController::class, 'index'],
+    'POST /vehicles/add'            => [\App\Controller\VehicleController::class, 'add'],
+    'POST /vehicles/delete'         => [\App\Controller\VehicleController::class, 'delete'],
+    'POST /vehicles/update-loaners' => [\App\Controller\VehicleController::class, 'updateLoaners'],
+
+    // --- ASSETS ---
+    'GET /assets'               => [\App\Controller\AssetController::class, 'index'],
+    'GET /assets/add'           => [\App\Controller\AssetController::class, 'add'],
+    'POST /assets/add'          => [\App\Controller\AssetController::class, 'add'],
+    'GET /assets/transfer'      => [\App\Controller\AssetController::class, 'transfer'],
+    'POST /assets/transfer'     => [\App\Controller\AssetController::class, 'transfer'],
+    'POST /assets/share'        => [\App\Controller\AssetController::class, 'toggleShare'],
+    'GET /assets/request'       => [\App\Controller\AssetController::class, 'request'],
+    'POST /assets/request'      => [\App\Controller\AssetController::class, 'request'],
+    'GET /assets/history'       => [\App\Controller\AssetController::class, 'history'],
+    'GET /assets/operation'     => [\App\Controller\AssetController::class, 'operation'],
+    'GET /assets/edit'          => [\App\Controller\AssetController::class, 'edit'],
+    'POST /assets/edit'         => [\App\Controller\AssetController::class, 'edit'],
+    'GET /assets/delete'        => [\App\Controller\AssetController::class, 'delete'],
+    'POST /assets/delete'       => [\App\Controller\AssetController::class, 'delete'],
+    'POST /assets/delete-log'   => [\App\Controller\AssetController::class, 'deleteLog'],
+    'GET /assets/donate'        => [\App\Controller\AssetController::class, 'donate'],
+    'POST /assets/donate'       => [\App\Controller\AssetController::class, 'donate'],
+    'GET /assets/use-in-event'  => [\App\Controller\AssetController::class, 'useInEvent'],
+    'POST /assets/use-in-event' => [\App\Controller\AssetController::class, 'useInEvent'],
+    'GET /assets/admin'         => [\App\Controller\AssetController::class, 'adminView'],
+    'GET /assets/shared'        => [\App\Controller\AssetController::class, 'shared'],
+    'GET /assets/org'           => [\App\Controller\AssetController::class, 'orgView'],
+    'GET /assets/price'         => [\App\Controller\AssetController::class, 'priceEdit'],
+    'POST /assets/price'        => [\App\Controller\AssetController::class, 'priceEdit'],
+    'GET /assets/purchase'      => [\App\Controller\AssetController::class, 'purchase'],
+    'POST /assets/purchase'     => [\App\Controller\AssetController::class, 'purchase'],
+
+    // --- BANK ---
+    'GET /bank'                           => [\App\Controller\BankController::class, 'index'],
+    'GET /bank/admin'                     => [\App\Controller\BankController::class, 'admin'],
+    'GET /bank/admin/manage-funds'        => [\App\Controller\BankController::class, 'adminAddFunds'],
+    'POST /bank/admin/manage-funds/submit' => [\App\Controller\BankController::class, 'adminAddFundsSubmit'],
+    'GET /bank/donate'                    => [\App\Controller\BankController::class, 'donate'],
+    'GET /bank/events'                    => [\App\Controller\BankController::class, 'events'],
+    'POST /bank/events/submit'            => [\App\Controller\BankController::class, 'createEventMovement'],
+    'POST /bank/donate/submit'            => [\App\Controller\BankController::class, 'createDonation'],
+    'GET /bank/banker'                    => [\App\Controller\BankController::class, 'banker'],
+    'GET /bank/banker/approvals'          => [\App\Controller\BankController::class, 'bankerApprovals'],
+    'GET /bank/banker/transfer'           => [\App\Controller\BankController::class, 'bankerTransfer'],
+    'GET /bank/banker/expense'            => [\App\Controller\BankController::class, 'bankerExpense'],
+    'GET /bank/captain'                   => [\App\Controller\BankController::class, 'captain'],
+    'GET /bank/captain/expense'           => [\App\Controller\BankController::class, 'captainExpense'],
+    'POST /bank/expense'                  => [\App\Controller\BankController::class, 'expenseSubmit'],
+    'GET /bank/merchant'                  => [\App\Controller\BankController::class, 'merchant'],
+    'GET /bank/merchant/transfer'         => [\App\Controller\BankController::class, 'merchantTransfer'],
+    'POST /bank/transaction/manage'       => [\App\Controller\BankController::class, 'manageTransaction'],
+    'POST /bank/transfer'                 => [\App\Controller\BankController::class, 'transferFunds'],
+    'GET /bank/calculate-event-payment'  => [\App\Controller\BankController::class, 'calculateEventPayment'],
+    'POST /bank/create-event-payment'     => [\App\Controller\BankController::class, 'createEventPayment'],
+    'GET /bank/banker/salary-payment'     => [\App\Controller\BankController::class, 'salaryPayment'],
+    'POST /bank/banker/salary-payment/create' => [\App\Controller\BankController::class, 'createSalaryPayment'],
+    'GET /bank/operation'                 => [\App\Controller\BankController::class, 'operation'],
+
+    // --- OPERATIONS ---
+    'GET /operation'          => [\App\Controller\OperationController::class, 'show'],
+    'POST /operation/manage'  => [\App\Controller\OperationController::class, 'manage'],
+
+    // --- LOADOUTS ---
+    'GET /loadouts'              => [\App\Controller\LoadoutFpsController::class, 'index'],
+    'GET /admin/loadouts/create' => [\App\Controller\AdminLoadoutFpsController::class, 'create'],
+    'POST /admin/loadouts/save'  => [\App\Controller\AdminLoadoutFpsController::class, 'save'],
+
+    // --- MEMBERS ---
+    'GET /members'      => [\App\Controller\UserController::class, 'index'],
+    'GET /members/list' => [\App\Controller\UserController::class, 'renderList'],
+];
+
+// Dynamic routes (regex-based): pattern => [Controller::class, 'method', paramMapClosure]
+$dynamicRoutes = [
+    // Vehicles: /vehicles/{id}
+    '#^GET /vehicles/(\d+)$#' => [
+        \App\Controller\VehicleController::class, 'view',
+        fn($m) => [(int)$m[1]],
+    ],
+    // Admin loadouts: /admin/loadouts/{id}/edit
+    '#^GET /admin/loadouts/([0-9]+)/edit$#' => [
+        \App\Controller\AdminLoadoutFpsController::class, 'edit',
+        fn($m) => [(int)$m[1]],
+    ],
+    // Admin loadouts: /admin/loadouts/{id}/delete
+    '#^POST /admin/loadouts/([0-9]+)/delete$#' => [
+        \App\Controller\AdminLoadoutFpsController::class, 'delete',
+        fn($m) => [(int)$m[1]],
+    ],
+    // Assets role views: /assets/{storekeeper|banker|captain|merchant}
+    '#^GET /assets/(storekeeper|banker|captain|merchant)$#' => [
+        \App\Controller\AssetController::class, 'roleView',
+        fn($m) => [$m[1]],
+    ],
+    // Assets role operation: /assets/{role}/operation
+    '#^GET /assets/(storekeeper|banker|captain|merchant)/operation$#' => [
+        \App\Controller\AssetController::class, 'operation',
+        fn($m) => [$m[1]],
+    ],
+    // Assets role history: /assets/{role}/history
+    '#^GET /assets/(storekeeper|banker|captain|merchant)/history$#' => [
+        \App\Controller\AssetController::class, 'history',
+        fn($m) => [$m[1]],
+    ],
+    // Assets admin operation/history — pass 'admin' explicitly so the
+    // navigation context is preserved (links stay under /assets/admin/*).
+    // Without this, history() derives roleContext from the asset owner and
+    // operation links point to /assets/{ownerRole}/operation instead of
+    // /assets/admin/operation.
+    '#^GET /assets/admin/operation$#' => [
+        \App\Controller\AssetController::class, 'operation',
+        fn($m) => ['admin'],
+    ],
+    '#^GET /assets/admin/history$#' => [
+        \App\Controller\AssetController::class, 'history',
+        fn($m) => ['admin'],
+    ],
+    // Bank role operation: /bank/{admin|banker|captain|merchant}/operation
+    '#^GET /bank/(admin|banker|captain|merchant)/operation$#' => [
+        \App\Controller\BankController::class, 'operation',
+        fn($m) => [$m[1]],
+    ],
+];
+
+// Deprecated routes (301 redirect)
+$deprecatedRoutes = [
+    'GET /bank/salary-payment'         => '/bank/banker/salary-payment',
+    'GET /bank/salary-payment/create'  => '/bank/banker/salary-payment/create',
+];
+
+// --- Route Dispatcher ---
+$routeKey = $requestMethod . ' ' . $requestUri;
+
+try {
+    // 1. Check deprecated routes first
+    if (isset($deprecatedRoutes[$routeKey])) {
+        header('Location: ' . $deprecatedRoutes[$routeKey], true, 301);
+        exit;
+    }
+
+    // 2. Check static route table
+    if (isset($routes[$routeKey])) {
+        [$controllerClass, $method] = $routes[$routeKey];
+        
+        // Special pre-dispatch hooks
+        if (str_starts_with($requestUri, '/api/bot/event-')) {
+            \App\Core\AppMiddleware::requireBotSecret();
+        }
+        
+        // Resolve controller via container (or direct instantiation)
+        if ($container->has($controllerClass)) {
+            $controller = $container->get($controllerClass);
+        } else {
+            $controller = new $controllerClass();
+        }
+        $controller->$method();
+        exit;
+    }
+
+    // 3. Check dynamic routes (regex)
+    foreach ($dynamicRoutes as $pattern => $routeInfo) {
+        if (preg_match($pattern, $routeKey, $matches)) {
+            [$controllerClass, $method, $paramMap] = $routeInfo;
+            $args = $paramMap($matches);
+            
+            if ($container->has($controllerClass)) {
+                $controller = $container->get($controllerClass);
+            } else {
+                $controller = new $controllerClass();
+            }
+            $controller->$method(...$args);
+            exit;
+        }
+    }
+
+    // 4. Fallback: check if route exists without method prefix (for backward compat
+    //    with routes that used strpos matching, e.g. /callback, /events/edit?id=X)
+    //    These are already in the static table with GET, so this is mainly a safety net.
+    
+    // 5. 404 Not Found
+    http_response_code(404);
+    echo "404 Not Found";
 
 } catch (Exception $e) {
     echo "Error: " . $e->getMessage();

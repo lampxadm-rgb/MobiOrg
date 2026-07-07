@@ -6,7 +6,7 @@
 /** @var bool $isAdminView */
 /** @var array $eventBreakdown */
 /** @var float $totalEventCredits */
-/** @var float $totalDonationCredits */
+/** @var float $totalLedgerEarned */
 /** @var float $totalSpent */
 use App\Enum\CreditSourceType;
 use App\Enum\CreditStatus;
@@ -126,9 +126,9 @@ use App\Enum\CreditStatus;
                         <div class="col-md-3 col-6">
                             <div class="card text-center h-100">
                                 <div class="card-body py-3">
-                                    <p class="text-muted mb-1 small"><?= trans('credits.total_donation_credits') ?></p>
+                                    <p class="text-muted mb-1 small"><?= trans('credits.total_ledger_earned') ?></p>
                                     <div class="h5 fw-bold text-success">
-                                        <?= number_format($totalDonationCredits, 2, ',', '.') ?>
+                                        <?= number_format($totalLedgerEarned, 2, ',', '.') ?>
                                     </div>
                                 </div>
                             </div>
@@ -181,6 +181,7 @@ use App\Enum\CreditStatus;
                                         <th scope="col" class="text-end"><?= trans('credits.amount') ?></th>
                                         <th scope="col"><?= trans('credits.status') ?></th>
                                         <th scope="col"><?= trans('credits.note') ?></th>
+                                        <th scope="col"><?= trans('credits.operation') ?></th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -206,6 +207,18 @@ use App\Enum\CreditStatus;
                                                 </span>
                                             </td>
                                             <td><?= htmlspecialchars($credit->note ?? '—') ?></td>
+                                            <td>
+                                                <?php if (!empty($credit->operation_id) && $credit->operation_id > 0): ?>
+                                                    <a href="/operation?id=<?= (int)$credit->operation_id ?>"
+                                                       class="text-decoration-none small"
+                                                       title="<?= trans('credits.operation') ?> #<?= (int)$credit->operation_id ?>">
+                                                        #<?= (int)$credit->operation_id ?>
+                                                        <i class="bi bi-box-arrow-up-right ms-1"></i>
+                                                    </a>
+                                                <?php else: ?>
+                                                    —
+                                                <?php endif; ?>
+                                            </td>
                                         </tr>
                                     <?php endforeach; ?>
                                 </tbody>

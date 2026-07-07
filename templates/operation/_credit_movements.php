@@ -3,12 +3,28 @@
  * @var \App\Model\Operation $operation
  * @var array<int, \App\Model\UserCredit> $creditMovements
  * @var array $permissions
+ * @var string $backUrl
+ * @var string $currentUri
+ * @var bool $isAdmin
  */
 
 use App\Enum\CreditSourceType;
 use App\Enum\CreditStatus;
+use App\Enum\SystemRole;
 
 $creditMovements = $creditMovements ?? [];
+$isAdmin = $isAdmin ?? false;
+
+// Derive view context from URL (null = personal, 'admin' = admin, etc.)
+$viewContext = null;
+$currentPath = $_SERVER['REQUEST_URI'] ?? '';
+if (preg_match('#^/bank/(admin|banker|captain|merchant)/operation#', $currentPath, $roleMatch)) {
+    $viewContext = $roleMatch[1];
+} elseif (preg_match('#^/assets/(admin|banker|captain|merchant|storekeeper)/#', $currentPath, $assetMatch)) {
+    $viewContext = $assetMatch[1];
+}
+
+$showAdminDeleteCol = ($viewContext === SystemRole::ADMIN->value) && $isAdmin;
 ?>
 <div class="card shadow-sm border-0 mb-4">
     <div class="card-header">
@@ -25,12 +41,15 @@ $creditMovements = $creditMovements ?? [];
                         <th><?= trans('operations.credit_credits') ?></th>
                         <th><?= trans('common.status') ?></th>
                         <th><?= trans('common.notes') ?></th>
+                        <?php if ($showAdminDeleteCol): ?>
+                            <th class="text-end"><?= trans('common.actions') ?></th>
+                        <?php endif; ?>
                     </tr>
                 </thead>
                 <tbody>
                     <?php if (empty($creditMovements)): ?>
                         <tr>
-                            <td colspan="6" class="text-center py-3"><?= trans('credits.no_history') ?></td>
+                            <td colspan="<?= $showAdminDeleteCol ? '7' : '6' ?>" class="text-center py-3"><?= trans('credits.no_history') ?></td>
                         </tr>
                     <?php else: ?>
                         <?php foreach ($creditMovements as $credit): ?>
@@ -63,6 +82,22 @@ $creditMovements = $creditMovements ?? [];
                                     </span>
                                 </td>
                                 <td class="small"><?= htmlspecialchars($credit->note ?? '') ?></td>
+                                <?php if ($showAdminDeleteCol): ?>
+                                    <td class="text-end">
+                                        <form method="post" action="/operation/manage" class="d-inline">
+                                            <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                            <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                            <input type="hidden" name="credit_id" value="<?= (int)$credit->id ?>">
+                                            <input type="hidden" name="action" value="delete_credit">
+                                            <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                                            <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                                            <button type="submit" class="btn btn-sm btn-outline-danger"
+                                                data-confirm="<?= trans('operations.delete_record_warning') ?>" data-confirm-btn-class="btn-danger" data-confirm-btn-text="<?= trans('operations.delete_record') ?>" data-confirm-title="<?= trans('operations.confirm_delete_record') ?>">
+                                                <i class="bi bi-trash me-1"></i><?= trans('operations.delete_record') ?>
+                                            </button>
+                                        </form>
+                                    </td>
+                                <?php endif; ?>
                             </tr>
                         <?php endforeach; ?>
                     <?php endif; ?>

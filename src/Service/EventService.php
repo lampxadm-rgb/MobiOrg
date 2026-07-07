@@ -12,12 +12,10 @@ use PDO;
 class EventService
 {
     private PDO $db;
-    private CreditService $creditService;
 
-    public function __construct(?CreditService $creditService = null)
+    public function __construct()
     {
         $this->db = Database::getInstance()->getConnection();
-        $this->creditService = $creditService ?? new CreditService();
     }
 
     /**
@@ -651,6 +649,51 @@ class EventService
         return $stmt->fetchAll(\PDO::FETCH_ASSOC);
     }
 
+    /**
+     * Prepare event data from raw POST input.
+     * Centralizes:
+     * - end_time calculation from start_time + duration (hours)
+     * - location parsing from composite "type|id" format
+     * - image blob decoding from Cropper.js base64 data
+     *
+     * Used by EventController::store() and EventController::update().
+     *
+     * @param array $data  Raw $_POST data (will be modified in-place)
+     * @return array  Prepared data with end_time, location_type, location_id, image set
+     */
+    public function prepareEventData(array $data): array
+    {
+        // Calculate end_time from duration (hours)
+        $durationHours = (int)($data['duration'] ?? 4);
+        $startTs = strtotime($data['start_time']);
+        $data['end_time'] = date('Y-m-d H:i:s', $startTs + ($durationHours * 3600));
+
+        // Extract location from location_data (format: "<type>|<id>")
+        $data['location_type'] = null;
+        $data['location_id'] = null;
+        if (!empty($data['location_data'])) {
+            $parsedLocation = \App\Enum\LocationType::parseComposite((string)$data['location_data']);
+            if ($parsedLocation !== null) {
+                $data['location_type'] = $parsedLocation['type'];
+                $data['location_id'] = $parsedLocation['id'];
+            }
+        }
+
+        // Image management using Cropper.js (base64 → PostgreSQL hex bytea format)
+        $imageBlob = null;
+        if (!empty($data['cropped_image'])) {
+            $imgParts = explode(',', $data['cropped_image']);
+            if (count($imgParts) > 1) {
+                $rawBytes = base64_decode($imgParts[1]);
+                // PostgreSQL uses hex format (\x...) for bytea strings passed via PDO without explicit bindParam
+                $imageBlob = '\x' . bin2hex($rawBytes);
+            }
+        }
+        $data['image'] = $imageBlob;
+
+        return $data;
+    }
+
     public function createEvent(array $data, int $creatorId): int
     {
         $stmt = $this->db->prepare("
@@ -1021,9 +1064,6 @@ class EventService
 
             $this->db->prepare("UPDATE discord_events SET attendance_checked = 1 WHERE id = ?")->execute([$eventId]);
 
-            // Hook: generate PENDING credit rows for eligible participants
-            $this->generateEventCredits($eventId);
-
             // Fetch fresh event data for the bot
             $parts = $this->getEventParticipants($eventId);
             $stmt_json = $this->db->prepare("SELECT published_assignments_data, published_squads_data, published_useful_vehicle_ids, c.allow_join, c.allow_maybe, c.allow_decline, c.allow_remove FROM discord_events e LEFT JOIN discord_events_category c ON e.category = c.id WHERE e.id = ?");
@@ -1052,76 +1092,6 @@ class EventService
         }
 
         return ['processed' => count($events), 'finalized_events' => $finalized_events];
-    }
-
-    /**
-     * Generate PENDING EVENT_CREDIT rows for all eligible participants of a finalized event.
-     *
-     * Eligibility:
-     *   - signup status = 'accepted'
-     *   - minutes_present > 0
-     *   - category roles do NOT contain "unit_role"
-     *   - no existing user_credits row for the same (userId, eventId) pair
-     *
-     * Called automatically after attendance_checked is set to 1.
-     */
-    public function generateEventCredits(int $eventId): void
-    {
-        $participants = $this->getFinalizedEventParticipants($eventId);
-
-        foreach ($participants as $p) {
-            $userId = (int)$p['user_id'];
-
-            // Skip if a credit row already exists for this user+event
-            if ($this->eventCreditExists($userId, $eventId)) {
-                continue;
-            }
-
-            $amount = $this->creditService->calculateEventCredits($userId, $eventId);
-            if ($amount > 0) {
-                $note = trans('events.credit_note', ['event' => $eventId]);
-                $this->creditService->addEventCredit($userId, $eventId, $amount, $note);
-            }
-        }
-    }
-
-    /**
-     * Confirm all PENDING EVENT_CREDIT rows for a given event.
-     *
-     * Should be called when the event is fully finalized (e.g. after payments
-     * are processed, or manually by an admin).
-     */
-    public function confirmEventCredits(int $eventId): void
-    {
-        $stmt = $this->db->prepare("
-            SELECT id
-            FROM user_credits
-            WHERE source_type = 'EVENT_CREDIT'
-              AND source_id = :eid
-              AND status = 'PENDING'
-        ");
-        $stmt->execute([':eid' => $eventId]);
-
-        foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $creditId) {
-            $this->creditService->confirmCredit((int)$creditId);
-        }
-    }
-
-    /**
-     * Check whether an EVENT_CREDIT row already exists for a user+event pair.
-     */
-    private function eventCreditExists(int $userId, int $eventId): bool
-    {
-        $stmt = $this->db->prepare("
-            SELECT 1
-            FROM user_credits
-            WHERE user_id = :uid
-              AND source_type = 'EVENT_CREDIT'
-              AND source_id = :eid
-            LIMIT 1
-        ");
-        $stmt->execute([':uid' => $userId, ':eid' => $eventId]);
-        return (bool)$stmt->fetchColumn();
     }
 
     /**

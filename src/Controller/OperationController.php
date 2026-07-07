@@ -10,167 +10,26 @@ use App\Enum\SystemRole;
 use App\Enum\TransactionStatus;
 use App\Service\AuthService;
 use App\Service\LoggerService;
+use App\Service\NotificationService;
 use App\Service\OperationService;
+use App\Service\TransactionService;
+use App\Enum\TransactionType;
 
 class OperationController extends Controller
 {
     private AuthService $authService;
     private OperationService $operationService;
     private LoggerService $logger;
+    private NotificationService $notificationService;
+    private TransactionService $transactionService;
 
     public function __construct()
     {
         $this->authService = new AuthService();
         $this->operationService = new OperationService();
         $this->logger = new LoggerService();
-    }
-
-    private function getOperationContext(int $operationId, $viewer)
-    {
-        $canViewAll = user_can(SystemRole::ADMIN) || user_can(SystemRole::BANKER);
-
-        $viewerRoles = [];
-        foreach (\App\Enum\SystemRole::cases() as $role) {
-            if (user_can($role)) {
-                $viewerRoles[] = $role->value;
-            }
-        }
-        $detail = $this->operationService->getOperationDetailForViewer($operationId, $viewer->id, $canViewAll, $viewerRoles);
-        if ($detail === null) {
-            return null;
-        }
-
-        $eventService = new \App\Service\EventService();
-        $relatedEvents = [];
-        $sellGroupEvents = [];
-        $unassignedEvents = [];
-        
-        // --- Permissions and Context Setup ---
-        $operation = $detail['operation'];
-        $permissions = [
-            'is_admin' => user_can(SystemRole::ADMIN),
-            'is_banker' => user_can(SystemRole::BANKER),
-            'can_manage' => false,
-            'can_delete' => false,
-            'manager_role' => $operation->manager_role,
-            'manager_username' => $operation->manager_username,
-            'manager_user_id' => $operation->manager_user_id,
-            'is_pending_op' => ($operation->status === OperationStatus::PENDING->value),
-            'is_event_op' => ($operation->type === \App\Enum\OperationType::EVENT->value),
-            'is_asset_op'  => in_array($operation->type, \App\Enum\OperationType::getAssetTypes(), true),
-            'can_manage_asset' => false,
-        ];
-
-        // 1) Fetch Related events for UI (if any)
-        if ($permissions['is_event_op']) {
-            $relatedEvents = $eventService->getEventsByOperationId($operationId);
-            $sellGroupEvents = $eventService->getEventsBySellGroup();
-            
-            if ($permissions['is_admin'] || $permissions['is_banker']) {
-                $unassignedEvents = $eventService->getAllUnassignedEvents();
-            } else {
-                $unassignedEvents = $eventService->getUnassignedEventsByCreatorOrParticipants($viewer->id);
-            }
-        }
-
-        // 2) Apply Manage / Delete Rules
-        if ($permissions['is_admin']) {
-            $permissions['can_delete'] = true;
-        }
-
-        if ($permissions['manager_role'] !== SystemRole::BANKER->value) {
-            // DEPT EVENT RULE or PERSONAL (UNIT_ROLE): Managed by the Event Creator
-            // using the role dictated by EventCategory. NULL manager_role = UNIT_ROLE/Personal.
-            $effectiveRole = $permissions['manager_role'] ?? SystemRole::UNIT_ROLE->value;
-            $reqRole = \App\Enum\SystemRole::tryFrom($effectiveRole);
-            if ($viewer->id === $permissions['manager_user_id'] && $reqRole && user_can($reqRole)) {
-                $permissions['can_manage'] = true;
-                if ($permissions['is_pending_op']) {
-                    $permissions['can_delete'] = true; // Manager can delete pending operations
-                }
-            } elseif ($viewer->id === $permissions['manager_user_id'] && $permissions['is_event_op']) {
-                // Event creator/manager without the expected role (e.g. a BANKER managing
-                // a UNIT_ROLE/Personal event) — still grant manage for the event operation
-                $permissions['can_manage'] = true;
-                if ($permissions['is_pending_op']) {
-                    $permissions['can_delete'] = true;
-                }
-            }
-        } else {
-            // ORG OR NON-EVENT RULE: Managed by Bankers
-            if ($permissions['is_banker']) {
-                if ($permissions['manager_user_id']) {
-                    if ($viewer->id === $permissions['manager_user_id']) {
-                        $permissions['can_manage'] = true;
-                    }
-                } else {
-                    $permissions['can_manage'] = true;
-                }
-
-                if ($permissions['can_manage'] && $permissions['is_pending_op']) {
-                    $permissions['can_delete'] = true;
-                }
-            }
-        }
-        // Asset-operation permissions (only for PENDING asset ops)
-        if ($permissions['is_asset_op'] && $permissions['is_pending_op']) {
-            if (user_can(SystemRole::ADMIN)) {
-                $permissions['can_manage_asset'] = true;
-            } else {
-                foreach (($detail['asset_logs'] ?? []) as $al) {
-                    if ((int)($al->initiator_id ?? 0) === (int)$viewer->id
-                        || (int)($al->target_id   ?? 0) === (int)$viewer->id) {
-                        $permissions['can_manage_asset'] = true;
-                        break;
-                    }
-                }
-                // Operation creator can always manage their own pending asset ops
-                if (!$permissions['can_manage_asset']
-                    && (int)($operation->created_by ?? 0) === (int)$viewer->id) {
-                    $permissions['can_manage_asset'] = true;
-                }
-                // Operation manager (can_manage) can also manage asset logs
-                // (e.g., EVENT operation manager confirming EVENT_USE asset requests)
-                if (!$permissions['can_manage_asset'] && $permissions['can_manage']) {
-                    $permissions['can_manage_asset'] = true;
-                }
-            }
-        }
-
-        // Banker-targeted transaction permissions:
-        // A BANKER can approve/delete PENDING transactions targeted at the BANKER role
-        // (e.g., org tax incoming transactions in EVENT_PAYMENT/SALARY_PAYMENT operations
-        // managed by a non-banker role like CAPTAIN).
-        $permissions['can_manage_as_target_banker'] = false;
-        $permissions['can_delete_as_target_banker'] = false;
-        if ($permissions['is_banker'] && $permissions['is_pending_op']) {
-            foreach (($detail['transactions'] ?? []) as $tx) {
-                if (
-                    (string)($tx->status ?? '') === TransactionStatus::PENDING->value
-                    && (string)($tx->target_role_context ?? '') === SystemRole::BANKER->value
-                    && ($tx->target_user_id === null || $tx->target_user_id === 0)
-                ) {
-                    $permissions['can_manage_as_target_banker'] = true;
-                    $permissions['can_delete_as_target_banker'] = true;
-                    break;
-                }
-            }
-        }
-
-        // Change-manager permission: EVENT operations managed by the current user
-        // (can_manage) OR by an admin, with no completed movements.
-        $permissions['can_change_manager'] = false;
-        if ($permissions['is_event_op'] && ($permissions['can_manage'] || $permissions['is_admin'])) {
-            $permissions['can_change_manager'] = !$this->operationService->hasCompletedMovements($operationId);
-        }
-
-        return [
-            'detail' => $detail,
-            'relatedEvents' => $relatedEvents,
-            'sellGroupEvents' => $sellGroupEvents,
-            'unassignedEvents' => $unassignedEvents,
-            'permissions' => $permissions
-        ];
+        $this->notificationService = new NotificationService();
+        $this->transactionService = new TransactionService();
     }
 
     public function show()
@@ -186,7 +45,7 @@ class OperationController extends Controller
         }
 
         $viewer = $this->authService->getCurrentUser();
-        $context = $this->getOperationContext($operationId, $viewer);
+        $context = $this->operationService->getOperationContext($operationId, $viewer);
 
         if ($context === null) {
             $this->addFlash('error', trans('operations.errors.not_found'));
@@ -238,7 +97,7 @@ class OperationController extends Controller
             return $this->redirect('/bank');
         }
 
-        $context = $this->getOperationContext($operationId, $admin);
+        $context = $this->operationService->getOperationContext($operationId, $admin);
         if ($context === null) {
             $this->addFlash('error', trans('operations.errors.not_found'));
             return $this->redirect('/bank');
@@ -283,6 +142,9 @@ class OperationController extends Controller
                     return $this->redirect('/operation?id=' . $operationId);
                 }
 
+                // Retrieve transaction BEFORE deletion so we can notify the initiator
+                $txBeforeDelete = $this->transactionService->getTransactionById($transactionId);
+
                 $operationDeleted = $this->operationService->deleteTransactionFromOperation($operationId, $transactionId);
                 $this->logger->info('ADMIN', 'Transaction deleted from operation by manager', [
                     'operation_id' => $operationId,
@@ -290,6 +152,89 @@ class OperationController extends Controller
                     'operation_deleted' => $operationDeleted,
                 ], $adminId ?: null);
                 $this->addFlash('success', trans('operations.messages.transaction_deleted'));
+
+                // Notify the donation initiator that their donation was rejected (no push)
+                if ($txBeforeDelete !== null
+                    && $txBeforeDelete->transaction_type === TransactionType::DONATION->value
+                    && $txBeforeDelete->initiator_user_id !== null
+                    && (int)$txBeforeDelete->initiator_user_id !== $adminId
+                ) {
+                    $initiatorId = (int)$txBeforeDelete->initiator_user_id;
+                    $message = trans('bank.notifications.donation_rejected', [
+                        'amount' => number_format((float)$txBeforeDelete->amount),
+                    ]);
+                    try {
+                        $this->notificationService->createNotification($initiatorId, $message, '/bank', false);
+                    } catch (\Throwable $ne) {
+                        error_log('Donation rejection notification failed: ' . $ne->getMessage());
+                    }
+                }
+
+                if ($operationDeleted) {
+                    $this->addFlash('success', trans('operations.messages.operation_auto_removed'));
+                    return $this->redirect($returnUrl);
+                }
+
+                return $this->redirect($currentUrl);
+            }
+
+            if ($action === 'delete_asset_log') {
+                // Admin-only: delete a single asset_log record from the operation
+                if (!$permissions['is_admin']) {
+                    throw new \RuntimeException(trans('operations.errors.unauthorized_delete_record'));
+                }
+
+                $assetLogId = (int)($_POST['asset_log_id'] ?? 0);
+                if ($assetLogId <= 0) {
+                    $this->addFlash('error', trans('operations.errors.invalid_asset_log_id'));
+                    return $this->redirect($currentUrl);
+                }
+
+                $assetService = new \App\Service\AssetService();
+                $assetService->deleteAssetLog($assetLogId);
+
+                // Purge the operation if it is now empty (no movements left)
+                $operationDeleted = $this->operationService->purgeOperationIfEmpty($operationId);
+
+                $this->logger->info('ADMIN', 'Asset log deleted from operation by admin', [
+                    'operation_id' => $operationId,
+                    'asset_log_id' => $assetLogId,
+                    'operation_deleted' => $operationDeleted,
+                ], $adminId ?: null);
+                $this->addFlash('success', trans('operations.messages.asset_log_deleted'));
+
+                if ($operationDeleted) {
+                    $this->addFlash('success', trans('operations.messages.operation_auto_removed'));
+                    return $this->redirect($returnUrl);
+                }
+
+                return $this->redirect($currentUrl);
+            }
+
+            if ($action === 'delete_credit') {
+                // Admin-only: delete a single user_credits record from the operation
+                if (!$permissions['is_admin']) {
+                    throw new \RuntimeException(trans('operations.errors.unauthorized_delete_record'));
+                }
+
+                $creditId = (int)($_POST['credit_id'] ?? 0);
+                if ($creditId <= 0) {
+                    $this->addFlash('error', trans('operations.errors.invalid_credit_id'));
+                    return $this->redirect($currentUrl);
+                }
+
+                $creditService = new \App\Service\CreditService();
+                $creditService->deleteCredit($creditId);
+
+                // Purge the operation if it is now empty (no movements left)
+                $operationDeleted = $this->operationService->purgeOperationIfEmpty($operationId);
+
+                $this->logger->info('ADMIN', 'Credit movement deleted from operation by admin', [
+                    'operation_id' => $operationId,
+                    'credit_id' => $creditId,
+                    'operation_deleted' => $operationDeleted,
+                ], $adminId ?: null);
+                $this->addFlash('success', trans('operations.messages.credit_deleted'));
 
                 if ($operationDeleted) {
                     $this->addFlash('success', trans('operations.messages.operation_auto_removed'));
@@ -394,16 +339,38 @@ class OperationController extends Controller
                 // Handle calculated_amount for single EVENT transaction
                 $calculatedAmount = (int)($_POST['calculated_amount'] ?? 0);
 
+                // Retrieve transaction BEFORE approval so we can notify the initiator
+                $txBeforeApprove = $this->transactionService->getTransactionById($transactionId);
+
                 $this->operationService->approveOperationAndTransactions($transactionId, $targetUserId, $targetRole, $calculatedAmount);
-                
+
                 $this->logger->info('BANKER', 'Transaction approved', [
                     'operation_id' => $operationId,
                     'transaction_id' => $transactionId,
                     'target_user_id' => $targetUserId,
                     'target_role' => $targetRole ? $targetRole->value : 'PERSONAL',
                 ], $adminId ?: null);
-                
+
                 $this->addFlash('success', trans('operations.messages.transaction_approved'));
+
+                // Notify the donation initiator that their donation was approved (no push)
+                if ($txBeforeApprove !== null
+                    && $txBeforeApprove->transaction_type === TransactionType::DONATION->value
+                    && $txBeforeApprove->initiator_user_id !== null
+                    && (int)$txBeforeApprove->initiator_user_id !== $adminId
+                ) {
+                    $initiatorId = (int)$txBeforeApprove->initiator_user_id;
+                    $message = trans('bank.notifications.donation_approved', [
+                        'amount' => number_format((float)$txBeforeApprove->amount),
+                    ]);
+                    $link = '/bank/operation?id=' . $operationId;
+                    try {
+                        $this->notificationService->createNotification($initiatorId, $message, $link, false);
+                    } catch (\Throwable $ne) {
+                        error_log('Donation approval notification failed: ' . $ne->getMessage());
+                    }
+                }
+
                 return $this->redirect($currentUrl);
             }
 
@@ -635,15 +602,27 @@ class OperationController extends Controller
                             throw new \RuntimeException(trans('assets.errors.invalid_id'));
                         }
                         $assetService->denyEventAssetUse($operationId, $adminId, $assetLogId);
+                        // The asset_log is deleted; if the operation had no other
+                        // movements it is also deleted. Redirect to list in that case.
+                        if ($this->operationService->getOperationById($operationId) === null) {
+                            $this->addFlash('success', trans('operations.messages.operation_auto_removed'));
+                            return $this->redirect($returnUrl);
+                        }
                         break;
 
                     case 'asset_cancel_event_use':
-                        // Cancel by the log initiator — sets status to CANCELLED
+                        // Cancel by the log initiator — deletes the asset_log
                         $assetLogId = (int)($_POST['asset_log_id'] ?? 0);
                         if ($assetLogId <= 0) {
                             throw new \RuntimeException(trans('assets.errors.invalid_id'));
                         }
                         $assetService->cancelEventAssetUse($operationId, $adminId, $assetLogId);
+                        // The asset_log is deleted; if the operation had no other
+                        // movements it is also deleted. Redirect to list in that case.
+                        if ($this->operationService->getOperationById($operationId) === null) {
+                            $this->addFlash('success', trans('operations.messages.operation_auto_removed'));
+                            return $this->redirect($returnUrl);
+                        }
                         break;
 
                     default:

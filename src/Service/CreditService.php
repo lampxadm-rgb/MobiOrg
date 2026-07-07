@@ -88,6 +88,19 @@ class CreditService
     }
 
     /**
+     * Delete a user_credits ledger row by ID.
+     *
+     * CreditService owns user_credits — only it should DELETE from that table.
+     * Operation lifecycle (deleting the parent operation when empty) is
+     * delegated to OperationService::purgeOperationIfEmpty().
+     */
+    public function deleteCredit(int $creditId): void
+    {
+        $this->pdo->prepare("DELETE FROM user_credits WHERE id = :id")
+            ->execute([':id' => $creditId]);
+    }
+
+    /**
      * Dynamically calculate the total event credits earned by a user across
      * all finalized events (attendance_checked = 1).
      *
@@ -174,6 +187,36 @@ class CreditService
             ':uid' => $userId,
             ':type' => CreditSourceType::DONATION_CREDIT->value,
             ':status' => CreditStatus::CONFIRMED->value,
+        ]);
+        return (float)$stmt->fetchColumn();
+    }
+
+    /**
+     * Total credits earned from the user_credits ledger (non-event sources).
+     *
+     * Sums all CONFIRMED rows for DONATION_CREDIT, MANUAL_ADJUSTMENT, and
+     * EVENT_USE_CREDIT source types.  Event credits are excluded (they are
+     * computed dynamically — see calculateTotalEventCredits()).  Asset purchases
+     * are excluded (they are shown separately as "Total Spent").
+     *
+     * Balance formula:
+     *   balance = Total Event Credits + Total Ledger Earned − Total Spent
+     */
+    public function getTotalLedgerEarnedCredits(int $userId): float
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT COALESCE(SUM(amount), 0)
+            FROM user_credits
+            WHERE user_id = :uid
+              AND status = :status
+              AND source_type IN (:donation, :manual, :eventUse)
+        ");
+        $stmt->execute([
+            ':uid' => $userId,
+            ':status' => CreditStatus::CONFIRMED->value,
+            ':donation' => CreditSourceType::DONATION_CREDIT->value,
+            ':manual' => CreditSourceType::MANUAL_ADJUSTMENT->value,
+            ':eventUse' => CreditSourceType::EVENT_USE_CREDIT->value,
         ]);
         return (float)$stmt->fetchColumn();
     }
@@ -296,6 +339,21 @@ class CreditService
     }
 
     /**
+     * Check whether a user has any user_credits rows linked to the given
+     * operation. Used by OperationService to grant view access on credit-only
+     * operations (e.g. wipe/annual-close MANUAL_ADJUSTMENT rows) to the user
+     * who owns those credit rows.
+     */
+    public function userHasCreditsInOperation(int $operationId, int $userId): bool
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT 1 FROM user_credits WHERE operation_id = :opId AND user_id = :uid LIMIT 1"
+        );
+        $stmt->execute([':opId' => $operationId, ':uid' => $userId]);
+        return $stmt->fetchColumn() !== false;
+    }
+
+    /**
      * Credit history for a user, newest first.
      *
      * @return UserCredit[]
@@ -316,21 +374,6 @@ class CreditService
         $stmt = $this->pdo->prepare($sql);
         $stmt->execute([':uid' => $userId]);
         return $stmt->fetchAll(PDO::FETCH_CLASS | PDO::FETCH_PROPS_LATE, UserCredit::class, [[]]);
-    }
-
-    /**
-     * Create an EVENT_CREDIT row in PENDING status. Returns the new row ID.
-     */
-    public function addEventCredit(int $userId, int $eventId, float $amount, ?string $note = null): int
-    {
-        return $this->insertCredit(
-            $userId,
-            $amount,
-            CreditSourceType::EVENT_CREDIT,
-            $eventId,
-            CreditStatus::PENDING,
-            $note
-        );
     }
 
     /**

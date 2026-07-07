@@ -8,6 +8,11 @@ use App\Enum\SystemRole;
 
 class AuthService
 {
+    // MVC NOTE: This service reads/writes $_SESSION, $_COOKIE, and $_SERVER directly.
+    // This is a known MVC violation — services should receive context from the controller layer.
+    // A full refactor (injecting a SessionManager/Request adapter) is planned for Phase 3.
+    // Until then, methods that touch superglobals are marked with @mvc-violation in their docblocks.
+
     private Database $db;
     private DiscordService $discordService;
     private LoggerService $logger;

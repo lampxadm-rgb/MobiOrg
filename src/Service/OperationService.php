@@ -229,12 +229,17 @@ class OperationService
                 // Also grant access via asset_logs (asset-only operations):
                 // creator, or any initiator/target across all log rows for this operation.
                 if (!$isManager && !$this->assetService->userHasLogsInOperation($operationId, $viewerUserId)) {
-                    // Final fallback: payment operations (EVENT_PAYMENT / SALARY_PAYMENT) are
-                    // linked to a parent EVENT operation via source_operation_id. A viewer who
-                    // can access the parent EVENT operation (e.g. they submitted transactions
-                    // to it) should also be able to view the generated payment operation.
-                    if (!$this->viewerCanAccessPaymentViaSourceOperation($operation, $viewerUserId, $viewerRoles)) {
-                        return null;
+                    // Also grant access via user_credits (credit-only operations, e.g. wipe
+                    // MANUAL_ADJUSTMENT opening rows): the user who owns the credit row can
+                    // view the operation even if they have no bank_transactions or asset_logs.
+                    if (!$this->creditService->userHasCreditsInOperation($operationId, $viewerUserId)) {
+                        // Final fallback: payment operations (EVENT_PAYMENT / SALARY_PAYMENT) are
+                        // linked to a parent EVENT operation via source_operation_id. A viewer who
+                        // can access the parent EVENT operation (e.g. they submitted transactions
+                        // to it) should also be able to view the generated payment operation.
+                        if (!$this->viewerCanAccessPaymentViaSourceOperation($operation, $viewerUserId, $viewerRoles)) {
+                            return null;
+                        }
                     }
                 }
             }
@@ -631,7 +636,12 @@ class OperationService
                                         ORDER BY $eventPendingPriorityOrder, $rolePriority btd.created_at ASC, btd.id ASC
                     LIMIT 1
                 ) dt ON TRUE
-                WHERE (
+                WHERE EXISTS (
+                    SELECT 1
+                    FROM bank_transactions bt0
+                    WHERE bt0.operation_id = o.id
+                )
+                AND (
                     EXISTS (
                         SELECT 1
                         FROM bank_transactions bt0
@@ -650,15 +660,174 @@ class OperationService
     }
 
     /**
+     * Resolve the acting manager role and manager user ID for an event movement.
+     *
+     * Extracted from BankController::createEventMovement() (Phase 2 follow-up).
+     * Centralizes the decision logic:
+     *   - Existing operation: inherit its manager_role/manager_user_id
+     *   - Event with category roles:
+     *     - UNIT_ROLE → actingManagerRole=null (Personal), managerUserId=creator
+     *     - Other roles → actingManagerRole=role, managerUserId=creator
+     *   - Event with empty category (org event) → actingManagerRole=banker, managerUserId=null
+     *   - No specific event (sell_group) → actingManagerRole=banker, managerUserId=null
+     *
+     * @param int|null $operationId
+     * @param int|null $eventId
+     * @return array{actingManagerRole: string|null, managerUserId: int|null}
+     */
+    public function resolveEventManagerRole(?int $operationId, ?int $eventId): array
+    {
+        $actingManagerRole = null;
+        $managerUserId = null;
+
+        if ($operationId !== null && $operationId > 0) {
+            $op = $this->getOperationById($operationId);
+            if ($op) {
+                if (!empty($op->manager_role)) {
+                    $actingManagerRole = $op->manager_role;
+                    $managerUserId = $op->manager_user_id;
+                } elseif ($op->manager_user_id !== null) {
+                    // UNIT_ROLE (Personal): manager_role is NULL, inherit manager_user_id
+                    $actingManagerRole = null;
+                    $managerUserId = $op->manager_user_id;
+                }
+            }
+        } elseif ($eventId !== null && $eventId > 0) {
+            $eventService = new \App\Service\EventService();
+            $ev = $eventService->getEventById($eventId);
+            if ($ev) {
+                $evManagerRole = null;
+                if (!empty($ev['category_roles'])) {
+                    $decoded = json_decode($ev['category_roles'], true);
+                    if (is_array($decoded) && !empty($decoded)) {
+                        $evManagerRole = strtolower(trim($decoded[0]));
+                    }
+                }
+
+                if (empty($evManagerRole)) {
+                    // Empty category → org event, manager is BANKER with no specific user
+                    $actingManagerRole = SystemRole::BANKER->value;
+                    $managerUserId = null;
+                } elseif ($evManagerRole === SystemRole::UNIT_ROLE->value) {
+                    // UNIT_ROLE → Personal, manager_role stays null in DB
+                    $actingManagerRole = null;
+                    $managerUserId = (int)$ev['creator_id'];
+                } else {
+                    $roleEnum = SystemRole::tryFrom($evManagerRole);
+                    if ($roleEnum) {
+                        $actingManagerRole = $evManagerRole;
+                        $managerUserId = (int)$ev['creator_id'];
+                    }
+                }
+            }
+        } else {
+            // Generic operation with no specific event bound (sell_group) → BANKER
+            $actingManagerRole = SystemRole::BANKER->value;
+            $managerUserId = null;
+        }
+
+        return [
+            'actingManagerRole' => $actingManagerRole,
+            'managerUserId' => $managerUserId,
+        ];
+    }
+
+    /**
+     * Resolve transfer type to from/to roles, calculate tax, check funds, and execute the transfer.
+     *
+     * Extracted from BankController::transferFunds() (Phase 2 follow-up).
+     * Centralizes: transfer-type→role mapping, tax percentage calc, funds sufficiency check.
+     *
+     * @param int $initiatorId
+     * @param string $transferType  One of: 'banker_to_captain', 'banker_to_merchant', 'merchant_to_banker'
+     * @param int $amount
+     * @param string $actionType    'transfer' or 'convert'
+     * @param int|null $targetUserId
+     * @param string $notes
+     * @return array{operation_id: int}|never  Returns array on success, throws on failure
+     * @throws \RuntimeException  On invalid transfer type, insufficient funds, or missing permissions
+     */
+    public function resolveAndExecuteTransfer(
+        int $initiatorId,
+        string $transferType,
+        int $amount,
+        string $actionType,
+        ?int $targetUserId,
+        string $notes = ''
+    ): array {
+        // Map transfer type to from/to roles
+        $fromRole = null;
+        $toRole = null;
+
+        if ($transferType === 'banker_to_captain') {
+            if (!user_can(SystemRole::BANKER)) {
+                throw new \RuntimeException(trans('bank.errors.missing_banker_permission'));
+            }
+            $fromRole = SystemRole::BANKER;
+            $toRole = SystemRole::CAPTAIN;
+        } elseif ($transferType === 'banker_to_merchant') {
+            if (!user_can(SystemRole::BANKER)) {
+                throw new \RuntimeException(trans('bank.errors.missing_banker_permission'));
+            }
+            $fromRole = SystemRole::BANKER;
+            $toRole = SystemRole::MERCHANT;
+        } elseif ($transferType === 'merchant_to_banker') {
+            if (!user_can(SystemRole::MERCHANT)) {
+                throw new \RuntimeException(trans('bank.errors.missing_merchant_permission'));
+            }
+            $fromRole = SystemRole::MERCHANT;
+            $toRole = SystemRole::BANKER;
+        } else {
+            throw new \RuntimeException(trans('bank.errors.invalid_transfer_type'));
+        }
+
+        // Calculate Tax
+        $taxPercentage = $this->transactionService->getTaxPercentage();
+        $taxFactor = ($taxPercentage / 100);
+        $taxAmount = (int)round($amount * $taxFactor);
+
+        if ($actionType === 'convert') {
+            $incomeAmount = $amount - $taxAmount;
+            $expenseAmount = $amount;
+        } else {
+            $incomeAmount = $amount;
+            $expenseAmount = $amount + $taxAmount;
+        }
+
+        // Check if fromRole has enough funds
+        $currentFunds = $this->transactionService->getUserRoleFunds($initiatorId, $fromRole);
+        if ($expenseAmount > $currentFunds) {
+            throw new \RuntimeException(trans('bank.errors.insufficient_funds_detail', [
+                'role' => $fromRole->value,
+                'required' => number_format($expenseAmount, 0, ',', '.'),
+                'tax' => number_format($taxAmount, 0, ',', '.'),
+                'available' => number_format($currentFunds, 0, ',', '.'),
+            ]));
+        }
+
+        $operationId = $this->executeTransfer(
+            $initiatorId,
+            $fromRole,
+            $toRole,
+            $incomeAmount,
+            $expenseAmount,
+            $targetUserId,
+            $notes
+        );
+
+        return ['operation_id' => $operationId];
+    }
+
+    /**
      * Esegue un trasferimento di fondi creando l'Operazione e due Transazioni (in e out).
      */
     public function executeTransfer(
-        int $initiatorId, 
-        SystemRole $fromRole, 
-        SystemRole $toRole, 
-        int $incomeAmount, 
-        int $expenseAmount, 
-        ?int $targetUserId, 
+        int $initiatorId,
+        SystemRole $fromRole,
+        SystemRole $toRole,
+        int $incomeAmount,
+        int $expenseAmount,
+        ?int $targetUserId,
         string $notes = ''
     ): int {
         $this->pdo->beginTransaction();
@@ -1167,6 +1336,11 @@ class OperationService
     /**
      * Reject all PENDING DONATION_CREDIT rows for all transactions in an
      * operation.  Used when the entire operation is deleted.
+     *
+     * DONATION_CREDIT rows store the bank transaction ID in source_id (not the
+     * operation ID), so we JOIN via bank_transactions to find them.  Newer
+     * donation rows may also have operation_id populated, but the JOIN covers
+     * legacy rows where it is NULL.
      */
     private function rejectPendingDonationCreditsForOperation(int $operationId): void
     {
@@ -1182,6 +1356,65 @@ class OperationService
             ':type' => CreditSourceType::DONATION_CREDIT->value,
             ':pending' => CreditStatus::PENDING->value,
             ':opId' => $operationId,
+        ]);
+        $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+        foreach ($rows as $row) {
+            $this->creditService->rejectCredit((int)$row['id']);
+        }
+    }
+
+    /**
+     * Reject ALL PENDING user_credits rows linked to an operation, regardless
+     * of source_type (ASSET_PURCHASE, EVENT_USE_CREDIT, DONATION_CREDIT when
+     * operation_id is populated).  This is the broader cleanup used when an
+     * operation is deleted or cancelled directly (bypassing the asset workflow).
+     *
+     * Step 1: reject every PENDING row with operation_id = :opId — catches
+     *         ASSET_PURCHASE, EVENT_USE_CREDIT, and DONATION_CREDIT rows where
+     *         operation_id was set at creation time.
+     * Step 2: delegate to rejectPendingDonationCreditsForOperation() which
+     *         JOINs via bank_transactions to catch legacy DONATION_CREDIT rows
+     *         that have operation_id = NULL.
+     *
+     * Only PENDING rows are deleted; CONFIRMED rows are left untouched.
+     */
+    private function rejectPendingCreditsForOperation(int $operationId): void
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT id FROM user_credits
+            WHERE operation_id = :opId
+              AND status = :pending
+        ");
+        $stmt->execute([
+            ':opId' => $operationId,
+            ':pending' => CreditStatus::PENDING->value,
+        ]);
+        $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+        foreach ($rows as $row) {
+            $this->creditService->rejectCredit((int)$row['id']);
+        }
+
+        // Fallback for legacy DONATION_CREDIT rows with NULL operation_id.
+        $this->rejectPendingDonationCreditsForOperation($operationId);
+    }
+
+    /**
+     * Reject ALL PENDING user_credits rows linked to a specific transaction,
+     * regardless of source_type.  Currently only DONATION_CREDIT rows reference
+     * a transaction via source_id, but this is kept generic for future proofing.
+     *
+     * Only PENDING rows are deleted; CONFIRMED rows are left untouched.
+     */
+    private function rejectPendingCreditsForTransaction(int $transactionId): void
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT id FROM user_credits
+            WHERE source_id = :tid
+              AND status = :pending
+        ");
+        $stmt->execute([
+            ':tid' => $transactionId,
+            ':pending' => CreditStatus::PENDING->value,
         ]);
         $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
         foreach ($rows as $row) {
@@ -1360,11 +1593,28 @@ class OperationService
                     
                     if ($opType === OperationType::EVENT->value) {
                          // EVENT operations serve as folders for multiple tx, they should remain PENDING until approved.
-                         // So we don't automatically cancel them just because a transaction was deleted.
+                         // However, if ALL movements are gone (no tx, no asset_logs, no user_credits), the operation
+                         // is genuinely empty and should be DELETED to avoid becoming an invisible orphan.
+                         if ($this->operationHasNoMovements($operationId)) {
+                             $this->rejectPendingCreditsForOperation($operationId);
+                             $stmtDel = $this->pdo->prepare("DELETE FROM operations WHERE id = ?");
+                             $stmtDel->execute([$operationId]);
+                         }
+                         // Otherwise leave it PENDING (current behavior — still has asset_logs or credits).
                     } else {
-                         // For other single-tx operations, if the last tx is gone, the operation is practically void.
-                         $stmtOp = $this->pdo->prepare("UPDATE operations SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?");
-                         $stmtOp->execute([OperationStatus::CANCELLED->value, $operationId]);
+                         // For other single-tx operations, if the last tx is gone, check
+                         // whether any asset_logs or user_credits still reference this
+                         // operation. Only cancel it when it is genuinely empty.
+                         if ($this->operationHasNoMovements($operationId)) {
+                             $stmtOp = $this->pdo->prepare("UPDATE operations SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?");
+                             $stmtOp->execute([OperationStatus::CANCELLED->value, $operationId]);
+
+                             // Clean up any PENDING ASSET_PURCHASE / EVENT_USE_CREDIT
+                             // credit rows linked to the now-cancelled operation.
+                             $this->rejectPendingCreditsForOperation($operationId);
+                         }
+                         // Otherwise leave the operation as-is — asset_logs or
+                         // user_credits are still present and may need management.
                     }
                 } else {
                      // There are remaining transactions. Do not touch operation status!
@@ -1380,6 +1630,57 @@ class OperationService
     }
 
     /**
+     * Returns true when the operation has no bank_transactions, no asset_logs,
+     * and no user_credits rows — i.e. it is genuinely empty.
+     */
+    private function operationHasNoMovements(int $operationId): bool
+    {
+        $tables = ['bank_transactions', 'asset_logs', 'user_credits'];
+        foreach ($tables as $table) {
+            $stmt = $this->pdo->prepare("SELECT COUNT(*) FROM {$table} WHERE operation_id = ?");
+            $stmt->execute([$operationId]);
+            if ((int)$stmt->fetchColumn() > 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Get PENDING operations that have no bank_transactions, asset_logs, or user_credits.
+     * These are orphaned operations (e.g. EVENT ops whose last tx was deleted) that
+     * would otherwise be invisible in all list views.
+     *
+     * @param SystemRole|null $roleContext Filter by manager_role (e.g. BANKER). Null = all.
+     * @return array<int, \App\Model\Operation>
+     */
+    public function getEmptyPendingOperations(?SystemRole $roleContext = null): array
+    {
+        $sql = "SELECT o.*, u.username AS created_by_username, mu.username AS manager_username
+                FROM operations o
+                LEFT JOIN users u ON u.id = o.created_by
+                LEFT JOIN users mu ON mu.id = o.manager_user_id
+                WHERE o.status = :status
+                  AND NOT EXISTS (SELECT 1 FROM bank_transactions bt WHERE bt.operation_id = o.id)
+                  AND NOT EXISTS (SELECT 1 FROM asset_logs al WHERE al.operation_id = o.id)
+                  AND NOT EXISTS (SELECT 1 FROM user_credits uc WHERE uc.operation_id = o.id)";
+
+        $params = [':status' => OperationStatus::PENDING->value];
+
+        if ($roleContext !== null) {
+            $sql .= " AND o.manager_role = :role";
+            $params[':role'] = $roleContext->value;
+        }
+
+        $sql .= " ORDER BY o.created_at DESC, o.id DESC";
+
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($params);
+
+        return $stmt->fetchAll(\PDO::FETCH_CLASS, \App\Model\Operation::class);
+    }
+
+    /**
      * Delete the whole operation and all linked bank transactions.
      */
     public function deleteOperationWithTransactions(int $operationId): void
@@ -1388,7 +1689,7 @@ class OperationService
         try {
             // Reject any PENDING donation credit rows for transactions in this
             // operation before deleting the transactions themselves.
-            $this->rejectPendingDonationCreditsForOperation($operationId);
+            $this->rejectPendingCreditsForOperation($operationId);
 
             $this->transactionService->deleteTransactionsByOperationId($operationId);
 
@@ -1414,25 +1715,79 @@ class OperationService
                 throw new \RuntimeException('Transaction not found in this operation.');
             }
 
-            // Reject any PENDING donation credit row for this transaction
-            // before deleting the transaction itself.
-            $this->rejectPendingDonationCreditForTransaction($transactionId);
+            // Reject any PENDING credit rows tied to this transaction
+            // before deleting the transaction itself.  Only DONATION_CREDIT
+            // rows reference a transaction via source_id; ASSET_PURCHASE /
+            // EVENT_USE_CREDIT rows are linked via operation_id and are cleaned
+            // up only when the whole operation is deleted/cancelled.
+            $this->rejectPendingCreditsForTransaction($transactionId);
 
             $this->transactionService->deleteTransaction($transactionId);
 
             $remaining = $this->transactionService->countTransactionsByOperationId($operationId);
 
             $operationDeleted = false;
-            if ($remaining === 0) {
+            if ($remaining === 0 && $this->operationHasNoMovements($operationId)) {
+                // The deleted transaction was the very last movement across all
+                // types (bank_transactions, asset_logs, user_credits). Remove the
+                // now-empty operation entirely.
                 $stmtDeleteOp = $this->pdo->prepare("DELETE FROM operations WHERE id = ?");
                 $stmtDeleteOp->execute([$operationId]);
                 $operationDeleted = true;
             }
+            // If remaining === 0 but asset_logs or user_credits still exist,
+            // leave the operation alive — those movements are still active.
 
             $this->pdo->commit();
             return $operationDeleted;
         } catch (\Exception $e) {
             $this->pdo->rollBack();
+            throw $e;
+        }
+    }
+
+    /**
+     * Delete an operation if it has no remaining movements (bank_transactions,
+     * asset_logs, user_credits). Rejects any PENDING user_credits rows first.
+     *
+     * Called after a movement (asset_log, bank_transaction) is removed by its
+     * domain service. This method only handles the operation lifecycle — it
+     * does NOT delete movement records (those belong to their respective
+     * services: AssetService for asset_logs, TransactionService for
+     * bank_transactions).
+     *
+     * @param int $operationId The operation to purge if empty.
+     * @return bool True if the operation was deleted, false if it remains.
+     */
+    public function purgeOperationIfEmpty(int $operationId): bool
+    {
+        $ownTxn = !$this->pdo->inTransaction();
+        if ($ownTxn) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            // Clean up any PENDING user_credits still linked to the operation
+            // (e.g. EVENT_USE_CREDIT rows — typically already handled by
+            // AssetService::rejectPendingEventUseCredit(), but this is a safety net).
+            $this->rejectPendingCreditsForOperation($operationId);
+
+            // If no movements remain across all three movement tables,
+            // delete the now-empty operation entirely.
+            $operationDeleted = false;
+            if ($this->operationHasNoMovements($operationId)) {
+                $stmtDelOp = $this->pdo->prepare("DELETE FROM operations WHERE id = ?");
+                $stmtDelOp->execute([$operationId]);
+                $operationDeleted = true;
+            }
+
+            if ($ownTxn) {
+                $this->pdo->commit();
+            }
+            return $operationDeleted;
+        } catch (\Exception $e) {
+            if ($ownTxn) {
+                $this->pdo->rollBack();
+            }
             throw $e;
         }
     }
@@ -1876,5 +2231,156 @@ class OperationService
         ]);
 
         return $stmt->rowCount() > 0;
+    }
+
+    /**
+     * Build the full operation context for the viewer: detail, related events, and permissions.
+     *
+     * Extracted from OperationController::getOperationContext() (Phase 2 follow-up).
+     * Centralizes the permission calculation logic (manage, delete, asset-manage,
+     * banker-target approval, change-manager) so it can be reused by other controllers
+     * (e.g., BankController::operation() forwards here).
+     *
+     * @param int $operationId
+     * @param \App\Model\User $viewer
+     * @return array{detail: array, relatedEvents: array, sellGroupEvents: array, unassignedEvents: array, permissions: array}|null
+     */
+    public function getOperationContext(int $operationId, $viewer): ?array
+    {
+        $canViewAll = user_can(SystemRole::ADMIN) || user_can(SystemRole::BANKER);
+
+        $viewerRoles = [];
+        foreach (SystemRole::cases() as $role) {
+            if (user_can($role)) {
+                $viewerRoles[] = $role->value;
+            }
+        }
+
+        $detail = $this->getOperationDetailForViewer($operationId, $viewer->id, $canViewAll, $viewerRoles);
+        if ($detail === null) {
+            return null;
+        }
+
+        $eventService = new \App\Service\EventService();
+        $relatedEvents = [];
+        $sellGroupEvents = [];
+        $unassignedEvents = [];
+
+        $operation = $detail['operation'];
+        $permissions = [
+            'is_admin' => user_can(SystemRole::ADMIN),
+            'is_banker' => user_can(SystemRole::BANKER),
+            'can_manage' => false,
+            'can_delete' => false,
+            'manager_role' => $operation->manager_role,
+            'manager_username' => $operation->manager_username,
+            'manager_user_id' => $operation->manager_user_id,
+            'is_pending_op' => ($operation->status === OperationStatus::PENDING->value),
+            'is_event_op' => ($operation->type === OperationType::EVENT->value),
+            'is_asset_op'  => in_array($operation->type, OperationType::getAssetTypes(), true),
+            'can_manage_asset' => false,
+        ];
+
+        // 1) Fetch Related events for UI (if any)
+        if ($permissions['is_event_op']) {
+            $relatedEvents = $eventService->getEventsByOperationId($operationId);
+            $sellGroupEvents = $eventService->getEventsBySellGroup();
+
+            if ($permissions['is_admin'] || $permissions['is_banker']) {
+                $unassignedEvents = $eventService->getAllUnassignedEvents();
+            } else {
+                $unassignedEvents = $eventService->getUnassignedEventsByCreatorOrParticipants($viewer->id);
+            }
+        }
+
+        // 2) Apply Manage / Delete Rules
+        if ($permissions['is_admin']) {
+            $permissions['can_delete'] = true;
+        }
+
+        if ($permissions['manager_role'] !== SystemRole::BANKER->value) {
+            // DEPT EVENT RULE or PERSONAL (UNIT_ROLE): Managed by the Event Creator
+            $effectiveRole = $permissions['manager_role'] ?? SystemRole::UNIT_ROLE->value;
+            $reqRole = SystemRole::tryFrom($effectiveRole);
+            if ($viewer->id === $permissions['manager_user_id'] && $reqRole && user_can($reqRole)) {
+                $permissions['can_manage'] = true;
+                if ($permissions['is_pending_op']) {
+                    $permissions['can_delete'] = true;
+                }
+            } elseif ($viewer->id === $permissions['manager_user_id'] && $permissions['is_event_op']) {
+                $permissions['can_manage'] = true;
+                if ($permissions['is_pending_op']) {
+                    $permissions['can_delete'] = true;
+                }
+            }
+        } else {
+            // ORG OR NON-EVENT RULE: Managed by Bankers
+            if ($permissions['is_banker']) {
+                if ($permissions['manager_user_id']) {
+                    if ($viewer->id === $permissions['manager_user_id']) {
+                        $permissions['can_manage'] = true;
+                    }
+                } else {
+                    $permissions['can_manage'] = true;
+                }
+
+                if ($permissions['can_manage'] && $permissions['is_pending_op']) {
+                    $permissions['can_delete'] = true;
+                }
+            }
+        }
+
+        // Asset-operation permissions (only for PENDING asset ops)
+        if ($permissions['is_asset_op'] && $permissions['is_pending_op']) {
+            if (user_can(SystemRole::ADMIN)) {
+                $permissions['can_manage_asset'] = true;
+            } else {
+                foreach (($detail['asset_logs'] ?? []) as $al) {
+                    if ((int)($al->initiator_id ?? 0) === (int)$viewer->id
+                        || (int)($al->target_id   ?? 0) === (int)$viewer->id) {
+                        $permissions['can_manage_asset'] = true;
+                        break;
+                    }
+                }
+                if (!$permissions['can_manage_asset']
+                    && (int)($operation->created_by ?? 0) === (int)$viewer->id) {
+                    $permissions['can_manage_asset'] = true;
+                }
+                if (!$permissions['can_manage_asset'] && $permissions['can_manage']) {
+                    $permissions['can_manage_asset'] = true;
+                }
+            }
+        }
+
+        // Banker-targeted transaction permissions
+        $permissions['can_manage_as_target_banker'] = false;
+        $permissions['can_delete_as_target_banker'] = false;
+        if ($permissions['is_banker'] && $permissions['is_pending_op']) {
+            foreach (($detail['transactions'] ?? []) as $tx) {
+                if (
+                    (string)($tx->status ?? '') === TransactionStatus::PENDING->value
+                    && (string)($tx->target_role_context ?? '') === SystemRole::BANKER->value
+                    && ($tx->target_user_id === null || $tx->target_user_id === 0)
+                ) {
+                    $permissions['can_manage_as_target_banker'] = true;
+                    $permissions['can_delete_as_target_banker'] = true;
+                    break;
+                }
+            }
+        }
+
+        // Change-manager permission
+        $permissions['can_change_manager'] = false;
+        if ($permissions['is_event_op'] && ($permissions['can_manage'] || $permissions['is_admin'])) {
+            $permissions['can_change_manager'] = !$this->hasCompletedMovements($operationId);
+        }
+
+        return [
+            'detail' => $detail,
+            'relatedEvents' => $relatedEvents,
+            'sellGroupEvents' => $sellGroupEvents,
+            'unassignedEvents' => $unassignedEvents,
+            'permissions' => $permissions
+        ];
     }
 }

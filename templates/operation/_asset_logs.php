@@ -130,13 +130,14 @@ $eventUseRequesterId = (int)($firstEventUseLog?->initiator_id ?? 0);
 $eventUseOwnerId     = (int)($firstEventUseLog?->target_id ?? 0);
 $isEventUseRequester = ($currentUserId === $eventUseRequesterId);
 
-// Extract active role context from URL
+// Extract active role context from URL — includes both /assets/{role}/ and /bank/{role}/ paths
 $activeRoleContext = null;
-if (preg_match('#/assets/(storekeeper|banker|captain|merchant)(?:/|$)#i', $currentUri, $m) || preg_match('#/assets/(storekeeper|banker|captain|merchant)(?:/|$)#i', $backUrl, $m)) {
-    $activeRoleContext = strtolower($m[1]);
+if (preg_match('#/(assets|bank)/(storekeeper|banker|captain|merchant)(?:/|$)#i', $currentUri, $m) || preg_match('#/(assets|bank)/(storekeeper|banker|captain|merchant)(?:/|$)#i', $backUrl, $m)) {
+    $activeRoleContext = strtolower($m[2]);
 }
-// Admin path context
-$isAdminContext = (bool)preg_match('#/assets/admin(?:/|$)#i', $currentUri) || (bool)preg_match('#/assets/admin(?:/|$)#i', $backUrl);
+// Admin path context — includes both /assets/admin/ and /bank/admin/ paths
+$isAdminContext = (bool)preg_match('#/(assets|bank)/admin(?:/|$)#i', $currentUri)
+    || (bool)preg_match('#/(assets|bank)/admin(?:/|$)#i', $backUrl);
 
 // Determine view context: 'personal', 'role', or 'admin'
 $viewContext = 'personal';
@@ -150,6 +151,17 @@ if ($isAdminContext) {
 $hasActiveRole = $activeRoleContext !== null
     && SystemRole::tryFrom($activeRoleContext)
     && user_can(SystemRole::from($activeRoleContext));
+
+// Base URL for asset history links — preserves the current navigation context
+// (admin → /assets/admin/history, role → /assets/{role}/history, else generic).
+// Mirrors the $opBasePath pattern used in assets/history.php for operation links.
+if ($isAdminContext) {
+    $assetHistoryBase = '/assets/admin/history';
+} elseif ($activeRoleContext !== null) {
+    $assetHistoryBase = '/assets/' . htmlspecialchars($activeRoleContext) . '/history';
+} else {
+    $assetHistoryBase = '/assets/history';
+}
 
 // --- Source asset location (for pre-selecting in confirm receipt forms) ---
 $sourceAsset = null;
@@ -171,7 +183,7 @@ if ($sourceAsset && $sourceAsset->location_type && $sourceAsset->location_id) {
     $sourceAssetLocationName = (new \App\Service\UexService())->getLocationName($sourceAsset->location_type, $sourceAsset->location_id);
 }
 
-$showActionsCol = $isPendingOp && $canManageAsset;
+$showActionsCol = ($isPendingOp && $canManageAsset) || $isAdmin;
 
 $actionColors = [
     AssetAction::ADD->value              => 'bg-success',
@@ -236,9 +248,7 @@ $statusColors = [
                         <td>
                             <?php
                             $assetHistoryUrl = !empty($log->asset_id)
-                                ? ($activeRoleContext
-                                    ? '/assets/' . htmlspecialchars($activeRoleContext) . '/history?id=' . (int)$log->asset_id
-                                    : '/assets/history?id=' . (int)$log->asset_id)
+                                ? $assetHistoryBase . '?id=' . (int)$log->asset_id
                                 : '';
                             ?>
                             <?php if (!empty($log->asset_name) && $assetHistoryUrl): ?>
@@ -296,120 +306,38 @@ $statusColors = [
                             $isWorkflowRow = !empty($logRequestType);
                             $showAction = false;
 
-                            if ($isWorkflowRow && $isPendingOp):
+                            // ─────────────────────────────────────────────────────────────
+                            // ADMIN CONTEXT — show only the "Delete record" button.
+                            // Admin actions are distinct from user/role workflow buttons
+                            // (approve, deny, cancel, confirm, etc.) which belong to the
+                            // operation manager or the involved users.
+                            // ─────────────────────────────────────────────────────────────
+                            if ($viewContext === 'admin' && $isAdmin):
+                            ?>
+                                <form method="post" action="/operation/manage" class="d-inline">
+                                    <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                    <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                    <input type="hidden" name="asset_log_id" value="<?= (int)$log->id ?>">
+                                    <input type="hidden" name="action" value="delete_asset_log">
+                                    <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                                    <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                                    <button type="submit" class="btn btn-sm btn-outline-danger"
+                                        data-confirm="<?= trans('operations.delete_record_warning') ?>" data-confirm-btn-class="btn-danger" data-confirm-btn-text="<?= trans('operations.delete_record') ?>" data-confirm-title="<?= trans('operations.confirm_delete_record') ?>">
+                                        <i class="bi bi-trash me-1"></i><?= trans('operations.delete_record') ?>
+                                    </button>
+                                </form>
+                            <?php
+                            elseif ($isWorkflowRow && $isPendingOp):
                                 // ─────────────────────────────────────────────────────────
-                                // ADMIN — Deny button on any workflow row
+                                // NON-ADMIN workflow actions (role/personal context only).
+                                // Admin context is handled above with a simple "Delete record"
+                                // button — admin does not use user/role workflow buttons.
                                 // ─────────────────────────────────────────────────────────
-                                if ($viewContext === 'admin'):
-                                    // For DONATION CLAIMED: show deny on DONATE row (deny donation)
-                                    //   and on CLAIM row (deny claim only)
-                                    if ($workflowType === AssetRequestType::DONATION->value && $workflowStatus === AssetStatus::CLAIMED->value):
-                                        if ($logActionVal === AssetAction::DONATE->value):
-                                            // Deny the entire donation
-                                            $showAction = true;
-                            ?>
-                                    <form method="post" action="/operation/manage" class="d-inline">
-                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
-                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
-                                        <input type="hidden" name="action" value="asset_deny">
-                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
-                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
-                                        <button type="submit" class="btn btn-sm btn-outline-danger"
-                                            data-confirm="<?= trans('assets.confirm_deny') ?>" data-confirm-btn-class="btn-danger" data-confirm-btn-text="<?= trans('assets.deny') ?>" data-confirm-title="<?= trans('assets.deny') ?>">
-                                            <i class="bi bi-x-lg me-1"></i><?= trans('assets.deny') ?>
-                                        </button>
-                                    </form>
-                            <?php
-                                        elseif ($logActionVal === AssetAction::CLAIM->value && $logStatus === AssetStatus::CLAIMED->value):
-                                            // Deny the claim only (cancel claim, donation goes back to PENDING)
-                                            $showAction = true;
-                            ?>
-                                    <form method="post" action="/operation/manage" class="d-inline">
-                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
-                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
-                                        <input type="hidden" name="action" value="asset_cancel_claim">
-                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
-                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
-                                        <button type="submit" class="btn btn-sm btn-outline-danger"
-                                            data-confirm="<?= trans('assets.confirm_cancel_claim') ?>" data-confirm-btn-class="btn-danger" data-confirm-btn-text="<?= trans('assets.cancel_claim') ?>" data-confirm-title="<?= trans('assets.cancel_claim') ?>">
-                                            <i class="bi bi-x-lg me-1"></i><?= trans('assets.cancel_claim') ?>
-                                        </button>
-                                    </form>
-                            <?php
-                                        endif;
-                                    elseif ($workflowType === AssetRequestType::TRANSFER_OFFER->value && $workflowStatus === AssetStatus::CLAIMED->value):
-                                        if ($logActionVal === AssetAction::TRANSFER_OFFER->value):
-                                            // Deny the entire transfer
-                                            $showAction = true;
-                            ?>
-                                    <form method="post" action="/operation/manage" class="d-inline">
-                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
-                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
-                                        <input type="hidden" name="action" value="asset_deny">
-                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
-                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
-                                        <button type="submit" class="btn btn-sm btn-outline-danger"
-                                            data-confirm="<?= trans('assets.confirm_deny') ?>" data-confirm-btn-class="btn-danger" data-confirm-btn-text="<?= trans('assets.deny') ?>" data-confirm-title="<?= trans('assets.deny') ?>">
-                                            <i class="bi bi-x-lg me-1"></i><?= trans('assets.deny') ?>
-                                        </button>
-                                    </form>
-                            <?php
-                                        elseif ($logActionVal === AssetAction::APPROVE->value && $logStatus === AssetStatus::CLAIMED->value):
-                                            // Cancel the acceptance only (transfer goes back to PENDING)
-                                            $showAction = true;
-                            ?>
-                                    <form method="post" action="/operation/manage" class="d-inline">
-                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
-                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
-                                        <input type="hidden" name="action" value="asset_cancel_claim">
-                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
-                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
-                                        <button type="submit" class="btn btn-sm btn-outline-danger"
-                                            data-confirm="<?= trans('assets.confirm_cancel_claim') ?>" data-confirm-btn-class="btn-danger" data-confirm-btn-text="<?= trans('assets.cancel_claim') ?>" data-confirm-title="<?= trans('assets.cancel_claim') ?>">
-                                            <i class="bi bi-x-lg me-1"></i><?= trans('assets.cancel_claim') ?>
-                                        </button>
-                                    </form>
-                            <?php
-                                        endif;
-                                    else:
-                                        // All other workflow types: deny button on the latest workflow log
-                                        // For SHARED_REQUEST, also show cancel request button
-                                        if ($log->id === $workflowLog->id):
-                            ?>
-                                    <form method="post" action="/operation/manage" class="d-inline">
-                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
-                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
-                                        <input type="hidden" name="action" value="asset_deny">
-                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
-                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
-                                        <button type="submit" class="btn btn-sm btn-outline-danger"
-                                            data-confirm="<?= trans('assets.confirm_deny') ?>" data-confirm-btn-class="btn-danger" data-confirm-btn-text="<?= trans('assets.deny') ?>" data-confirm-title="<?= trans('assets.deny') ?>">
-                                            <i class="bi bi-x-lg me-1"></i><?= trans('assets.deny') ?>
-                                        </button>
-                                    </form>
-                            <?php
-                                            if ($workflowType === AssetRequestType::SHARED_REQUEST->value):
-                            ?>
-                                    <form method="post" action="/operation/manage" class="d-inline ms-1">
-                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
-                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
-                                        <input type="hidden" name="action" value="asset_cancel_shared_request">
-                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
-                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
-                                        <button type="submit" class="btn btn-sm btn-outline-warning"
-                                            data-confirm="<?= trans('assets.confirm_cancel_request') ?? 'Are you sure you want to cancel this request?' ?>" data-confirm-btn-class="btn-warning" data-confirm-btn-text="<?= trans('assets.cancel_request') ?? 'Cancel Request' ?>" data-confirm-title="<?= trans('assets.cancel_request') ?? 'Cancel Request' ?>">
-                                            <i class="bi bi-x-circle me-1"></i><?= trans('assets.cancel_request') ?? 'Cancel Request' ?>
-                                        </button>
-                                    </form>
-                            <?php
-                                            endif;
-                                        endif;
-                                    endif;
 
                                 // ─────────────────────────────────────────────────────────
                                 // DONATION — PENDING (DONATE row)
                                 // ─────────────────────────────────────────────────────────
-                                elseif ($workflowType === AssetRequestType::DONATION->value && $workflowStatus === AssetStatus::PENDING->value
+                                if ($workflowType === AssetRequestType::DONATION->value && $workflowStatus === AssetStatus::PENDING->value
                                     && $logActionVal === AssetAction::DONATE->value):
                                     // Personal: Cancel donation (donor only)
                                     if ($isDonor && $viewContext === 'personal'):
@@ -903,8 +831,28 @@ $statusColors = [
                             <?php
                                     endif;
                                     // Manager (can_manage): Confirm + Deny
-                                    // Only the operation manager can confirm/deny, not asset initiators
-                                    if ($canManage):
+                                    // Only the operation manager can confirm/deny, not asset initiators.
+                                    // Unified role-context logic (matches _transactions.php $showRoleManageActions):
+                                    // actions are shown only when the viewer's role context (derived from the
+                                    // operation URL) matches the operation's manager_role (or it's a
+                                    // Personal/UNIT_ROLE op in personal view). This prevents the buttons from
+                                    // appearing in unrelated role views (e.g. a CAPTAIN-managed op viewed in
+                                    // the /bank/banker context). NOTE: the local $viewContext in this partial
+                                    // is a different abstraction ('personal'|'admin'|'role') and cannot be
+                                    // used here — we derive the role slug directly from the URL like detail.php.
+                                    $opViewRole = null;
+                                    if (preg_match('#^/bank/(admin|banker|captain|merchant)/operation#', $currentUri, $opRoleMatch)) {
+                                        $opViewRole = strtolower($opRoleMatch[1]);
+                                    } elseif (preg_match('#^/assets/(admin|banker|captain|merchant|storekeeper)/#', $currentUri, $opRoleMatch)) {
+                                        $opViewRole = strtolower($opRoleMatch[1]);
+                                    }
+                                    $opManagerRoleLower = strtolower($permissions['manager_role'] ?? 'personal');
+                                    $opIsPersonalManaged = in_array($opManagerRoleLower, ['', 'personal', SystemRole::UNIT_ROLE->value], true);
+                                    $showEventUseManagerActions = $canManage && (
+                                        ($opViewRole === null && $opIsPersonalManaged)
+                                        || $opViewRole === $opManagerRoleLower
+                                    );
+                                    if ($showEventUseManagerActions):
                             ?>
                                     <form method="post" action="/operation/manage" class="d-inline ms-1">
                                         <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">

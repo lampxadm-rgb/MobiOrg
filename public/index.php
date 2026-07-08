@@ -192,6 +192,7 @@ $routes = [
     'POST /admin/events/save'             => [\App\Controller\AdminEventController::class, 'save'],
     'POST /admin/events/delete'           => [\App\Controller\AdminEventController::class, 'delete'],
     'POST /admin/events/save-voice-channels' => [\App\Controller\AdminEventController::class, 'saveVoiceChannels'],
+    'POST /admin/events/save-bot-config'     => [\App\Controller\AdminEventController::class, 'saveBotConfig'],
 
     // --- ADMIN: CREDITS ---
     'GET /admin/credits/adjust'  => [\App\Controller\ProfileController::class, 'adminAdjustCredits'],
@@ -212,6 +213,7 @@ $routes = [
     'POST /api/bot/register'        => [\App\Controller\Api\BotController::class, 'register'],
     'POST /api/bot/reset-password'  => [\App\Controller\Api\BotController::class, 'resetPassword'],
     'POST /api/bot/user'            => [\App\Controller\Api\BotController::class, 'updateUser'],
+    'POST /api/bot/test'            => [\App\Controller\Api\BotController::class, 'testConnection'],
     // Bot-secured endpoints (requireBotSecret called inline in route)
     'GET /api/bot/event-channels'   => [\App\Controller\Api\EventApiController::class, 'getChannels'],
     'POST /api/bot/event-channels'  => [\App\Controller\Api\EventApiController::class, 'getChannels'],
@@ -391,18 +393,92 @@ $deprecatedRoutes = [
     'GET /bank/salary-payment/create'  => '/bank/banker/salary-payment/create',
 ];
 
+// --- Public routes (no auth required) ---
+// Guests can access these without being redirected to /login.
+$publicRoutes = [
+    'GET /',
+    'GET /index.php',
+    // Auth
+    'GET /login',
+    'GET /login/oauth',
+    'POST /login/password',
+    'GET /callback',
+    'GET /logout',
+    // Bot API (uses IP + secret auth, not session)
+    'POST /api/bot/sync-roles',
+    'GET /api/bot/config',
+    'POST /api/bot/register',
+    'POST /api/bot/reset-password',
+    'POST /api/bot/user',
+    'POST /api/bot/test',
+    'GET /api/bot/event-channels',
+    'POST /api/bot/event-channels',
+    'POST /api/bot/event-signup',
+    'POST /api/bot/presence',
+];
+
+// Regex patterns for public dynamic routes (prefixes)
+$publicRoutePatterns = [
+    '#^POST /api/bot/#',
+];
+
+/**
+ * Centralized authentication guard.
+ * If the user is not logged in and the route is not public,
+ * save the requested URL for post-login resume and redirect to /login.
+ * HTMX-aware: emits HX-Redirect header instead of Location for HTMX requests.
+ */
+function requireAuthOrRedirect(string $routeKey, string $requestUri): void
+{
+    // Public route? → allow
+    global $publicRoutes, $publicRoutePatterns;
+    if (in_array($routeKey, $publicRoutes, true)) {
+        return;
+    }
+    foreach ($publicRoutePatterns as $pattern) {
+        if (preg_match($pattern, $routeKey)) {
+            return;
+        }
+    }
+    // Authenticated? → allow
+    if (isset($_SESSION['user_id'])) {
+        return;
+    }
+    // Not authenticated → save return URL and redirect to /login
+    $_SESSION['redirect_after_login'] = $_SERVER['REQUEST_URI'] ?? '/';
+    $_SESSION['flash'] = [
+        'type' => 'info',
+        'message' => trans('messages.login_required'),
+    ];
+    if (isset($_SERVER['HTTP_HX_REQUEST'])) {
+        http_response_code(200);
+        header('HX-Redirect: /login');
+    } else {
+        header('Location: /login');
+    }
+    exit;
+}
+
 // --- Route Dispatcher ---
 $routeKey = $requestMethod . ' ' . $requestUri;
 
+// Bot API port guard: only serve /api/bot/* on the configured local port.
+// Requests from the public internet (e.g. port 443) fall through to the 404 handler.
+$skipBotRoutes = str_starts_with($requestUri, '/api/bot/')
+    && (int)($_SERVER['SERVER_PORT'] ?? 0) !== (int)($_ENV['PORTAL_PORT'] ?? 0);
+
 try {
     // 1. Check deprecated routes first
-    if (isset($deprecatedRoutes[$routeKey])) {
+    if (!$skipBotRoutes && isset($deprecatedRoutes[$routeKey])) {
         header('Location: ' . $deprecatedRoutes[$routeKey], true, 301);
         exit;
     }
 
     // 2. Check static route table
-    if (isset($routes[$routeKey])) {
+    if (!$skipBotRoutes && isset($routes[$routeKey])) {
+        // Auth guard: redirect guests to /login (with return-to)
+        requireAuthOrRedirect($routeKey, $requestUri);
+
         [$controllerClass, $method] = $routes[$routeKey];
         
         // Special pre-dispatch hooks
@@ -421,18 +497,23 @@ try {
     }
 
     // 3. Check dynamic routes (regex)
-    foreach ($dynamicRoutes as $pattern => $routeInfo) {
-        if (preg_match($pattern, $routeKey, $matches)) {
-            [$controllerClass, $method, $paramMap] = $routeInfo;
-            $args = $paramMap($matches);
-            
-            if ($container->has($controllerClass)) {
-                $controller = $container->get($controllerClass);
-            } else {
-                $controller = new $controllerClass();
+    if (!$skipBotRoutes) {
+        foreach ($dynamicRoutes as $pattern => $routeInfo) {
+            if (preg_match($pattern, $routeKey, $matches)) {
+                // Auth guard: redirect guests to /login (with return-to)
+                requireAuthOrRedirect($routeKey, $requestUri);
+
+                [$controllerClass, $method, $paramMap] = $routeInfo;
+                $args = $paramMap($matches);
+                
+                if ($container->has($controllerClass)) {
+                    $controller = $container->get($controllerClass);
+                } else {
+                    $controller = new $controllerClass();
+                }
+                $controller->$method(...$args);
+                exit;
             }
-            $controller->$method(...$args);
-            exit;
         }
     }
 
@@ -440,7 +521,22 @@ try {
     //    with routes that used strpos matching, e.g. /callback, /events/edit?id=X)
     //    These are already in the static table with GET, so this is mainly a safety net.
     
-    // 5. 404 Not Found
+    // 5. 404 Not Found — redirect logged-in users to / with flash, guests to /login
+    if (isset($_SESSION['user_id'])) {
+        $_SESSION['flash'] = [
+            'type' => 'warning',
+            'message' => trans('messages.page_not_found'),
+        ];
+        if (isset($_SERVER['HTTP_HX_REQUEST'])) {
+            http_response_code(200);
+            header('HX-Redirect: /');
+        } else {
+            header('Location: /');
+        }
+        exit;
+    }
+    // Guest hitting a 404: treat like any other protected route
+    requireAuthOrRedirect($routeKey, $requestUri);
     http_response_code(404);
     echo "404 Not Found";
 

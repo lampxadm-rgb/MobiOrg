@@ -17,8 +17,12 @@ class BotController extends Controller
         $this->logger = new \App\Service\LoggerService();
         $this->userService = new \App\Service\UserService();
 
-        // Security Check: Only allow localhost
-        if ($_SERVER['REMOTE_ADDR'] !== '127.0.0.1' && $_SERVER['REMOTE_ADDR'] !== '::1') {
+        // Security Check: Only allow localhost (configurable via DISCORD_BOT_HOST)
+        $allowedHosts = ['127.0.0.1', '::1'];
+        if (!empty($_ENV['DISCORD_BOT_HOST'])) {
+            $allowedHosts[] = $_ENV['DISCORD_BOT_HOST'];
+        }
+        if (!in_array($_SERVER['REMOTE_ADDR'] ?? '', $allowedHosts, true)) {
             $this->jsonResponse(['error' => trans('api.errors.forbidden_localhost_only')], 403);
             exit;
         }
@@ -69,13 +73,43 @@ class BotController extends Controller
             if (!is_array($voiceChannels)) {
                 $voiceChannels = [];
             }
-            
+
             return $this->jsonResponse([
                 'verification_role_id' => $verificationRoleId,
                 'presence_voice_channels' => $voiceChannels,
+                'org_tag' => config('app.tag', 'DSC'),
+                'site_url' => config('app.url', ''),
+                'event_presence' => (float)$settingService->get('event_presence', '50'),
+                'event_check_interval' => (int)$settingService->get('event_check_interval', '60'),
+                'events_cleanup_interval' => (int)$settingService->get('events_cleanup_interval', '300'),
+                'event_cleanup_delay_hours' => (float)$settingService->get('event_cleanup_delay_hours', '24'),
             ]);
         } catch (\Exception $e) {
             return $this->jsonResponse(['error' => $e->getMessage()], 500);
+        }
+    }
+
+    public function testConnection()
+    {
+        try {
+            $db = \App\Core\Database::getInstance();
+            $pdo = $db->getConnection();
+
+            // Test DB with a simple query
+            $stmt = $pdo->query('SELECT COUNT(*) FROM users');
+            $userCount = (int)$stmt->fetchColumn();
+
+            return $this->jsonResponse([
+                'status' => 'ok',
+                'database' => 'connected',
+                'user_count' => $userCount,
+            ]);
+        } catch (\Exception $e) {
+            return $this->jsonResponse([
+                'status' => 'error',
+                'database' => 'error',
+                'message' => $e->getMessage(),
+            ], 500);
         }
     }
 

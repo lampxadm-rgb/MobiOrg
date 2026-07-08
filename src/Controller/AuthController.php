@@ -42,7 +42,7 @@ class AuthController extends Controller
         try {
             if ($this->authService->loginWithPassword($username, $password, $remember)) {
                 $this->addFlash('success', trans('messages.login') . ' ' . $username);
-                $this->redirect('/');
+                $this->redirectAfterLogin();
             } else {
                 $this->addFlash('danger', trans('messages.credential_err'));
                 $this->redirect('/login');
@@ -169,7 +169,7 @@ class AuthController extends Controller
             $this->addFlash('danger', $e->getMessage());
         }
 
-        $this->redirect('/');
+        $this->redirectAfterLogin();
     }
 
     public function logout()
@@ -177,5 +177,21 @@ class AuthController extends Controller
         $this->authService->logout();
         $this->addFlash('info', trans('messages.logout'));
         $this->redirect('/');
+    }
+
+    /**
+     * Redirect to the URL the user originally requested before being sent to /login.
+     * Falls back to '/' if no return-to URL is stored or if it's invalid.
+     * Security: only allows internal paths (starting with '/', not '//').
+     */
+    private function redirectAfterLogin(): void
+    {
+        $returnTo = $_SESSION['redirect_after_login'] ?? '/';
+        unset($_SESSION['redirect_after_login']);
+        // Safety: only allow internal paths, prevent open redirect
+        if ($returnTo === '' || $returnTo[0] !== '/' || str_starts_with($returnTo, '//')) {
+            $returnTo = '/';
+        }
+        $this->redirect($returnTo);
     }
 }

@@ -36,9 +36,14 @@ class AssetController extends Controller
     private function requireAuth(): void
     {
         if (!$this->authService->isAuthenticated()) {
-            http_response_code(401);
-            echo trans('assets.errors.unauthorized');
-            exit;
+            // Defense-in-depth: the router-level auth guard should catch this first.
+            // If we ever get here, redirect to /login with flash instead of a bare 401 page.
+            $_SESSION['redirect_after_login'] = $_SERVER['REQUEST_URI'] ?? '/';
+            $_SESSION['flash'] = [
+                'type' => 'info',
+                'message' => trans('messages.login_required'),
+            ];
+            $this->redirect('/login');
         }
     }
 

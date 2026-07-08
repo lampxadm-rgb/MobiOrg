@@ -90,11 +90,20 @@ class AdminEventController extends Controller
             $voiceChannels = [];
         }
 
+        // Fetch bot event config settings
+        $botConfig = [
+            'event_presence' => (float)$this->settingService->get('event_presence', '50'),
+            'event_check_interval' => (int)$this->settingService->get('event_check_interval', '60'),
+            'events_cleanup_interval' => (int)$this->settingService->get('events_cleanup_interval', '300'),
+            'event_cleanup_delay_hours' => (float)$this->settingService->get('event_cleanup_delay_hours', '24'),
+        ];
+
         $this->render('admin/events_config', [
             'pageTitle' => trans('admin_events.title'),
             'categories' => $categories,
             'available_roles' => $available_roles,
-            'voice_channels' => $voiceChannels
+            'voice_channels' => $voiceChannels,
+            'bot_config' => $botConfig,
         ]);
     }
 
@@ -193,6 +202,36 @@ class AdminEventController extends Controller
             $logger->info('ADMIN', 'Updated voice channels for presence monitoring', ['count' => count($voiceChannels)]);
 
             $this->addFlash('success', trans('admin_events.voice_channels_saved_success'));
+            $this->redirect('/admin/events');
+        }
+    }
+
+    // --- BOT EVENT CONFIG (ADMIN ONLY) ---
+
+    public function saveBotConfig()
+    {
+        $this->enforceAdmin();
+
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $eventPresence = max(0, min(100, (float)($_POST['event_presence'] ?? 50)));
+            $eventCheckInterval = max(10, (int)($_POST['event_check_interval'] ?? 60));
+            $eventsCleanupInterval = max(10, (int)($_POST['events_cleanup_interval'] ?? 300));
+            $eventCleanupDelayHours = max(0, (float)($_POST['event_cleanup_delay_hours'] ?? 24));
+
+            $this->settingService->set('event_presence', (string)$eventPresence);
+            $this->settingService->set('event_check_interval', (string)$eventCheckInterval);
+            $this->settingService->set('events_cleanup_interval', (string)$eventsCleanupInterval);
+            $this->settingService->set('event_cleanup_delay_hours', (string)$eventCleanupDelayHours);
+
+            $logger = new \App\Service\LoggerService();
+            $logger->info('ADMIN', 'Updated bot event config', [
+                'event_presence' => $eventPresence,
+                'event_check_interval' => $eventCheckInterval,
+                'events_cleanup_interval' => $eventsCleanupInterval,
+                'event_cleanup_delay_hours' => $eventCleanupDelayHours,
+            ]);
+
+            $this->addFlash('success', trans('admin_events.bot_config_saved_success'));
             $this->redirect('/admin/events');
         }
     }

@@ -140,8 +140,12 @@ class AppMiddleware
      */
     public static function requireBotSecret()
     {
-        // Security Check: Only allow localhost
-        if ($_SERVER['REMOTE_ADDR'] !== '127.0.0.1' && $_SERVER['REMOTE_ADDR'] !== '::1') {
+        // Security Check: Only allow localhost (configurable via DISCORD_BOT_HOST)
+        $allowedHosts = ['127.0.0.1', '::1'];
+        if (!empty($_ENV['DISCORD_BOT_HOST'])) {
+            $allowedHosts[] = $_ENV['DISCORD_BOT_HOST'];
+        }
+        if (!in_array($_SERVER['REMOTE_ADDR'] ?? '', $allowedHosts, true)) {
             http_response_code(403);
             echo json_encode(['error' => 'Forbidden: Localhost only']);
             exit;

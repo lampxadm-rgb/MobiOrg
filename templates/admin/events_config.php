@@ -232,6 +232,46 @@
                 </form>
             </div>
         </div>
+
+        <!-- Bot Event Settings -->
+        <div class="card shadow-sm mt-4">
+            <div class="card-header">
+                <h3 class="card-title h5 mb-0"><i class="bi bi-gear"></i> <?= trans('admin_events.bot_config_title'); ?></h3>
+            </div>
+            <div class="card-body">
+                <p class="text-muted small"><?= trans('admin_events.bot_config_desc'); ?></p>
+                <form method="post" action="/admin/events/save-bot-config">
+                    <?= csrf_field() ?>
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label fw-bold"><?= trans('admin_events.bot_config_event_presence'); ?></label>
+                            <input type="number" step="0.1" min="0" max="100" name="event_presence" class="form-control" value="<?= htmlspecialchars((string)($bot_config['event_presence'] ?? 50)); ?>">
+                            <div class="form-text"><?= trans('admin_events.bot_config_event_presence_help'); ?></div>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-bold"><?= trans('admin_events.bot_config_event_check_interval'); ?></label>
+                            <input type="number" step="1" min="10" name="event_check_interval" class="form-control" value="<?= htmlspecialchars((string)($bot_config['event_check_interval'] ?? 60)); ?>">
+                            <div class="form-text"><?= trans('admin_events.bot_config_event_check_interval_help'); ?></div>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-bold"><?= trans('admin_events.bot_config_events_cleanup_interval'); ?></label>
+                            <input type="number" step="1" min="10" name="events_cleanup_interval" class="form-control" value="<?= htmlspecialchars((string)($bot_config['events_cleanup_interval'] ?? 300)); ?>">
+                            <div class="form-text"><?= trans('admin_events.bot_config_events_cleanup_interval_help'); ?></div>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-bold"><?= trans('admin_events.bot_config_event_cleanup_delay_hours'); ?></label>
+                            <input type="number" step="0.1" min="0" name="event_cleanup_delay_hours" class="form-control" value="<?= htmlspecialchars((string)($bot_config['event_cleanup_delay_hours'] ?? 24)); ?>">
+                            <div class="form-text"><?= trans('admin_events.bot_config_event_cleanup_delay_hours_help'); ?></div>
+                        </div>
+                    </div>
+                    <div class="mt-3">
+                        <button type="submit" class="btn btn-primary d-flex align-items-center gap-2">
+                            <i class="bi bi-save"></i> <?= trans('admin_events.bot_config_save'); ?>
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
     </div>
 </div>
 

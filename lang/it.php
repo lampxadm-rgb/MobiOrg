@@ -979,6 +979,7 @@ return [
     'none' => 'Nessuno',
     'no_special_access' => '-- Nessun Accesso Speciale --',
     'flash_update' => 'ruolo aggiornato',
+    'unknown_role' => 'Ruolo Sconosciuto',
   ],
   'admin_dashboard' => 
   [
@@ -1152,6 +1153,18 @@ return [
     'voice_channels_save' => 'Salva Canali Vocali',
     'voice_channels_saved_success' => 'Canali vocali per il monitoraggio presenze salvati con successo.',
     'voice_channels_none' => 'Nessun canale vocale o palco trovato sul server Discord.',
+    'bot_config_title' => 'Impostazioni Bot Eventi',
+    'bot_config_desc' => 'Configura il comportamento del bot per il monitoraggio delle presenze degli eventi e la pulizia. Queste impostazioni vengono caricate dal bot all\'avvio.',
+    'bot_config_event_presence' => 'Soglia Presenza (%)',
+    'bot_config_event_presence_help' => 'Percentuale minima della durata dell\'evento in cui un utente deve essere in voce per essere segnato come presente.',
+    'bot_config_event_check_interval' => 'Intervallo Controllo Presenze (secondi)',
+    'bot_config_event_check_interval_help' => 'Quanto spesso il bot controlla la presenza nei canali vocali per gli eventi attivi.',
+    'bot_config_events_cleanup_interval' => 'Intervallo Pulizia (secondi)',
+    'bot_config_events_cleanup_interval_help' => 'Quanto spesso il bot cerca messaggi evento scaduti da eliminare.',
+    'bot_config_event_cleanup_delay_hours' => 'Ritardo Pulizia (ore)',
+    'bot_config_event_cleanup_delay_hours_help' => 'Ore da attendere dopo la fine di un evento prima di eliminare il suo messaggio di annuncio.',
+    'bot_config_save' => 'Salva Impostazioni Bot',
+    'bot_config_saved_success' => 'Impostazioni bot eventi salvate con successo.',
   ],
   'messages' => 
   [
@@ -1169,6 +1182,8 @@ return [
     'saved_success' => 'salvato',
     'access_denied' => 'Accesso negato.',
     'unauthorized' => 'Non hai i permessi per accedere a questa pagina.',
+    'login_required' => 'Effettua il login per accedere a quella pagina.',
+    'page_not_found' => 'Pagina non trovata.',
   ],
   'api' => 
   [
@@ -1292,10 +1307,6 @@ return [
       'not_pending_status' => 'La transazione non è in stato PENDING.',
       'no_associated_operation' => 'La transazione non ha un\'operazione associata.',
     ],
-  ],
-  'roles' => 
-  [
-    'unknown_role' => 'Ruolo Sconosciuto',
   ],
   'wipe' =>
   [

@@ -980,6 +980,7 @@ By continuing to browse, you accept the use of these operational cookies.',
     'none' => 'None',
     'no_special_access' => '-- No Special Access --',
     'flash_update' => 'Role updated',
+    'unknown_role' => 'Unknown Role',
   ],
   'admin_dashboard' => 
   [
@@ -1153,6 +1154,18 @@ By continuing to browse, you accept the use of these operational cookies.',
     'voice_channels_save' => 'Save Voice Channels',
     'voice_channels_saved_success' => 'Voice channels for presence monitoring saved successfully.',
     'voice_channels_none' => 'No voice or stage channels found on the Discord server.',
+    'bot_config_title' => 'Bot Event Settings',
+    'bot_config_desc' => 'Configure the bot behavior for event presence monitoring and cleanup. These settings are fetched by the bot on startup.',
+    'bot_config_event_presence' => 'Presence Threshold (%)',
+    'bot_config_event_presence_help' => 'Minimum percentage of event duration a user must be in voice to be marked as present.',
+    'bot_config_event_check_interval' => 'Presence Check Interval (seconds)',
+    'bot_config_event_check_interval_help' => 'How often the bot checks voice channel presence for active events.',
+    'bot_config_events_cleanup_interval' => 'Cleanup Interval (seconds)',
+    'bot_config_events_cleanup_interval_help' => 'How often the bot scans for expired event messages to delete.',
+    'bot_config_event_cleanup_delay_hours' => 'Cleanup Delay (hours)',
+    'bot_config_event_cleanup_delay_hours_help' => 'Hours to wait after an event ends before deleting its announcement message.',
+    'bot_config_save' => 'Save Bot Settings',
+    'bot_config_saved_success' => 'Bot event settings saved successfully.',
   ],
   'messages' => 
   [
@@ -1170,6 +1183,8 @@ By continuing to browse, you accept the use of these operational cookies.',
     'saved_success' => 'Saved',
     'access_denied' => 'Access denied.',
     'unauthorized' => 'You do not have permission to access this page.',
+    'login_required' => 'Please log in to access that page.',
+    'page_not_found' => 'Page not found.',
   ],
   'api' => 
   [
@@ -1292,10 +1307,6 @@ By continuing to browse, you accept the use of these operational cookies.',
       'not_pending_status' => 'Transaction is not in PENDING status.',
       'no_associated_operation' => 'Transaction has no associated operation.',
     ],
-  ],
-  'roles' => 
-  [
-    'unknown_role' => 'Unknown Role',
   ],
   'wipe' =>
   [

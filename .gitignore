@@ -1,6 +1,6 @@
 # Ignore html files
 .env
-public/robots.txt
+
 public/tmp/
 public/test*
 public/uploads/org/*

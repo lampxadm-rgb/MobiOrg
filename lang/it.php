@@ -1175,6 +1175,8 @@ return [
     'oauth_missed' => 'Codice OAuth mancante.',
     'oauth_fail' => 'Login Discord fallito.',
     'oauth_fail_data' => 'Impossibile recuperare dati utente da Discord.',
+    'sso_token_missing' => 'Token SSO mancante. Riprova ad accedere.',
+    'sso_token_invalid' => 'Token SSO non valido, scaduto o già utilizzato. Riprova ad accedere.',
     'no_verification' => 'Accesso negato: Ruolo di verifica mancante.',
     'no_verification_config' => 'Configurazione sicurezza incompleta (VERIFICATION_ROLE_ID mancante).',
     'bruteforce' => 'Troppi tentativi falliti. Riprova più tardi.',

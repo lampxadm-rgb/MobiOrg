@@ -26,8 +26,9 @@ App\Core\Translator::init();
 App\Core\AppMiddleware::run();
 
 // Set Global Timezone
+// Priority: system_settings (per-org admin config) > TIMEZONE env var (provisioning) > Europe/Rome
 $settingService = new \App\Service\SystemSettingService();
-$globalTimezone = $settingService->get('timezone', 'Europe/Rome');
+$globalTimezone = $settingService->get('timezone', $_ENV['TIMEZONE'] ?? 'Europe/Rome');
 date_default_timezone_set($globalTimezone);
 
 // Basic Router (Example)
@@ -40,6 +41,8 @@ $requestMethod = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $postOnlyRoutes = [
     // Auth
     '/login/password',
+    // SSO (token submitted via POST form from portal)
+    '/sso/callback',
     // Admin settings
     '/admin/settings/update',
     '/admin/bank/update',
@@ -168,6 +171,10 @@ $routes = [
     'POST /login/password' => [\App\Controller\AuthController::class, 'processPasswordLogin'],
     'GET /callback'      => [\App\Controller\AuthController::class, 'callback'],
     'GET /logout'        => [\App\Controller\AuthController::class, 'logout'],
+
+    // --- SSO (Centralized OAuth via Portal) ---
+    'GET /sso/login'     => [\App\Controller\AuthController::class, 'ssoLogin'],
+    'POST /sso/callback' => [\App\Controller\AuthController::class, 'ssoCallback'],
 
     // --- ADMIN ---
     'GET /admin'                  => [\App\Controller\AdminController::class, 'index'],
@@ -404,6 +411,9 @@ $publicRoutes = [
     'POST /login/password',
     'GET /callback',
     'GET /logout',
+    // SSO (centralized OAuth via portal — token is the CSRF protection)
+    'GET /sso/login',
+    'POST /sso/callback',
     // Bot API (uses IP + secret auth, not session)
     'POST /api/bot/sync-roles',
     'GET /api/bot/config',

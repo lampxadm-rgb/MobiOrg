@@ -41,7 +41,8 @@ class AppMiddleware
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $uri = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
             // Escludi le rotte dell'API interna usata dal Bot (usano X-BOT-SECRET e verificano la porta)
-            if (!str_starts_with($uri, '/api/bot/')) {
+            // Escludi /sso/callback (il token SSO one-time è la protezione CSRF)
+            if (!str_starts_with($uri, '/api/bot/') && $uri !== '/sso/callback') {
                 
                                 $headers = getallheaders();
                 $headerToken = '';

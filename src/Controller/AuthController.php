@@ -84,12 +84,87 @@ class AuthController extends Controller
             $this->redirect('/');
         }
 
-        // 2b. Sync con Bot (Legacy check & Role Sync)
+        $this->processDiscordLogin($discordUser);
+    }
+
+    // =========================================================================
+    // SSO (Centralized OAuth via Portal)
+    // =========================================================================
+
+    /**
+     * GET /sso/login — Redirect to the portal SSO login page.
+     *
+     * The portal handles Discord OAuth and redirects back to /sso/callback
+     * via an auto-submitting POST form (token in body, not URL).
+     */
+    public function ssoLogin()
+    {
+        $returnTo = $_GET['return_to'] ?? '/';
+        // Safety: only allow internal paths
+        if ($returnTo === '' || $returnTo[0] !== '/' || str_starts_with($returnTo, '//')) {
+            $returnTo = '/';
+        }
+        $_SESSION['redirect_after_login'] = $returnTo;
+
+        $url = $this->discordService->getSsoLoginUrl($returnTo);
+        $this->redirect($url);
+    }
+
+    /**
+     * POST /sso/callback — Handle the SSO token from the portal.
+     *
+     * The portal renders an auto-submitting POST form that submits the token
+     * to this endpoint. The token is consumed via the portal's Registry API
+     * to get the Discord user identity, then the same login logic as callback()
+     * is applied (find/create user, bot role sync, verification, login).
+     */
+    public function ssoCallback()
+    {
+        $token = $_POST['token'] ?? '';
+        if ($token === '') {
+            $this->addFlash('danger', trans('messages.sso_token_missing'));
+            $this->redirect('/login');
+        }
+
+        // Consume the token via the portal Registry API
+        $ssoData = $this->discordService->consumeSsoToken($token);
+        if (!$ssoData || !($ssoData['discord_id'] ?? '')) {
+            $this->addFlash('danger', trans('messages.sso_token_invalid'));
+            $this->redirect('/login');
+        }
+
+        // Convert SSO response to the format expected by processDiscordLogin
+        $discordUser = [
+            'id' => $ssoData['discord_id'],
+            'username' => $ssoData['username'] ?? '',
+            'global_name' => $ssoData['global_name'] ?? '',
+            'avatar' => $ssoData['avatar'] ?? '',
+        ];
+
+        // Use return_to from SSO data if session doesn't have it
+        if (empty($_SESSION['redirect_after_login']) && !empty($ssoData['return_to'])) {
+            $returnTo = $ssoData['return_to'];
+            if ($returnTo !== '' && $returnTo[0] === '/' && !str_starts_with($returnTo, '//')) {
+                $_SESSION['redirect_after_login'] = $returnTo;
+            }
+        }
+
+        $this->processDiscordLogin($discordUser);
+    }
+
+    /**
+     * Shared login logic used by both callback() (direct OAuth) and ssoCallback() (SSO).
+     *
+     * @param array $discordUser Discord user data {id, username, global_name, avatar, ...}
+     */
+    private function processDiscordLogin(array $discordUser)
+    {
+        // 1. Sync con Bot (Legacy check & Role Sync)
         $guildMember = $this->discordService->getGuildMember($discordUser['id']);
         $rolesJson = '[]';
         $nick = null;
 
-        // 3. Cerca o Crea Utente
+        // 2. Cerca o Crea Utente
         $userService = new \App\Service\UserService();
         $user = $userService->findByDiscordId($discordUser['id']);
         
@@ -157,7 +232,7 @@ class AuthController extends Controller
         // Aggiorna dati sempre (se passato il check) e salva stato locked=false
         $userService->save($user);
 
-        // 4. Login nel sistema
+        // 3. Login nel sistema
         try {
             $this->authService->loginUser($user, 'Discord');
             // Log in using remember me if we want to retain session, since Discord OAuth doesn't have a checkbox

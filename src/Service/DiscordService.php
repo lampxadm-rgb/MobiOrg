@@ -20,6 +20,91 @@ class DiscordService
         $this->botUrl = "http://$host:$port";
     }
 
+    // =========================================================================
+    // SSO (Centralized OAuth via Portal)
+    // =========================================================================
+
+    /**
+     * Check if SSO via portal is enabled (PORTAL_URL is set in .env).
+     * When enabled, login redirects to the portal instead of doing direct OAuth.
+     */
+    public function isSsoEnabled(): bool
+    {
+        return !empty($_ENV['PORTAL_URL']);
+    }
+
+    /**
+     * Build the portal SSO login URL.
+     *
+     * The portal handles Discord OAuth and redirects back to this container's
+     * /sso/callback via an auto-submitting POST form.
+     *
+     * @param string $returnTo Where to redirect after login (default '/')
+     * @return string The portal SSO login URL
+     */
+    public function getSsoLoginUrl(string $returnTo = '/'): string
+    {
+        $portalUrl = rtrim($_ENV['PORTAL_URL'] ?? '', '/');
+        $orgSlug = $_ENV['ORG_SLUG'] ?? '';
+
+        $params = http_build_query([
+            'org' => $orgSlug,
+            'return_to' => $returnTo,
+        ]);
+
+        return $portalUrl . '/sso/login?' . $params;
+    }
+
+    /**
+     * Consume a one-time SSO token by calling the portal's Registry API.
+     *
+     * Sends the token + per-org credentials to the portal, which validates
+     * the token and returns the Discord user identity.
+     *
+     * @param string $token The SSO token from the POST body
+     * @return array|null Discord user data {discord_id, username, global_name, avatar, discriminator, return_to} or null
+     */
+    public function consumeSsoToken(string $token): ?array
+    {
+        $registryUrl = rtrim($_ENV['REGISTRY_URL'] ?? '', '/');
+        $apiKey = $_ENV['REGISTRY_API_KEY'] ?? '';
+        $orgSlug = $_ENV['ORG_SLUG'] ?? '';
+        $botSecret = $_ENV['REGISTER_SECRET'] ?? '';
+
+        $url = $registryUrl . '/sso/consume';
+        $body = json_encode([
+            'token' => $token,
+            'org_slug' => $orgSlug,
+            'bot_secret' => $botSecret,
+        ]);
+
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 10);
+        curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, [
+            'Content-Type: application/json',
+            'Accept: application/json',
+            'X-REGISTRY-KEY: ' . $apiKey,
+        ]);
+
+        $response = curl_exec($ch);
+        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+
+        if ($httpCode !== 200 || !$response) {
+            return null;
+        }
+
+        $data = json_decode($response, true);
+        if (!is_array($data) || !($data['success'] ?? false)) {
+            return null;
+        }
+
+        return $data;
+    }
+
     public function getLoginUrl(): string
     {
         $params = http_build_query([

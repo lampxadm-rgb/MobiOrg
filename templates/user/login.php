@@ -7,8 +7,9 @@
             <div class="card-body p-4">
                 
                 <!-- Discord Login -->
+                <?php $ssoEnabled = !empty($_ENV['PORTAL_URL']); ?>
                 <div class="d-grid gap-2 mb-4">
-                    <a href="/login/oauth" class="btn btn-primary btn-lg">
+                    <a href="<?= $ssoEnabled ? '/sso/login' : '/login/oauth' ?>" class="btn btn-primary btn-lg">
                         <i class="bi bi-discord"></i> <?= trans('general.login_with_discord') ?>
                     </a>
                 </div>

@@ -13,8 +13,7 @@ class DiscordService
     {
         $this->clientId = $_ENV['DISCORD_CLIENT_ID'] ?? '';
         $this->clientSecret = $_ENV['DISCORD_CLIENT_SECRET'] ?? '';
-        // $this->redirectUri = $_ENV['DISCORD_REDIRECT_URI'] ?? '';
-        $this->redirectUri = (config('app.url') ?? '') . '/callback';
+        $this->redirectUri = $_ENV['DISCORD_REDIRECT_URI'] ?? '';
         
         $host = $_ENV['DISCORD_BOT_HOST'] ?? '127.0.0.1';
         $port = $_ENV['DISCORD_BOT_PORT'] ?? '';

@@ -143,7 +143,18 @@ class AppMiddleware
         // Security Check: Only allow localhost (configurable via DISCORD_BOT_HOST)
         $allowedHosts = ['127.0.0.1', '::1'];
         if (!empty($_ENV['DISCORD_BOT_HOST'])) {
-            $allowedHosts[] = $_ENV['DISCORD_BOT_HOST'];
+            // $allowedHosts[] = $_ENV['DISCORD_BOT_HOST'];
+            $botHost = $_ENV['DISCORD_BOT_HOST'];
+            // Se è già un IP, aggiungilo direttamente; altrimenti risolvi il nome DNS
+            // (es. nel setup container DISCORD_BOT_HOST='bot' → IP del container sulla rete dsc-net)
+            if (!filter_var($botHost, FILTER_VALIDATE_IP)) {
+                $resolved = @gethostbyname($botHost);
+                if ($resolved && $resolved !== $botHost) {
+                    $allowedHosts[] = $resolved;
+                }
+            } else {
+                $allowedHosts[] = $botHost;
+            }
         }
         if (!in_array($_SERVER['REMOTE_ADDR'] ?? '', $allowedHosts, true)) {
             http_response_code(403);

@@ -121,14 +121,18 @@ class AuthController extends Controller
     public function ssoCallback()
     {
         $token = $_POST['token'] ?? '';
+        file_put_contents('/tmp/sso_debug.log', date('Y-m-d H:i:s') . ' ssoCallback START: token=' . substr($token, 0, 20) . '... POST=' . json_encode($_POST) . "\n", FILE_APPEND);
         if ($token === '') {
+            file_put_contents('/tmp/sso_debug.log', date('Y-m-d H:i:s') . ' ssoCallback: token empty, redirect to /login' . "\n", FILE_APPEND);
             $this->addFlash('danger', trans('messages.sso_token_missing'));
             $this->redirect('/login');
         }
 
         // Consume the token via the portal Registry API
         $ssoData = $this->discordService->consumeSsoToken($token);
+        file_put_contents('/tmp/sso_debug.log', date('Y-m-d H:i:s') . ' ssoCallback: ssoData=' . json_encode($ssoData) . "\n", FILE_APPEND);
         if (!$ssoData || !($ssoData['discord_id'] ?? '')) {
+            file_put_contents('/tmp/sso_debug.log', date('Y-m-d H:i:s') . ' ssoCallback: ssoData invalid, redirect to /login' . "\n", FILE_APPEND);
             $this->addFlash('danger', trans('messages.sso_token_invalid'));
             $this->redirect('/login');
         }
@@ -161,6 +165,10 @@ class AuthController extends Controller
     {
         // 1. Sync con Bot (Legacy check & Role Sync)
         $guildMember = $this->discordService->getGuildMember($discordUser['id']);
+
+        // DEBUG: Log SSO login attempt
+        file_put_contents('/tmp/sso_debug.log', date('Y-m-d H:i:s') . ' processDiscordLogin: discordUser=' . json_encode($discordUser) . ' guildMember=' . json_encode($guildMember) . ' botUrl=' . ($this->discordService->botUrl ?? 'N/A') . ' registerSecret=' . substr($_ENV['REGISTER_SECRET'] ?? '', 0, 10) . '...' . "\n", FILE_APPEND);
+
         $rolesJson = '[]';
         $nick = null;
 

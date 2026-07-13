@@ -168,17 +168,29 @@ class DiscordService
     public function postToBot(string $endpoint, array $data): ?array
     {
         $url = rtrim($this->botUrl, '/') . '/' . ltrim($endpoint, '/');
-        
+
+        // Multi-tenant: inject guild_id and bot secret for the bot's inbound auth middleware
+        $botSecret = $_ENV['REGISTER_SECRET'] ?? '';
+        $guildId = $_ENV['DISCORD_GUILD_ID'] ?? '';
+        if ($guildId && !isset($data['guild_id'])) {
+            $data['guild_id'] = $guildId;
+        }
+
+        $headers = [
+            'Content-Type: application/json',
+            'Accept: application/json',
+        ];
+        if ($botSecret) {
+            $headers[] = 'X-BOT-SECRET: ' . $botSecret;
+        }
+
         $ch = curl_init($url);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_TIMEOUT, 15);
         curl_setopt($ch, CURLOPT_POST, true);
         curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
-        curl_setopt($ch, CURLOPT_HTTPHEADER, [
-            'Content-Type: application/json',
-            'Accept: application/json'
-        ]);
-        
+        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
+
         $response = curl_exec($ch);
         $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
@@ -186,7 +198,7 @@ class DiscordService
         if ($httpCode === 200 && $response) {
             return json_decode($response, true);
         }
-        
+
         return null;
     }
 
@@ -196,12 +208,19 @@ class DiscordService
     public function getGuildMember(string $discordId): ?array
     {
         $url = rtrim($this->botUrl, '/') . '/members/' . $discordId;
-        
-        // Simple cURL GET
+
+        // Multi-tenant: send X-BOT-SECRET header for bot inbound auth
+        $botSecret = $_ENV['REGISTER_SECRET'] ?? '';
+        $headers = ['Accept: application/json'];
+        if ($botSecret) {
+            $headers[] = 'X-BOT-SECRET: ' . $botSecret;
+        }
+
         $ch = curl_init($url);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_TIMEOUT, 3); // Fast timeout
-        
+        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
+
         $response = curl_exec($ch);
         $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
@@ -216,7 +235,7 @@ class DiscordService
                  return $data;
             }
         }
-        
+
         return null;
     }
 

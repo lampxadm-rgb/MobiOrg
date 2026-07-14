@@ -320,9 +320,7 @@ class AdminController extends Controller
              // Construct the single row data again
              // Ideally fetch fresh from DB, but for speed we can mock the array if we trust the input
              // Let's refetch to be safe and consistent
-             $stmt = $db->prepare("SELECT * FROM role_configurations WHERE discord_role_id = ?");
-             $stmt->execute([$roleId]);
-             $updatedRole = $stmt->fetch(PDO::FETCH_ASSOC);
+             $updatedRole = $this->roleService->getRoleConfiguration($roleId);
 
              if ($updatedRole) {
                  $this->renderPartial('admin/partials/role_row', [

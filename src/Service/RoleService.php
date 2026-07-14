@@ -325,6 +325,21 @@ class RoleService
         return $stmt->fetchAll(\PDO::FETCH_ASSOC);
     }
 
+    /**
+     * Fetch a single role configuration row by its Discord role ID.
+     *
+     * @param string $discordRoleId
+     * @return array<string,mixed>|null The full row as an associative array, or null if not found
+     */
+    public function getRoleConfiguration(string $discordRoleId): ?array
+    {
+        $db = Database::getInstance()->getConnection();
+        $stmt = $db->prepare("SELECT * FROM role_configurations WHERE discord_role_id = ?");
+        $stmt->execute([$discordRoleId]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        return $row ?: null;
+    }
+
     public function updateSystemRoleConfiguration(string $discordRoleId, ?string $systemRoleValue): ?string
     {
         $db = Database::getInstance()->getConnection();

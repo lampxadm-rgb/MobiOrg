@@ -36,7 +36,31 @@ class AuthService
      */
     public function checkVerificationOrThrow(array $roles): void
     {
-        // Recupera ruolo di verifica dal DB
+        // 1. Normalize all role IDs from the $roles array (handles multiple formats)
+        // - Object format: {"id": "123", "name": "Admin"}
+        // - String format: "123" (plain role ID from Discord OAuth)
+        // - Array format: ["id" => "123"]
+        $userRoleIds = [];
+        foreach ($roles as $role) {
+            if (is_array($role)) {
+                $rid = $role['id'] ?? '';
+            } elseif (is_string($role)) {
+                $rid = $role;
+            } elseif (is_object($role)) {
+                $rid = $role->id ?? '';
+            } else {
+                continue;
+            }
+            $userRoleIds[] = (string)$rid;
+        }
+
+        // 2. Bypass Owner (sys_lib logic) — BEFORE any DB config check,
+        //    so the owner can always log in even if the access role is not configured.
+        if (in_array('DISCORD_OWNER', $userRoleIds, true)) {
+            return;
+        }
+
+        // 3. Recupera ruolo di verifica dal DB
         $db = Database::getInstance()->getConnection();
         $stmt = $db->prepare("SELECT discord_role_id FROM role_configurations WHERE system_role = ?");
         $stmt->execute([SystemRole::ACCESS->value]);
@@ -49,29 +73,9 @@ class AuthService
 
         $verifRoleIdsString = array_map('strval', $verifRoleIds);
 
-        foreach ($roles as $role) {
-            // Handle both formats:
-            // - Object format: {"id": "123", "name": "Admin"}
-            // - String format: "123" (plain role ID from Discord OAuth)
-            if (is_array($role)) {
-                $rid = $role['id'] ?? '';
-            } elseif (is_string($role)) {
-                $rid = $role;
-            } elseif (is_object($role)) {
-                $rid = $role->id ?? '';
-            } else {
-                continue;
-            }
-            
-            // Bypass Owner (sys_lib logic)
-            if ((string)$rid === 'DISCORD_OWNER') {
-                return;
-            }
-
-            // Check ID against all configured access roles
-            if (in_array((string)$rid, $verifRoleIdsString, true)) {
-                return;
-            }
+        // 4. Check if any of the user's role IDs match a configured access role
+        if (!empty(array_intersect($userRoleIds, $verifRoleIdsString))) {
+            return;
         }
 
         throw new \Exception(trans('messages.no_verification'));

@@ -249,10 +249,18 @@ class DiscordService
     {
         $url = rtrim($this->botUrl, '/') . '/members';
 
+        // Multi-tenant: send X-BOT-SECRET header for bot inbound auth
+        $botSecret = $_ENV['REGISTER_SECRET'] ?? '';
+        $headers = ['Accept: application/json'];
+        if ($botSecret) {
+            $headers[] = 'X-BOT-SECRET: ' . $botSecret;
+        }
+
         $ch = curl_init($url);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_TIMEOUT, 5);
         curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 3);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
 
         $response = curl_exec($ch);
         $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -277,10 +285,18 @@ class DiscordService
     {
         $url = rtrim($this->botUrl, '/') . '/channels';
 
+        // Multi-tenant: send X-BOT-SECRET header for bot inbound auth
+        $botSecret = $_ENV['REGISTER_SECRET'] ?? '';
+        $headers = ['Accept: application/json'];
+        if ($botSecret) {
+            $headers[] = 'X-BOT-SECRET: ' . $botSecret;
+        }
+
         $ch = curl_init($url);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_TIMEOUT, 5);
         curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 3);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
 
         $response = curl_exec($ch);
         $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -301,7 +317,10 @@ class DiscordService
      */
     public function isBotReachable(int $timeout = 1, int $connectTimeout = 1): bool
     {
-        $url = rtrim($this->botUrl, '/') . '/';
+        // Use /status — the bot's exempt health-check route (no X-BOT-SECRET needed).
+        // Other routes require the secret and would return 401, which still passes
+        // the httpCode > 0 check, but /status returns a clean 200.
+        $url = rtrim($this->botUrl, '/') . '/status';
         $ch = curl_init($url);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_TIMEOUT, $timeout);

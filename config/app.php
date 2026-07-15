@@ -16,7 +16,7 @@ $settingService = new \App\Service\SystemSettingService();
  *  3. Auto-save when a non-localhost URL is detected, so the bot API on :81
  *     can read it on subsequent calls.
  */
-function _detect_site_url(\App\Service\SystemSettingService $settings): string
+/*function _detect_site_url(\App\Service\SystemSettingService $settings): string
 {
     // 1. Check saved value first
     $saved = $settings->get('site_url', '');
@@ -49,14 +49,15 @@ function _detect_site_url(\App\Service\SystemSettingService $settings): string
     }
 
     return $url;
-}
+}*/
 
 return [
     'name' => $settingService->get('org_name') ?: 'Star Citizen Org Manager',
-    'tag' => $settingService->get('org_tag') ?: $settingService->get('org_sid') ?: 'DSC',
+    'tag' => $settingService->get('org_tag') ?: $settingService->get('org_sid') ?: $_ENV['ORG_SLUG'],
     'env' => $_ENV['APP_ENV'] ?? 'production',
     'debug' => (bool)($_ENV['APP_DEBUG'] ?? false),
-    'url' => _detect_site_url($settingService),
+    // 'url' => _detect_site_url($settingService),
+    'url' => "https://" . $_ENV['BASE_DOMAIN'] ?? '',
     'logo' => $settingService->get('org_image') ?: false,
     'default_page_title' => 'Star Citizen Org Manager',
 ];

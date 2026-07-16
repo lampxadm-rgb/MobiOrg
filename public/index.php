@@ -49,7 +49,6 @@ $postOnlyRoutes = [
     '/admin/theme/save',
     '/admin/roles/update',
     '/admin/homepage/update',
-    '/admin/uex/sync',
     '/admin/events/save',
     '/admin/events/delete',
     '/admin/events/save-voice-channels',
@@ -189,10 +188,6 @@ $routes = [
     'GET /admin/homepage'         => [\App\Controller\AdminController::class, 'homepageConfig'],
     'POST /admin/homepage/update' => [\App\Controller\AdminController::class, 'updateHomepageConfig'],
     'GET /admin/logs'             => [\App\Controller\AdminController::class, 'logs'],
-
-    // --- ADMIN: UEX ---
-    'GET /admin/uex'      => [\App\Controller\UexAdminController::class, 'index'],
-    'POST /admin/uex/sync' => [\App\Controller\UexAdminController::class, 'sync'],
 
     // --- ADMIN: EVENTS ---
     'GET /admin/events'                   => [\App\Controller\AdminEventController::class, 'index'],

@@ -24,9 +24,9 @@ class UserVehicleService
         $stmt = $pdo->prepare("
             SELECT uv.*, v.name as vehicle_name, v.photo, parent_v.name as loaner_source_name
             FROM users_vehicles uv 
-            JOIN vehicles v ON uv.vehicle = v.id 
+            JOIN uex_vehicles v ON uv.vehicle = v.id 
             LEFT JOIN users_vehicles parent_uv ON uv.loaner_source_id = parent_uv.id
-            LEFT JOIN vehicles parent_v ON parent_uv.vehicle = parent_v.id
+            LEFT JOIN uex_vehicles parent_v ON parent_uv.vehicle = parent_v.id
             WHERE uv.user_id = :user_id
             ORDER BY v.name ASC
         ");
@@ -46,9 +46,9 @@ class UserVehicleService
         $stmt = $pdo->prepare("
             SELECT uv.*, v.name as vehicle_name, v.photo, parent_v.name as loaner_source_name
             FROM users_vehicles uv 
-            JOIN vehicles v ON uv.vehicle = v.id 
+            JOIN uex_vehicles v ON uv.vehicle = v.id 
             LEFT JOIN users_vehicles parent_uv ON uv.loaner_source_id = parent_uv.id
-            LEFT JOIN vehicles parent_v ON parent_uv.vehicle = parent_v.id
+            LEFT JOIN uex_vehicles parent_v ON parent_uv.vehicle = parent_v.id
             WHERE uv.user_id = :user_id AND uv.id = :uv_id
         ");
         $stmt->execute([':user_id' => $userId, ':uv_id' => $userVehicleId]);
@@ -63,7 +63,7 @@ class UserVehicleService
     public function getAllVehicles(): array
     {
         $pdo = $this->db->getConnection();
-        $stmt = $pdo->query("SELECT * FROM vehicles ORDER BY name ASC");
+        $stmt = $pdo->query("SELECT * FROM uex_vehicles ORDER BY name ASC");
         
         $vehicles = [];
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
@@ -88,7 +88,7 @@ class UserVehicleService
             if ($isPledge) {
                 $newId = (int)$pdo->lastInsertId('users_vehicles_id_seq');
                 
-                $stmtL = $pdo->prepare("SELECT ids_vehicles_loaners FROM vehicles WHERE id = ?");
+                $stmtL = $pdo->prepare("SELECT ids_vehicles_loaners FROM uex_vehicles WHERE id = ?");
                 $stmtL->execute([$vehicleId]);
                 $loanersStr = $stmtL->fetchColumn();
                 
@@ -139,7 +139,7 @@ class UserVehicleService
             
             $stmt = $pdo->prepare("SELECT uv.id, uv.vehicle, uv.has_loaner, v.ids_vehicles_loaners 
                                    FROM users_vehicles uv 
-                                   JOIN vehicles v ON uv.vehicle = v.id 
+                                   JOIN uex_vehicles v ON uv.vehicle = v.id 
                                    WHERE uv.user_id = :uid AND uv.pledge = 1");
             $stmt->execute([':uid' => $userId]);
             $pledgedVehicles = $stmt->fetchAll(PDO::FETCH_ASSOC);

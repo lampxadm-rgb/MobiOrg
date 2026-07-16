@@ -34,8 +34,8 @@ class EventService
             FROM discord_events e 
             LEFT JOIN users u ON e.creator_id = u.id 
             LEFT JOIN discord_events_category ec ON e.category = ec.id
-            LEFT JOIN cities c ON (e.location_type = 'city' AND e.location_id = c.id)
-            LEFT JOIN space_stations s ON (e.location_type = 'station' AND e.location_id = s.id)
+            LEFT JOIN uex_cities c ON (e.location_type = 'city' AND e.location_id = c.id)
+            LEFT JOIN uex_space_stations s ON (e.location_type = 'station' AND e.location_id = s.id)
             LEFT JOIN uex_outposts o ON (e.location_type = 'outpost' AND e.location_id = o.id)
             WHERE e.start_time > NOW() - INTERVAL '1 DAY'
             ORDER BY e.start_time ASC
@@ -54,8 +54,8 @@ class EventService
             FROM discord_events e 
             LEFT JOIN users u ON e.creator_id = u.id 
             LEFT JOIN discord_events_category ec ON e.category = ec.id
-            LEFT JOIN cities c ON (e.location_type = 'city' AND e.location_id = c.id)
-            LEFT JOIN space_stations s ON (e.location_type = 'station' AND e.location_id = s.id)
+            LEFT JOIN uex_cities c ON (e.location_type = 'city' AND e.location_id = c.id)
+            LEFT JOIN uex_space_stations s ON (e.location_type = 'station' AND e.location_id = s.id)
             LEFT JOIN uex_outposts o ON (e.location_type = 'outpost' AND e.location_id = o.id)
             WHERE e.id = :id
         ");
@@ -89,8 +89,8 @@ class EventService
             FROM discord_events e 
             LEFT JOIN users u ON e.creator_id = u.id 
             LEFT JOIN discord_events_category ec ON e.category = ec.id
-            LEFT JOIN cities c ON (e.location_type = 'city' AND e.location_id = c.id)
-            LEFT JOIN space_stations s ON (e.location_type = 'station' AND e.location_id = s.id)
+            LEFT JOIN uex_cities c ON (e.location_type = 'city' AND e.location_id = c.id)
+            LEFT JOIN uex_space_stations s ON (e.location_type = 'station' AND e.location_id = s.id)
             LEFT JOIN uex_outposts o ON (e.location_type = 'outpost' AND e.location_id = o.id)
             WHERE e.id = :id
         ");
@@ -476,9 +476,9 @@ class EventService
                    COALESCE(c.name, s.name, o.name) as location_name
             FROM discord_event_assignments a
             JOIN users u ON a.user_id = u.id
-            JOIN vehicles v ON a.vehicle_id = v.id
-            LEFT JOIN cities c ON (a.location_type = 'city' AND a.location_id = c.id)
-            LEFT JOIN space_stations s ON (a.location_type = 'station' AND a.location_id = s.id)
+            JOIN uex_vehicles v ON a.vehicle_id = v.id
+            LEFT JOIN uex_cities c ON (a.location_type = 'city' AND a.location_id = c.id)
+            LEFT JOIN uex_space_stations s ON (a.location_type = 'station' AND a.location_id = s.id)
             LEFT JOIN uex_outposts o ON (a.location_type = 'outpost' AND a.location_id = o.id)
             WHERE a.event_id = ?
         ");
@@ -516,7 +516,7 @@ class EventService
         }
         
         $placeholders = implode(',', array_fill(0, count($v_ids), '?'));
-        $stmt_v = $this->db->prepare("SELECT name FROM vehicles WHERE id IN ($placeholders) ORDER BY name ASC");
+        $stmt_v = $this->db->prepare("SELECT name FROM uex_vehicles WHERE id IN ($placeholders) ORDER BY name ASC"); // MVC Violation
         $stmt_v->execute($v_ids);
         return implode(', ', $stmt_v->fetchAll(\PDO::FETCH_COLUMN));
     }

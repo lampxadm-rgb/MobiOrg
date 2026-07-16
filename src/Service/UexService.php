@@ -16,16 +16,16 @@ class UexService
     private array $endpoints = [
         'categories' => [
             'url_template' => 'https://api.uexcorp.uk/2.0/categories',
-            'table' => 'items_category'
+            'table' => 'uex_items_category'
         ],
         'items' => [
             'url_template' => 'https://api.uexcorp.uk/2.0/items?id_category={id_category}',
-            'table' => 'items',
+            'table' => 'uex_items',
             'params_in_db' => ['id_category']
         ],
         'commodities' => [
             'url_template' => 'https://api.uexcorp.uk/2.0/commodities',
-            'table' => 'commodities'
+            'table' => 'uex_commodities'
         ],
         'star_systems' => [
             'url_template' => 'https://api.uexcorp.uk/2.0/star_systems',
@@ -57,15 +57,15 @@ class UexService
         ],
         'cities' => [
             'url_template' => 'https://api.uexcorp.uk/2.0/cities',
-            'table' => 'cities'
+            'table' => 'uex_cities'
         ],
         'space_stations' => [
             'url_template' => 'https://api.uexcorp.uk/2.0/space_stations',
-            'table' => 'space_stations'
+            'table' => 'uex_space_stations'
         ],
         'vehicles' => [
             'url_template' => 'https://api.uexcorp.uk/2.0/vehicles',
-            'table' => 'vehicles'
+            'table' => 'uex_vehicles'
         ]
     ];
 
@@ -77,25 +77,25 @@ class UexService
     public function getSystemStats(): array
     {
         return [
-            'categories' => $this->db->query("SELECT COUNT(*) FROM items_category")->fetchColumn(),
-            'items' => $this->db->query("SELECT COUNT(*) FROM items")->fetchColumn(),
-            'commodities' => $this->db->query("SELECT COUNT(*) FROM commodities")->fetchColumn(),
+            'categories' => $this->db->query("SELECT COUNT(*) FROM uex_items_category")->fetchColumn(),
+            'items' => $this->db->query("SELECT COUNT(*) FROM uex_items")->fetchColumn(),
+            'commodities' => $this->db->query("SELECT COUNT(*) FROM uex_commodities")->fetchColumn(),
             'star_systems' => $this->db->query("SELECT COUNT(*) FROM uex_star_systems")->fetchColumn(),
             'planets' => $this->db->query("SELECT COUNT(*) FROM uex_planets")->fetchColumn(),
             'orbits' => $this->db->query("SELECT COUNT(*) FROM uex_orbits")->fetchColumn(),
             'moons' => $this->db->query("SELECT COUNT(*) FROM uex_moons")->fetchColumn(),
-            'cities' => $this->db->query("SELECT COUNT(*) FROM cities")->fetchColumn(),
-            'space_stations' => $this->db->query("SELECT COUNT(*) FROM space_stations")->fetchColumn(),
+            'cities' => $this->db->query("SELECT COUNT(*) FROM uex_cities")->fetchColumn(),
+            'space_stations' => $this->db->query("SELECT COUNT(*) FROM uex_space_stations")->fetchColumn(),
             'outposts' => $this->db->query("SELECT COUNT(*) FROM uex_outposts")->fetchColumn(),
             'factions' => $this->db->query("SELECT COUNT(*) FROM uex_factions")->fetchColumn(),
             'jurisdictions' => $this->db->query("SELECT COUNT(*) FROM uex_jurisdictions")->fetchColumn(),
-            'vehicles' => $this->db->query("SELECT COUNT(*) FROM vehicles")->fetchColumn(),
+            'vehicles' => $this->db->query("SELECT COUNT(*) FROM uex_vehicles")->fetchColumn(),
         ];
     }
 
     public function getCategoriesNames(): array
     {
-        return $this->db->query("SELECT id, name FROM items_category ORDER BY name ASC")->fetchAll(PDO::FETCH_CLASS, \App\Model\Uex\Category::class);
+        return $this->db->query("SELECT id, name FROM uex_items_category ORDER BY name ASC")->fetchAll(PDO::FETCH_CLASS, \App\Model\Uex\Category::class);
     }
 
     public function getLocations(): array
@@ -107,12 +107,12 @@ class UexService
             [
                 'type' => LocationType::CITY->value,
                 'label' => trans('events.form.city_group'),
-                'sql' => "SELECT id, name FROM cities WHERE is_available = true ORDER BY name",
+                'sql' => "SELECT id, name FROM uex_cities WHERE is_available = true ORDER BY name",
             ],
             [
                 'type' => LocationType::STATION->value,
                 'label' => trans('events.form.station_group'),
-                'sql' => "SELECT id, name FROM space_stations WHERE is_available = true ORDER BY name",
+                'sql' => "SELECT id, name FROM uex_space_stations WHERE is_available = true ORDER BY name",
             ],
             [
                 'type' => LocationType::OUTPOST->value,
@@ -139,8 +139,8 @@ class UexService
     public function getLocationName(string $type, int $id): ?string
     {
         $tableMapping = [
-            LocationType::CITY->value => 'cities',
-            LocationType::STATION->value => 'space_stations',
+            LocationType::CITY->value => 'uex_cities',
+            LocationType::STATION->value => 'uex_space_stations',
             LocationType::OUTPOST->value => 'uex_outposts'
         ];
 
@@ -309,7 +309,7 @@ class UexService
 
     public function getItemById(int $id): ?\App\Model\Uex\Item
     {
-        $stmt = $this->db->prepare("SELECT * FROM items WHERE id = :id");
+        $stmt = $this->db->prepare("SELECT * FROM uex_items WHERE id = :id");
         $stmt->execute(['id' => $id]);
         $stmt->setFetchMode(\PDO::FETCH_CLASS, \App\Model\Uex\Item::class);
         return $stmt->fetch() ?: null;
@@ -317,13 +317,13 @@ class UexService
 
     public function getAllItems(): array
     {
-        $stmt = $this->db->query("SELECT id, name FROM items ORDER BY name ASC");
+        $stmt = $this->db->query("SELECT id, name FROM uex_items ORDER BY name ASC");
         return $stmt->fetchAll(\PDO::FETCH_ASSOC);
     }
 
     public function getCommodityById(int $id): ?\App\Model\Uex\Commodity
     {
-        $stmt = $this->db->prepare("SELECT * FROM commodities WHERE id = :id");
+        $stmt = $this->db->prepare("SELECT * FROM uex_commodities WHERE id = :id");
         $stmt->execute(['id' => $id]);
         $stmt->setFetchMode(\PDO::FETCH_CLASS, \App\Model\Uex\Commodity::class);
         return $stmt->fetch() ?: null;
@@ -331,7 +331,7 @@ class UexService
 
     public function getAllCommodities(): array
     {
-        $stmt = $this->db->query("SELECT id, name FROM commodities ORDER BY name ASC");
+        $stmt = $this->db->query("SELECT id, name FROM uex_commodities ORDER BY name ASC");
         return $stmt->fetchAll(\PDO::FETCH_ASSOC);
     }
 }

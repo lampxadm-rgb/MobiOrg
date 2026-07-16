@@ -186,7 +186,7 @@ class LoadoutFpsService
     public function getItemsMap(): array
     {
         $map = [];
-        $stmt = $this->db->query("SELECT id, name FROM items");
+        $stmt = $this->db->query("SELECT id, name FROM uex_items"); // MVC Violation
         while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
             $map[$row['id']] = $row['name'];
         }
@@ -205,7 +205,7 @@ class LoadoutFpsService
 
     public function getFpsItems(): array
     {
-        $stmt = $this->db->query("SELECT id, name, category FROM items WHERE section IN ('Armor', 'Undersuits', 'Personal Weapons') ORDER BY name ASC");
+        $stmt = $this->db->query("SELECT id, name, category FROM uex_items WHERE section IN ('Armor', 'Undersuits', 'Personal Weapons') ORDER BY name ASC"); // MVC Violation
         $items = $stmt->fetchAll(PDO::FETCH_ASSOC);
         
         $grouped = [];

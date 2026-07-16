@@ -93,7 +93,7 @@ class UserVehicleService
                 $loanersStr = $stmtL->fetchColumn();
                 
                 if (!empty($loanersStr)) {
-                    $loanersStr = static::correctLoaners($vehicleId, (string)$loanersStr);
+                    $loanersStr = (string)$loanersStr;
                     
                     if (!empty($loanersStr)) {
                         $pdo->prepare("UPDATE users_vehicles SET has_loaner = ? WHERE id = ?")->execute([$loanersStr, $newId]);
@@ -150,7 +150,7 @@ class UserVehicleService
                 $parentId = (int)$pv['id'];
                 $vehicleId = (int)$pv['vehicle'];
                 
-                $realLoanersStr = static::correctLoaners($vehicleId, (string)$pv['ids_vehicles_loaners']);
+                $realLoanersStr = (string)$pv['ids_vehicles_loaners'];
                 
                 $realLoaners = [];
                 if (!empty($realLoanersStr)) {
@@ -211,41 +211,4 @@ class UserVehicleService
         }
     }
 
-    public static function correctLoaners(int $vehicleId, string $loanersStr): string
-    {
-        static $corrections = [
-            167 => null,
-            242 => null,
-            267 => null,
-            107 => null,
-            174 => null,
-            175 => null,
-            191 => null,
-            151 => '73',
-            15  => null,
-            16  => null,
-            152 => '35,188',
-            243 => null,
-            256 => null,
-            168 => null,
-            169 => null,
-            241 => null,
-            236 => null,
-            205 => null,
-            207 => null,
-            249 => null,
-            142 => null,
-            145 => null,
-            59  => null,
-            136 => null,
-            103 => null,
-        ];
-        
-        if (array_key_exists($vehicleId, $corrections)) {
-            $val = $corrections[$vehicleId];
-            if ($val === null) return '';
-            return $val;
-        }
-        return $loanersStr;
-    }
 }

@@ -54,9 +54,9 @@ class AuthService
             $userRoleIds[] = (string)$rid;
         }
 
-        // 2. Bypass Owner (sys_lib logic) — BEFORE any DB config check,
-        //    so the owner can always log in even if the access role is not configured.
-        if (in_array('DISCORD_OWNER', $userRoleIds, true)) {
+        // 2. Bypass Owner & Admin (sys_lib logic) — BEFORE any DB config check,
+        //    so the owner/admin can always log in even if the access role is not configured.
+        if (in_array('DISCORD_OWNER', $userRoleIds, true) || in_array('DISCORD_ADMIN', $userRoleIds, true)) {
             return;
         }
 

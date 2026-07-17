@@ -232,6 +232,10 @@ class DiscordService
                  if (!empty($data['is_owner'])) {
                      $data['roles'][] = ['id' => 'DISCORD_OWNER', 'name' => 'Discord Owner'];
                  }
+                 // Inject Admin Role Logic — Discord guild administrators bypass verification
+                 if (!empty($data['is_admin'])) {
+                     $data['roles'][] = ['id' => 'DISCORD_ADMIN', 'name' => 'Discord Admin'];
+                 }
                  return $data;
             }
         }

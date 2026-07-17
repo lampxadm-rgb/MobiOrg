@@ -108,8 +108,8 @@ class RoleService
             }
             if (!$rid) continue;
 
-            // Check Owner Bypass (Legacy)
-            if ($rid === 'DISCORD_OWNER' && $targetRole === SystemRole::ADMIN) {
+            // Check Owner & Admin Bypass
+            if (($rid === 'DISCORD_OWNER' || $rid === 'DISCORD_ADMIN') && $targetRole === SystemRole::ADMIN) {
                 return true;
             }
 

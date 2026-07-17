@@ -20,6 +20,12 @@
                         <div class="form-text"><?= trans('theme.text_color_desc') ?></div>
                     </div>
 
+                    <div class="mb-3">
+                        <label for="org_tag" class="form-label"><?= trans('admin_settings.org_tag_label') ?></label>
+                        <input type="text" class="form-control" id="org_tag" name="org_tag" value="<?= htmlspecialchars($org_tag ?? '') ?>" placeholder="<?= trans('admin_settings.org_tag_placeholder') ?>">
+                        <div class="form-text"><?= trans('admin_settings.org_tag_help') ?></div>
+                    </div>
+
                     <div class="d-grid">
                         <button type="submit" class="btn btn-primary"><?= trans('general.save') ?></button>
                     </div>

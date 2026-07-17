@@ -52,12 +52,20 @@ $settingService = new \App\Service\SystemSettingService();
 }*/
 
 return [
-    'name' => $settingService->get('org_name') ?: 'Star Citizen Org Manager',
-    'tag' => $settingService->get('org_tag') ?: $settingService->get('org_sid') ?: $_ENV['ORG_SLUG'],
+    'name' => $_ENV['ORG_NAME'] ?? '' ?: $settingService->get('org_name') ?: 'Star Citizen Org Manager',
+    'tag' => $settingService->get('org_tag') ?: ($_ENV['ORG_SLUG'] ?? ''),
     'env' => $_ENV['APP_ENV'] ?? 'production',
     'debug' => (bool)($_ENV['APP_DEBUG'] ?? false),
     // 'url' => _detect_site_url($settingService),
-    'url' => "https://" . $_ENV['BASE_DOMAIN'] ?? '',
-    'logo' => $settingService->get('org_image') ?: false,
+    'url' => "https://" . ($_ENV['BASE_DOMAIN'] ?? ''),
+    'logo' => $settingService->get('org_image') ?: (function() {
+        $slug = strtolower($_ENV['ORG_SLUG'] ?? '');
+        if ($slug === '') {
+            return false;
+        }
+        $logoPath = '/uploads/org/org_logo_' . $slug . '.png';
+        $absPath = dirname(__DIR__) . '/public' . $logoPath;
+        return is_file($absPath) ? $logoPath : false;
+    })(),
     'default_page_title' => 'Star Citizen Org Manager',
 ];

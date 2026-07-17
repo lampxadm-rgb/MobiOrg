@@ -27,7 +27,7 @@ $dotenv = Dotenv::createImmutable(__DIR__ . '/../');
 $dotenv->safeLoad();
 
 $settingService = new \App\Service\SystemSettingService();
-$globalTimezone = $settingService->get('timezone', 'Europe/Rome');
+$globalTimezone = $_ENV['TIMEZONE'];
 date_default_timezone_set($globalTimezone);
 
 // --- Lock guard: prevent concurrent execution ---

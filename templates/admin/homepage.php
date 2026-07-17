@@ -10,11 +10,9 @@
                     <small><?= trans('admin_homepage.generation_info') ?></small>
                 </div>
                 
-                <?php if (empty($api_id) || empty($org_sid)): ?>
+                <?php if (empty($api_id) || empty($org_slug)): ?>
                     <div class="alert alert-warning">
                         <i class="bi bi-exclamation-triangle"></i> <?= trans('admin_homepage.missing_config') ?>
-                        <br><br>
-                        <a href="/admin/settings" class="btn btn-warning btn-sm"> <?= trans('admin_homepage.go_to_settings') ?></a>
                     </div>
                 <?php else: ?>
                 <form hx-post="/admin/homepage/update" hx-swap="none" hx-indicator="#gen-spinner">

@@ -9,8 +9,7 @@ use App\Service\NotificationService;
 $dotenv = Dotenv::createImmutable(__DIR__ . '/../');
 $dotenv->safeLoad();
 
-$settingService = new \App\Service\SystemSettingService();
-$globalTimezone = $settingService->get('timezone', 'Europe/Rome');
+$globalTimezone = $_ENV['TIMEZONE'];
 date_default_timezone_set($globalTimezone);
 
 echo "[" . date('Y-m-d H:i:s') . "] Avvio controllo eventi per notifiche...\n";

@@ -65,7 +65,7 @@
 
     <!-- System Settings Card -->
     <div class="col-6 col-md-4 col-lg-3">
-        <a href="/admin/settings" class="card h-100 text-decoration-none text-dark shadow-sm admin-card">
+        <a href="/admin/theme" class="card h-100 text-decoration-none text-dark shadow-sm admin-card">
             <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
                 <div class="mb-lg-3 mb-sm-2 text-primary">
                     <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" fill="currentColor" class="bi bi-gear" viewBox="0 0 16 16">

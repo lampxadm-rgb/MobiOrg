@@ -60,24 +60,11 @@ class AdminController extends Controller
     public function siteTheme() 
     {
         $settings = $this->settingService->getAllBranding();
-        $this->render('admin/site_theme', ['settings' => $settings, 'pageTitle' => trans('theme.title')]);
-    }
-
-    public function settings()
-    {
-        $timezone = $this->settingService->get('timezone', 'Europe/Rome');
-        $orgSid = $this->settingService->get('org_sid', '');
         $orgTag = $this->settingService->get('org_tag', '');
-        $apiId = $this->settingService->get('star_citizen_api_id', '');
-        $handle = $this->settingService->get('star_citizen_handle', '');
-
-        $this->render('admin/settings', [
-            'pageTitle' => trans('admin_settings.title'),
-            'timezone' => $timezone,
-            'org_sid' => $orgSid,
+        $this->render('admin/site_theme', [
+            'settings' => $settings,
             'org_tag' => $orgTag,
-            'api_id' => $apiId,
-            'handle' => $handle
+            'pageTitle' => trans('theme.title')
         ]);
     }
 
@@ -178,76 +165,17 @@ class AdminController extends Controller
         }
     }
 
-    public function updateSettings()
-    {
-        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-            $logger = new \App\Service\LoggerService();
-            $settingType = $_POST['setting_type'] ?? '';
-
-            if ($settingType === 'timezone') {
-                $tz = $_POST['timezone'] ?? 'Europe/Rome';
-                if (in_array($tz, \DateTimeZone::listIdentifiers())) {
-                    $this->settingService->set('timezone', $tz);
-                    $logger->info('ADMIN', 'Updated System Timezone', ['timezone' => $tz]);
-                    $this->addFlash('success', trans('admin_settings.timezone_updated'));
-                } else {
-                    $this->addFlash('danger', trans('admin_settings.invalid_timezone'));
-                }
-            } 
-            elseif ($settingType === 'api') {
-                $apiId = trim($_POST['api_id'] ?? '');
-                $handle = trim($_POST['handle'] ?? '');
-                
-                // Delegate API lookup, logo download, favicon generation to BrandingService
-                $brandingService = new \App\Service\BrandingService();
-                $result = $brandingService->fetchAndSaveOrgData($handle, $apiId);
-                
-                if ($result['success'] && !empty($result['org_sid'])) {
-                    $logger->info('ADMIN', 'Updated Star Citizen API settings', ['org_sid' => $result['org_sid']]);
-                    $this->addFlash('success', trans('admin_settings.api_saved_with_sid', ['sid' => $result['org_sid']]));
-                } elseif ($result['success'] && empty($result['org_sid'])) {
-                    // Handle/api empty — settings reset
-                    $this->addFlash('success', trans('admin_settings.api_incomplete_reset'));
-                } elseif (($result['error'] ?? '') === 'invalid') {
-                    $this->addFlash('danger', trans('admin_settings.api_partial_invalid'));
-                } else {
-                    $this->addFlash('danger', trans('admin_settings.api_saved_local_failed', ['message' => $result['error'] ?? '']));
-                }
-            } 
-            elseif ($settingType === 'tag') {
-                $orgTag = trim($_POST['org_tag'] ?? '');
-                $this->settingService->set('org_tag', $orgTag);
-                $this->addFlash('success', trans('admin_settings.org_tag_updated'));
-            }
-
-            if ($this->isHtmx()) {
-                // Clear flash to prevent it from showing again on normal refresh
-                if (isset($_SESSION['flash'])) {
-                    unset($_SESSION['flash']);
-                }
-
-                if ($settingType === 'api') {
-                    $orgSid = $this->settingService->get('org_sid', '');
-                    $displaySid = $orgSid ?: trans('admin_settings.no_sid_configured');
-                    echo '<div id="org_sid" class="fw-bold text-success fs-5" hx-swap-oob="true">' . htmlspecialchars($displaySid) . '</div>';
-                }
-                return;
-            }
-
-            $this->redirect('/admin/settings');
-        }
-    }
-
     public function saveSiteTheme()
     {
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
              $logger = new \App\Service\LoggerService();
-             $keys = ['site_base_color', 'site_text_color'];
+             $keys = ['site_base_color', 'site_text_color', 'org_tag'];
              $changes = [];
              foreach ($keys as $key) {
                  if (isset($_POST[$key])) {
-                     $this->settingService->set($key, $_POST[$key]);
-                     $changes[$key] = $_POST[$key];
+                     $value = trim($_POST[$key]);
+                     $this->settingService->set($key, $value);
+                     $changes[$key] = $value;
                  }
              }
              $logger->info('ADMIN', 'Updated Site Theme', ['changes' => $changes]);
@@ -338,13 +266,13 @@ class AdminController extends Controller
 
     public function homepageConfig()
     {
-        $orgSid = $this->settingService->get('org_sid', '');
-        $apiId = $this->settingService->get('star_citizen_api_id', '');
+        $orgSlug = $_ENV['ORG_SLUG'] ?? '';
+        $apiId = $_ENV['STAR_CITIZEN_API_ID'] ?? '';
         $lastUpdate = $this->settingService->get('home_public_last_updated', trans('admin_homepage.never'));
 
         $this->render('admin/homepage', [
             'pageTitle' => trans('admin_homepage.title'),
-            'org_sid' => $orgSid,
+            'org_slug' => $orgSlug,
             'api_id' => $apiId,
             'last_update' => $lastUpdate
         ]);
@@ -357,10 +285,10 @@ class AdminController extends Controller
             $responseType = 'success';
 
             if (isset($_POST['action']) && $_POST['action'] === 'generate') {
-                $orgSid = $this->settingService->get('org_sid', '');
-                $apiId = $this->settingService->get('star_citizen_api_id', '');
+                $orgSlug = $_ENV['ORG_SLUG'] ?? '';
+                $apiId = $_ENV['STAR_CITIZEN_API_ID'] ?? '';
                 
-                if (empty($orgSid) || empty($apiId)) {
+                if (empty($orgSlug) || empty($apiId)) {
                     $this->addFlash('danger', trans('admin_homepage.missing_config'));
                     return;
                 }
@@ -374,9 +302,7 @@ class AdminController extends Controller
                     $responseMessage = trans('admin_homepage.error_generated');
                 }
             } else {
-                // Save Settings
-                if (isset($_POST['org_sid'])) $this->settingService->set('org_sid', $_POST['org_sid']);
-                if (isset($_POST['api_id'])) $this->settingService->set('star_citizen_api_id', $_POST['api_id']);
+                // No other actions supported — homepage config is now env-based
                 $responseMessage = trans('admin_homepage.success_saved');
             }
 

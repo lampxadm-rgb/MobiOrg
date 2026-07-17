@@ -26,9 +26,8 @@ App\Core\Translator::init();
 App\Core\AppMiddleware::run();
 
 // Set Global Timezone
-// Priority: system_settings (per-org admin config) > TIMEZONE env var (provisioning) > Europe/Rome
-$settingService = new \App\Service\SystemSettingService();
-$globalTimezone = $settingService->get('timezone', $_ENV['TIMEZONE'] ?? 'Europe/Rome');
+// Sourced exclusively from $_ENV['TIMEZONE'] (container .env); no longer read from system_settings.
+$globalTimezone = $_ENV['TIMEZONE'];
 date_default_timezone_set($globalTimezone);
 
 // Basic Router (Example)
@@ -44,7 +43,7 @@ $postOnlyRoutes = [
     // SSO (token submitted via POST form from portal)
     '/sso/callback',
     // Admin settings
-    '/admin/settings/update',
+    // '/admin/settings/update',  ← removed (API config moved to portal)
     '/admin/bank/update',
     '/admin/theme/save',
     '/admin/roles/update',
@@ -177,8 +176,6 @@ $routes = [
 
     // --- ADMIN ---
     'GET /admin'                  => [\App\Controller\AdminController::class, 'index'],
-    'GET /admin/settings'         => [\App\Controller\AdminController::class, 'settings'],
-    'POST /admin/settings/update' => [\App\Controller\AdminController::class, 'updateSettings'],
     'GET /admin/bank'             => [\App\Controller\AdminController::class, 'bankSettings'],
     'POST /admin/bank/update'     => [\App\Controller\AdminController::class, 'updateBankSettings'],
     'GET /admin/theme'            => [\App\Controller\AdminController::class, 'siteTheme'],

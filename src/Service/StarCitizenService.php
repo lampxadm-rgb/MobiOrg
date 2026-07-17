@@ -23,8 +23,8 @@ class StarCitizenService
 
     public function generateHomepage(string $template = 'paper'): bool
     {
-        $orgSid = $this->settingService->get('org_sid');
-        $apiId = $this->settingService->get('star_citizen_api_id');
+        $orgSid = $_ENV['ORG_SLUG'] ?? '';
+        $apiId  = $_ENV['STAR_CITIZEN_API_ID'] ?? '';
 
         if (!$orgSid || !$apiId) {
             return false;

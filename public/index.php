@@ -51,7 +51,7 @@ $postOnlyRoutes = [
     '/admin/events/save',
     '/admin/events/delete',
     '/admin/events/save-voice-channels',
-    '/admin/credits/adjust',
+    //'/admin/credits/adjust',
     '/admin/loadouts/save',
     // Events
     '/events/signup',

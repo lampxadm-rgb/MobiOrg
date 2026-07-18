@@ -128,7 +128,8 @@ class ProfileController extends Controller
 
         if (isset($_GET['user_id']) && function_exists('user_can') && user_can(SystemRole::ADMIN)) {
             $requestedId = (int)$_GET['user_id'];
-            if ($requestedId > 0 && $requestedId !== $currentUser->id) {
+            // if ($requestedId > 0 && $requestedId !== $currentUser->id) {
+            if ($requestedId > 0) {
                 $target = $this->userService->find($requestedId);
                 if ($target) {
                     $targetUserId = $requestedId;

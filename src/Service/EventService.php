@@ -465,6 +465,14 @@ class EventService
         $squadsData = $this->getGeneratedSquadsData($eventId);
         $stmtUpd = $this->db->prepare("UPDATE discord_events SET published_squads_data = ? WHERE id = ?");
         $stmtUpd->execute([json_encode($squadsData), $eventId]);
+
+        // Star Comms: generate nets when squads are published.
+        try {
+            (new EventSquadService())->generateStarCommsNets($eventId);
+        } catch (\Throwable $e) {
+            error_log("[StarComms] generateStarCommsNets({$eventId}) during publish failed: " . $e->getMessage());
+        }
+
         return $squadsData;
     }
 

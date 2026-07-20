@@ -8,10 +8,19 @@ use App\Core\Database;
 class EventSquadService
 {
     private \PDO $db;
+    private ?StarCommsService $starComms = null;
 
     public function __construct()
     {
         $this->db = Database::getInstance()->getConnection();
+    }
+
+    /**
+     * Lazy-load the Star Comms service (only instantiated when needed).
+     */
+    private function starComms(): StarCommsService
+    {
+        return $this->starComms ??= new StarCommsService();
     }
 
     public function getSquadsForEvent(int $eventId): array
@@ -77,6 +86,9 @@ class EventSquadService
 
     public function deleteSquad(int $eventId, int $squadId): bool
     {
+        // Star Comms: archive the net (if any) before deleting the squad.
+        $this->archiveSquadNet($squadId);
+
         $stmt = $this->db->prepare("DELETE FROM discord_event_squads WHERE id = ? AND event_id = ?");
         return $stmt->execute([$squadId, $eventId]);
     }
@@ -89,13 +101,24 @@ class EventSquadService
 
         if ($signup && in_array($signup['status'], [\App\Enum\EventSubscriptionStatus::ACCEPTED->value, \App\Enum\EventSubscriptionStatus::MAYBE->value])) {
             $stmt = $this->db->prepare("INSERT INTO discord_event_squad_members (squad_id, user_id) VALUES (?, ?) ON CONFLICT (squad_id, user_id) DO NOTHING");
-            return $stmt->execute([$squadId, $userId]);
+            $ok = $stmt->execute([$squadId, $userId]);
+
+            // Star Comms: assign the new member to the squad's net if it exists.
+            if ($ok && $this->starComms()->isNetGenerationActive()) {
+                $this->syncMemberToNet($squadId, $userId, 'assign');
+            }
+            return $ok;
         }
         return false;
     }
 
     public function removeMember(int $squadId, int $userId): bool
     {
+        // Star Comms: unassign the member from the squad's net before removing.
+        if ($this->starComms()->isNetGenerationActive()) {
+            $this->syncMemberToNet($squadId, $userId, 'unassign');
+        }
+
         $stmt = $this->db->prepare("DELETE FROM discord_event_squad_members WHERE squad_id = ? AND user_id = ?");
         return $stmt->execute([$squadId, $userId]);
     }
@@ -111,5 +134,202 @@ class EventSquadService
             return $stmt->execute([$setId, $isLeader, $squadId, $userId]);
         }
         return false;
+    }
+
+    // ── Star Comms integration ──────────────────────────────────────────
+    //
+    // The Star Comms integration creates one "net" (voice channel) per
+    // squad and assigns squad members to it.  Nets are created when the
+    // event is published (see ``generateStarCommsNets()``) and archived
+    // when the event ends (see ``archiveEndedEventNets()`` in the archive
+    // cron).  Member add/remove keep the assignments in sync.
+
+    /**
+     * Get the Discord snowflakes for the members of a squad.
+     *
+     * @param int $squadId
+     * @return array<int,string>  Discord IDs (non-empty strings only).
+     */
+    public function getSquadMemberDiscordIds(int $squadId): array
+    {
+        $stmt = $this->db->prepare("
+            SELECT u.discord_id
+            FROM discord_event_squad_members m
+            JOIN users u ON m.user_id = u.id
+            WHERE m.squad_id = ? AND u.discord_id IS NOT NULL AND u.discord_id <> ''
+        ");
+        $stmt->execute([$squadId]);
+        return array_values(array_filter($stmt->fetchAll(\PDO::FETCH_COLUMN), fn($id) => $id !== false && $id !== ''));
+    }
+
+    /**
+     * Create Star Comms nets for every squad of an event that does not yet
+     * have a net, and assign all current members.  Called when the event is
+     * published (hook in EventService::updatePublishedSquadsData).
+     *
+     * @param int $eventId
+     * @return array  Per-squad result: [{squad_id, name, net_uid, ok, error?}].
+     */
+    public function generateStarCommsNets(int $eventId): array
+    {
+        $sc = $this->starComms();
+        if (!$sc->isNetGenerationActive()) {
+            return [];
+        }
+
+        $squads = $this->getSquadsForEvent($eventId);
+        $results = [];
+        foreach ($squads as $squad) {
+            $squadId = (int)$squad['id'];
+            $name    = $squad['name'];
+            $netUid  = $squad['starcomms_net_uid'] ?? null;
+
+            $entry = [
+                'squad_id' => $squadId,
+                'name'     => $name,
+                'net_uid'  => $netUid,
+                'ok'       => false,
+            ];
+
+            // Create the net if it doesn't exist yet.
+            if (!$netUid) {
+                $netUid = $sc->createNet($name);
+                if ($netUid === null) {
+                    $entry['error'] = 'createNet failed';
+                    $results[] = $entry;
+                    continue;
+                }
+                // Persist the net UID.
+                $stmt = $this->db->prepare("UPDATE discord_event_squads SET starcomms_net_uid = ? WHERE id = ?");
+                $stmt->execute([$netUid, $squadId]);
+                $entry['net_uid'] = $netUid;
+            }
+
+            // Assign all current members.
+            $discordIds = $this->getSquadMemberDiscordIds($squadId);
+            if (!empty($discordIds)) {
+                $sc->bulkAssignments($netUid, $discordIds, 'assign');
+            }
+            $entry['ok'] = true;
+            $results[] = $entry;
+        }
+        return $results;
+    }
+
+    /**
+     * Archive a single squad's Star Comms net (unassign members + remove
+     * the net).  Safe to call when Star Comms is disabled or the squad has
+     * no net — it's a no-op in those cases.
+     *
+     * @param int $squadId
+     */
+    public function archiveSquadNet(int $squadId): void
+    {
+        $stmt = $this->db->prepare("SELECT starcomms_net_uid FROM discord_event_squads WHERE id = ?");
+        $stmt->execute([$squadId]);
+        $netUid = $stmt->fetchColumn();
+        if (!$netUid) {
+            return;
+        }
+
+        $sc = $this->starComms();
+        if ($sc->isNetGenerationActive()) {
+            // Best-effort unassign + archive.
+            $discordIds = $this->getSquadMemberDiscordIds($squadId);
+            if (!empty($discordIds)) {
+                $sc->bulkAssignments((string)$netUid, $discordIds, 'unassign');
+            }
+            $sc->archiveNet((string)$netUid);
+        }
+
+        // Clear the net UID regardless (so the row is clean even if the API
+        // call failed — the net will be recreated on next publish if needed).
+        $stmt = $this->db->prepare("UPDATE discord_event_squads SET starcomms_net_uid = NULL WHERE id = ?");
+        $stmt->execute([$squadId]);
+    }
+
+    /**
+     * Archive Star Comms nets for ended events.  Called by the
+     * ``cron/starcomms_archive_nets.php`` job.  A net is archived when:
+     *   (a) the roster for that net is empty, OR
+     *   (b) ``NOW() > end_time + safety_delay`` (configurable, default 2h)
+     * whichever comes first.  Finalization (attendance check) is NOT
+     * affected — it still runs at end_time.
+     *
+     * @return array  Summary: [{event_id, squad_id, net_uid, reason}].
+     */
+    public function archiveEndedEventNets(): array
+    {
+        $sc = $this->starComms();
+        if (!$sc->isNetGenerationActive()) {
+            return [];
+        }
+
+        $safetyDelay = $sc->getNetSafetyDelayHours();
+
+        // Select squads with active nets belonging to ended events.
+        $stmt = $this->db->prepare("
+            SELECT s.id AS squad_id, s.name, s.starcomms_net_uid, e.id AS event_id, e.end_time
+            FROM discord_event_squads s
+            JOIN discord_events e ON s.event_id = e.id
+            WHERE s.starcomms_net_uid IS NOT NULL
+              AND e.end_time < NOW()
+        ");
+        $stmt->execute();
+        $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+
+        $archived = [];
+        foreach ($rows as $row) {
+            $netUid  = (string)$row['starcomms_net_uid'];
+            $endTime = strtotime($row['end_time']);
+            $safetyDeadline = $endTime + (int)($safetyDelay * 3600);
+
+            $reason = null;
+            $roster = $sc->getNetRoster($netUid);
+            if (empty($roster)) {
+                $reason = 'empty';
+            } elseif (time() >= $safetyDeadline) {
+                $reason = 'safety_delay';
+            }
+
+            if ($reason !== null) {
+                $sc->archiveNet($netUid);
+                $stmt = $this->db->prepare("UPDATE discord_event_squads SET starcomms_net_uid = NULL WHERE id = ?");
+                $stmt->execute([(int)$row['squad_id']]);
+                $archived[] = [
+                    'event_id' => (int)$row['event_id'],
+                    'squad_id' => (int)$row['squad_id'],
+                    'net_uid'  => $netUid,
+                    'reason'   => $reason,
+                ];
+            }
+        }
+        return $archived;
+    }
+
+    /**
+     * Sync a single member's assignment to the squad's net.
+     *
+     * @param int    $squadId
+     * @param int    $userId
+     * @param string $action  ``assign`` or ``unassign``.
+     */
+    private function syncMemberToNet(int $squadId, int $userId, string $action): void
+    {
+        $stmt = $this->db->prepare("SELECT starcomms_net_uid FROM discord_event_squads WHERE id = ?");
+        $stmt->execute([$squadId]);
+        $netUid = $stmt->fetchColumn();
+        if (!$netUid) {
+            return;
+        }
+
+        $stmtUser = $this->db->prepare("SELECT discord_id FROM users WHERE id = ?");
+        $stmtUser->execute([$userId]);
+        $discordId = $stmtUser->fetchColumn();
+        if (!$discordId) {
+            return;
+        }
+
+        $this->starComms()->bulkAssignments((string)$netUid, [(string)$discordId], $action);
     }
 }

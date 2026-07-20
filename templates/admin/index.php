@@ -129,7 +129,22 @@
             </div>
         </a>
     </div>
-    
+
+    <!-- Star Comms Integration Card -->
+    <div class="col-6 col-md-4 col-lg-3">
+        <a href="/admin/starcomms" class="card h-100 text-decoration-none text-dark shadow-sm admin-card">
+            <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
+                <div class="mb-lg-3 mb-sm-2 text-primary">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" fill="currentColor" class="bi bi-broadcast" viewBox="0 0 16 16">
+                        <path d="M3.05 3.05a7 7 0 0 0 0 9.9.5.5 0 0 1-.707.707 8 8 0 0 1 0-11.314A.5.5 0 0 1 3.05 3.05zm9.9 0a.5.5 0 0 1 .707-.707 8 8 0 0 1 0 11.314.5.5 0 0 1-.707-.707 7 7 0 0 0 0-9.9zM5.464 5.464A5 5 0 0 0 5.464 10.536a.5.5 0 0 1-.707.707 6 6 0 0 1 0-8.486.5.5 0 1 1 .707.707zm5.072 0a.5.5 0 0 1 .707-.707 6 6 0 0 1 0 8.486.5.5 0 0 1-.707-.707 5 5 0 0 0 0-5.072zM8 7.5a.5.5 0 0 1 .5-.5h1a.5.5 0 0 1 0 1h-1a.5.5 0 0 1-.5-.5z"/>
+                    </svg>
+                </div>
+                <h5 class="card-title text-primary fw-bold mb-lg-2 mb-sm-1"><?= trans('admin_dashboard.starcomms_title') ?></h5>
+                <p class="card-text small text-muted"><?= trans('admin_dashboard.starcomms_desc') ?></p>
+            </div>
+        </a>
+    </div>
+
 </div>
 
 <style>

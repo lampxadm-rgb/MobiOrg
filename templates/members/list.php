@@ -98,11 +98,11 @@
                                        class="text-decoration-none fw-bold <?= $bal > 0 ? 'text-success' : 'text-muted' ?>">
                                         <?= number_format($bal, 2, ',', '.') ?>
                                     </a>
-                                    <a href="/admin/credits/adjust?user_id=<?= $user->id ?>"
+                                    <?php /* <a href="/admin/credits/adjust?user_id=<?= $user->id ?>"
                                        class="btn btn-sm btn-outline-warning ms-1"
                                        title="<?= trans('members.adjust_credits') ?>">
                                         <i class="bi bi-pencil"></i>
-                                    </a>
+                                    </a> */ ?>
                                 <?php else: ?>
                                     <span class="fw-bold <?= $bal > 0 ? 'text-success' : 'text-muted' ?>">
                                         <?= number_format($bal, 2, ',', '.') ?>

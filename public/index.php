@@ -152,6 +152,9 @@ $container->set(\App\Controller\AdminWipeController::class, fn($c) => new \App\C
     $c->get(\App\Service\SystemSettingService::class)
 ), false); // false = not shared (new instance per request)
 
+// StarCommsService (singleton — shares the Guzzle client + roster cache across a request)
+$container->set(\App\Service\StarCommsService::class, fn($c) => new \App\Service\StarCommsService());
+
 // --- Route Table ---
 // Each route: 'METHOD /path' => [Controller::class, 'method', $paramExtract]
 // For static routes, $paramExtract is null.
@@ -205,6 +208,11 @@ $routes = [
     'GET /admin/wipe/backups/view'     => [\App\Controller\AdminWipeController::class, 'backupView'],
     'GET /admin/wipe/backups/browse'   => [\App\Controller\AdminWipeController::class, 'browseArchive'],
     'POST /admin/wipe/schedule'         => [\App\Controller\AdminWipeController::class, 'updateSchedule'],
+
+    // --- ADMIN: STAR COMMS ---
+    'GET /admin/starcomms'        => [\App\Controller\AdminStarCommsController::class, 'index'],
+    'POST /admin/starcomms/save'  => [\App\Controller\AdminStarCommsController::class, 'save'],
+    'POST /admin/starcomms/test'  => [\App\Controller\AdminStarCommsController::class, 'test'],
 
     // --- API: BOT (no CSRF, IP/secret auth) ---
     'POST /api/bot/sync-roles'      => [\App\Controller\Api\BotController::class, 'syncRoles'],

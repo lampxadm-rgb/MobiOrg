@@ -94,6 +94,9 @@ class BotController extends Controller
                 'event_check_interval' => (int)$settingService->get('event_check_interval', '60'),
                 'events_cleanup_interval' => (int)$settingService->get('events_cleanup_interval', '300'),
                 'event_cleanup_delay_hours' => (float)$settingService->get('event_cleanup_delay_hours', '24'),
+                // Star Comms — tells the bot whether to skip voice presence monitoring.
+                'starcomms_enabled' => (bool)$settingService->get('starcomms_enabled', '0'),
+                'starcomms_presence_source' => (string)$settingService->get('starcomms_presence_source', 'discord'),
             ]);
         } catch (\Exception $e) {
             return $this->jsonResponse(['error' => $e->getMessage()], 500);

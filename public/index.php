@@ -31,7 +31,10 @@ $globalTimezone = $_ENV['TIMEZONE'];
 date_default_timezone_set($globalTimezone);
 
 // Basic Router (Example)
-$requestUri = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+// parse_url() can return null for the path component on malformed REQUEST_URI
+// (e.g. "///", "http://", "?only=query") sent by scanners/probes. Coerce to '/'
+// so downstream string functions (pathinfo, str_starts_with, etc.) never fatal.
+$requestUri = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?? '/';
 $requestMethod = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
 // --- HTTP Method Guard: centralizziamo le rotte POST-only ---

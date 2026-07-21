@@ -152,14 +152,19 @@ class EventSquadService
      */
     public function getSquadMemberDiscordIds(int $squadId): array
     {
+        // discord_id is a bigint column, so we check IS NOT NULL only.
+        // (Comparing bigint <> '' causes a PostgreSQL cast error.)
         $stmt = $this->db->prepare("
             SELECT u.discord_id
             FROM discord_event_squad_members m
             JOIN users u ON m.user_id = u.id
-            WHERE m.squad_id = ? AND u.discord_id IS NOT NULL AND u.discord_id <> ''
+            WHERE m.squad_id = ? AND u.discord_id IS NOT NULL
         ");
         $stmt->execute([$squadId]);
-        return array_values(array_filter($stmt->fetchAll(\PDO::FETCH_COLUMN), fn($id) => $id !== false && $id !== ''));
+        return array_values(array_filter(
+            array_map('strval', $stmt->fetchAll(\PDO::FETCH_COLUMN)),
+            fn($id) => $id !== '' && $id !== '0'
+        ));
     }
 
     /**
@@ -326,7 +331,7 @@ class EventSquadService
         $stmtUser = $this->db->prepare("SELECT discord_id FROM users WHERE id = ?");
         $stmtUser->execute([$userId]);
         $discordId = $stmtUser->fetchColumn();
-        if (!$discordId) {
+        if ($discordId === false || $discordId === null) {
             return;
         }
 

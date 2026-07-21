@@ -329,6 +329,14 @@ class EventService
                 'cid' => $res['channel_id'],
                 'id' => $eventId
             ]);
+
+            // First publish: updatePublishedSquadsData() is skipped above (the
+            // if ($isSync) block is not entered), so Star Comms nets are NOT
+            // created.  Now that the event is fully published, persist the
+            // published squads/assignments data and generate the Star Comms
+            // nets for every squad that has members.
+            $this->updatePublishedSquadsData($eventId);
+            $this->updatePublishedAssignmentsData($eventId);
         } else {
             $this->db->prepare("UPDATE discord_events SET needs_sync = 0 WHERE id = ?")->execute([$eventId]);
         }
@@ -510,6 +518,23 @@ class EventService
         $stmtUpd = $this->db->prepare("UPDATE discord_events SET published_assignments_data = ? WHERE id = ?");
         $stmtUpd->execute([json_encode($assignments), $eventId]);
         return $assignments;
+    }
+
+    /**
+     * Flag an event as needing re-sync to Discord (needs_sync = 1).
+     *
+     * Called by EventSquadController after any squad change (create/delete
+     * squad, add/remove/update member) so the UI shows the "Aggiorna" button
+     * and the next publish regenerates published_squads_data + Star Comms
+     * nets.  Only flags events that are already published on Discord.
+     */
+    public function markEventNeedsSync(int $eventId): void
+    {
+        $this->db->prepare(
+            "UPDATE discord_events
+             SET needs_sync = 1
+             WHERE id = ? AND (discord_event_id IS NOT NULL OR discord_message_id IS NOT NULL)"
+        )->execute([$eventId]);
     }
 
     public function getUsefulVehiclesString(?string $usefulVehicleIdsJson): string

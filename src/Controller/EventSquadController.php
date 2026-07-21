@@ -222,5 +222,9 @@ class EventSquadController extends Controller
 
     private function markEventNeedsSync(int $eventId): void
     {
+        // Flag the event so the UI shows the "Aggiorna" (sync) button and the
+        // next publish (publishEventToDiscord / refreshDiscordEventRoster)
+        // regenerates published_squads_data + Star Comms nets.
+        $this->eventService->markEventNeedsSync($eventId);
     }
 }

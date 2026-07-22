@@ -1460,7 +1460,7 @@ return [
     'presence_source' => 'Sorgente Presenze',
     'presence_discord' => 'Canali vocali Discord (bot)',
     'presence_starcomms' => 'Roster Star Comms (cron)',
-    'presence_source_help' => 'Selezionando Star Comms, il cron del sito monitora le presenze dal roster Star Comms invece del bot sui canali vocali Discord. Il bot continua a finalizzare gli eventi.',
+    'presence_source_help' => 'Quando Star Comms è abilitato e selezionato, il cron del sito monitora le presenze dal roster Star Comms invece del bot. Il bot finalizza sempre gli eventi. Quando Star Comms è disabilitato, il bot gestisce le presenze tramite i canali vocali Discord indipendentemente da questa impostazione.',
     'shard_url' => 'URL Shard',
     'shard_url_help' => 'URL base del tuo shard Star Comms (es. https://your-shard.example.com). Senza slash finale.',
     'api_key' => 'Chiave API',

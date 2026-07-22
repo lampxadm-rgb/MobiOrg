@@ -54,7 +54,7 @@ class AdminStarCommsController extends Controller
             'mode'           => (string)$this->settingService->get('starcomms_mode', 'self'),
             'shard_url'      => (string)$this->settingService->get('starcomms_shard_url', ''),
             'api_key'        => (string)$this->settingService->get('starcomms_api_key', ''),
-            'presence_source' => (string)$this->settingService->get('starcomms_presence_source', 'discord'),
+            'presence_source' => (string)$this->settingService->get('starcomms_presence_source', 'starcomms'),
             'safety_delay'   => (float)$this->settingService->get('starcomms_net_safety_delay_hours', '2'),
         ];
 
@@ -79,7 +79,7 @@ class AdminStarCommsController extends Controller
         $mode             = $_POST['mode'] ?? 'self';
         $shardUrl         = trim($_POST['shard_url'] ?? '');
         $apiKey           = trim($_POST['api_key'] ?? '');
-        $presenceSource   = $_POST['presence_source'] ?? 'discord';
+        $presenceSource   = $_POST['presence_source'] ?? 'starcomms';
         $safetyDelay      = max(0, (float)($_POST['safety_delay'] ?? 2));
 
         // Keep the ``scok_`` prefix if present; do not strip it.
@@ -102,7 +102,7 @@ class AdminStarCommsController extends Controller
         $this->settingService->set('starcomms_mode', in_array($mode, ['self', 'central'], true) ? $mode : 'self');
         $this->settingService->set('starcomms_shard_url', $shardUrl);
         $this->settingService->set('starcomms_api_key', $apiKey);
-        $this->settingService->set('starcomms_presence_source', in_array($presenceSource, ['discord', 'starcomms'], true) ? $presenceSource : 'discord');
+        $this->settingService->set('starcomms_presence_source', in_array($presenceSource, ['discord', 'starcomms'], true) ? $presenceSource : 'starcomms');
         $this->settingService->set('starcomms_net_safety_delay_hours', (string)$safetyDelay);
 
         $this->addFlash('success', trans('admin_starcomms.saved_success'));

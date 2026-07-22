@@ -59,8 +59,8 @@ class StarCommsService
 
     public function getPresenceSource(): string
     {
-        $src = (string)$this->settingService->get('starcomms_presence_source', 'discord');
-        return in_array($src, ['discord', 'starcomms'], true) ? $src : 'discord';
+        $src = (string)$this->settingService->get('starcomms_presence_source', 'starcomms');
+        return in_array($src, ['discord', 'starcomms'], true) ? $src : 'starcomms';
     }
 
     public function getNetSafetyDelayHours(): float

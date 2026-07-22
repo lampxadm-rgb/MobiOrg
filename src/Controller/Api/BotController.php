@@ -96,7 +96,7 @@ class BotController extends Controller
                 'event_cleanup_delay_hours' => (float)$settingService->get('event_cleanup_delay_hours', '24'),
                 // Star Comms — tells the bot whether to skip voice presence monitoring.
                 'starcomms_enabled' => (bool)$settingService->get('starcomms_enabled', '0'),
-                'starcomms_presence_source' => (string)$settingService->get('starcomms_presence_source', 'discord'),
+                'starcomms_presence_source' => (string)$settingService->get('starcomms_presence_source', 'starcomms'),
             ]);
         } catch (\Exception $e) {
             return $this->jsonResponse(['error' => $e->getMessage()], 500);

@@ -144,11 +144,12 @@ class BotController extends Controller
             return $this->jsonResponse(['error' => trans('api.errors.user_not_found')], 404);
         }
 
-        // 4. Handle Lock (if reason is present)
+        // 4. Handle Lock (if reason is present) — user left/kicked/banned
         if (!empty($input['reason'])) {
             $user->locked = true;
+            $user->discord_roles = '[]';
             $this->userService->save($user);
-            return $this->jsonResponse(['locked' => true, 'id' => $user->id]);
+            return $this->jsonResponse(['locked' => true, 'roles_cleared' => true, 'id' => $user->id]);
         }
 
         // 5. Handle Sync (if roles are present)

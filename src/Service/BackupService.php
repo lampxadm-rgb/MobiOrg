@@ -17,8 +17,11 @@ use PDO;
  * the backup_id that produced it, so the admin UI can browse archived data
  * per backup.
  *
- * Archive tables are created by migration/wipe_system.sql and share the
- * exact column set of their source table plus a `backup_id` column.
+ * Archive tables live in the dedicated `archive` schema (separate from the
+ * `public` schema where live data resides). They share the exact column set
+ * of their source table plus a `backup_id` column. The `archive` schema is
+ * created by migration/archive_schema_move.sql (existing DBs) or by the
+ * regenerated setup_db.sql (new containers).
  */
 class BackupService extends AbstractRepository
 {
@@ -50,7 +53,7 @@ class BackupService extends AbstractRepository
         ?string $notes = null
     ): int {
         return (int)$this->insertReturning(
-            "INSERT INTO db_backups (created_by, operation_type, scope, notes, status, is_annual)
+            "INSERT INTO archive.db_backups (created_by, operation_type, scope, notes, status, is_annual)
              VALUES (:uid, :op, :scope, :notes, :status, :annual)
              RETURNING id",
             [
@@ -71,7 +74,7 @@ class BackupService extends AbstractRepository
     {
         $notes = $error;
         $this->executeUpdate(
-            "UPDATE db_backups SET status = :status, row_count = :count, notes = COALESCE(:notes, notes)
+            "UPDATE archive.db_backups SET status = :status, row_count = :count, notes = COALESCE(:notes, notes)
              WHERE id = :id",
             [
                 'id'     => $backupId,
@@ -108,7 +111,7 @@ class BackupService extends AbstractRepository
         $where = $conditionSql !== '' ? " WHERE " . $conditionSql : "";
         // Bind backup_id last to avoid name collisions with condition params.
         $sql = sprintf(
-            'INSERT INTO %s (%s, backup_id) SELECT %s, :b__backup_id FROM %s%s',
+            'INSERT INTO archive.%s (%s, backup_id) SELECT %s, :b__backup_id FROM %s%s',
             $archiveTable,
             $colList,
             $colList,
@@ -135,7 +138,7 @@ class BackupService extends AbstractRepository
         $eventCols = $this->getTableColumns('discord_events');
         $eventColList = implode(', ', array_map(fn($c) => '"' . $c . '"', $eventCols));
         $sql = sprintf(
-            'INSERT INTO archive_discord_events (%s, backup_id) SELECT %s, :bid FROM discord_events RETURNING id, (xmax = 0) AS inserted',
+            'INSERT INTO archive.archive_discord_events (%s, backup_id) SELECT %s, :bid FROM discord_events RETURNING id, (xmax = 0) AS inserted',
             $eventColList,
             $eventColList
         );
@@ -182,7 +185,7 @@ class BackupService extends AbstractRepository
     {
         return $this->fetchAllAssoc(
             "SELECT b.*, u.username AS created_by_username
-             FROM db_backups b
+             FROM archive.db_backups b
              LEFT JOIN users u ON b.created_by = u.id
              ORDER BY b.created_at DESC
              LIMIT :limit OFFSET :offset",
@@ -192,7 +195,7 @@ class BackupService extends AbstractRepository
 
     public function countBackups(): int
     {
-        return (int)$this->fetchColumn("SELECT COUNT(*) FROM db_backups");
+        return (int)$this->fetchColumn("SELECT COUNT(*) FROM archive.db_backups");
     }
 
     /**
@@ -204,7 +207,7 @@ class BackupService extends AbstractRepository
     {
         return $this->fetchAssoc(
             "SELECT b.*, u.username AS created_by_username
-             FROM db_backups b
+             FROM archive.db_backups b
              LEFT JOIN users u ON b.created_by = u.id
              WHERE b.id = :id",
             ['id' => $id]
@@ -221,7 +224,7 @@ class BackupService extends AbstractRepository
         $out = [];
         foreach (self::ARCHIVE_MAP as $source => $archive) {
             $count = (int)$this->fetchColumn(
-                "SELECT COUNT(*) FROM $archive WHERE backup_id = :bid",
+                "SELECT COUNT(*) FROM archive.$archive WHERE backup_id = :bid",
                 ['bid' => $backupId]
             );
             if ($count > 0) {
@@ -247,11 +250,11 @@ class BackupService extends AbstractRepository
         }
         $offset = max(0, ($page - 1) * $perPage);
         $total = (int)$this->fetchColumn(
-            "SELECT COUNT(*) FROM $archiveTable WHERE backup_id = :bid",
+            "SELECT COUNT(*) FROM archive.$archiveTable WHERE backup_id = :bid",
             ['bid' => $backupId]
         );
         $rows = $this->fetchAllAssoc(
-            "SELECT * FROM $archiveTable WHERE backup_id = :bid
+            "SELECT * FROM archive.$archiveTable WHERE backup_id = :bid
              ORDER BY id ASC
              LIMIT :limit OFFSET :offset",
             ['bid' => $backupId, 'limit' => $perPage, 'offset' => $offset]
@@ -267,7 +270,7 @@ class BackupService extends AbstractRepository
         $total = 0;
         foreach (self::ARCHIVE_MAP as $source => $archive) {
             $total += (int)$this->fetchColumn(
-                "SELECT COUNT(*) FROM $archive WHERE backup_id = :bid",
+                "SELECT COUNT(*) FROM archive.$archive WHERE backup_id = :bid",
                 ['bid' => $backupId]
             );
         }

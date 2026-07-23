@@ -32,6 +32,15 @@ class StarCommsService
     /** @var array<string,string>|null Cached roster (netUid → userId list). */
     private ?array $rosterCache = null;
 
+    /** @var array|null Cached archived nets list (with TTL). */
+    private ?array $archivedNetsCache = null;
+
+    /** @var int Timestamp when archivedNetsCache expires. */
+    private int $archivedNetsCacheExpiry = 0;
+
+    /** TTL for the archived nets cache, in seconds. */
+    private const ARCHIVED_NETS_CACHE_TTL = 60;
+
     public function __construct()
     {
         $this->settingService = new SystemSettingService();
@@ -306,6 +315,13 @@ class StarCommsService
      */
     public function listArchivedNets(?string $search = null): ?array
     {
+        // Cache the full list (without search filter) to avoid redundant API
+        // calls during HTMX partial re-renders (each squad member add/remove
+        // re-renders the partial which calls this for the datalist).
+        if ($search === null && $this->archivedNetsCache !== null && time() < $this->archivedNetsCacheExpiry) {
+            return $this->archivedNetsCache;
+        }
+
         $path = '/api/v1/archive';
         if ($search !== null && $search !== '') {
             $path .= '?search=' . urlencode($search);
@@ -324,6 +340,11 @@ class StarCommsService
                 if ($uid !== '' && $name !== '') {
                     $nets[] = ['uid' => $uid, 'name' => $name];
                 }
+            }
+            // Only cache unfiltered requests (search queries bypass cache).
+            if ($search === null) {
+                $this->archivedNetsCache = $nets;
+                $this->archivedNetsCacheExpiry = time() + self::ARCHIVED_NETS_CACHE_TTL;
             }
             return $nets;
         } catch (\Throwable $e) {

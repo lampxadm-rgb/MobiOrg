@@ -134,11 +134,21 @@ class EventSquadController extends Controller
         $starCommsEnabled = $starCommsService->isNetGenerationActive();
 
         // When Star Comms is active, fetch archived nets for the reuse datalist.
-        // Loaded inline (not via separate HTMX request) to avoid race conditions
-        // with the outerHTML swap of #squads-container. Max ~50 nets per shard.
+        // Cached in the session (5-min TTL) to avoid calling the Star Comms API
+        // on every HTMX partial re-render (each member add/remove/create triggers
+        // a re-render of this partial). The list changes rarely (only when nets
+        // are archived), so a session-level cache is sufficient.
         $archivedNets = [];
         if ($starCommsEnabled) {
-            $archivedNets = $this->eventSquadService->getArchivedNetsForReuse($eventId);
+            $cacheKey = 'sc_archived_nets_' . $eventId;
+            $cacheTtl = 300; // 5 minutes
+            if (isset($_SESSION[$cacheKey]) && isset($_SESSION[$cacheKey . '_expiry']) && time() < $_SESSION[$cacheKey . '_expiry']) {
+                $archivedNets = $_SESSION[$cacheKey];
+            } else {
+                $archivedNets = $this->eventSquadService->getArchivedNetsForReuse($eventId);
+                $_SESSION[$cacheKey] = $archivedNets;
+                $_SESSION[$cacheKey . '_expiry'] = time() + $cacheTtl;
+            }
         }
 
         // For HTMX partial update, we don't render layout
@@ -177,6 +187,9 @@ class EventSquadController extends Controller
                 $archiveUid !== '' ? $archiveUid : null
             );
             $this->markEventNeedsSync($eventId);
+            // Invalidate the archived-nets cache for this event (the new squad
+            // name should be excluded from the datalist on next render).
+            unset($_SESSION['sc_archived_nets_' . $eventId], $_SESSION['sc_archived_nets_' . $eventId . '_expiry']);
         }
 
         $_GET['id'] = $eventId;

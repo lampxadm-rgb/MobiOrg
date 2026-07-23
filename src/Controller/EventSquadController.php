@@ -133,6 +133,14 @@ class EventSquadController extends Controller
         $starCommsService = new \App\Service\StarCommsService();
         $starCommsEnabled = $starCommsService->isNetGenerationActive();
 
+        // When Star Comms is active, fetch archived nets for the reuse datalist.
+        // Loaded inline (not via separate HTMX request) to avoid race conditions
+        // with the outerHTML swap of #squads-container. Max ~50 nets per shard.
+        $archivedNets = [];
+        if ($starCommsEnabled) {
+            $archivedNets = $this->eventSquadService->getArchivedNetsForReuse($eventId);
+        }
+
         // For HTMX partial update, we don't render layout
         require __DIR__ . '/../../templates/events/partials/squads_list.php';
     }

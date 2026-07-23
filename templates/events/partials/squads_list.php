@@ -72,10 +72,10 @@
                                list="starcomms_archived_nets"
                                placeholder="<?= trans('events.squads.squad_name_placeholder') ?>"
                                autocomplete="off" required>
-                        <datalist id="starcomms_archived_nets"
-                                  hx-get="/events/squads/archived-nets?id=<?= $event['id'] ?>"
-                                  hx-trigger="load"
-                                  hx-swap="innerHTML">
+                        <datalist id="starcomms_archived_nets">
+                            <?php foreach ($archivedNets as $net): ?>
+                                <option data-uid="<?= htmlspecialchars($net['uid']) ?>" value="<?= htmlspecialchars($net['name']) ?>"></option>
+                            <?php endforeach; ?>
                         </datalist>
                     <?php else: ?>
                         <input type="text" name="name" class="form-control"

@@ -946,6 +946,7 @@ By continuing to browse, you accept the use of these operational cookies.',
     'cancel' => 'Cancel',
     'confirm' => 'Confirm',
     'notes' => 'Notes',
+    'save' => 'Save',
   ],
   'theme' => 
   [

@@ -40,11 +40,15 @@ class CollabClientService
     }
 
     /**
-     * This container's org slug (identity binding).
+     * This container's org slug for collaboration purposes.
+     *
+     * Uses DEV_ORG_SLUG if set (for dev sites that share ORG_SLUG with a
+     * production container but have a separate portal registration), otherwise
+     * falls back to ORG_SLUG.
      */
     private function orgSlug(): string
     {
-        return $_ENV['ORG_SLUG'] ?? '';
+        return $_ENV['DEV_ORG_SLUG'] ?? $_ENV['ORG_SLUG'] ?? '';
     }
 
     /**

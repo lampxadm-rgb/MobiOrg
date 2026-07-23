@@ -945,6 +945,7 @@ return [
     'cancel' => 'Annulla',
     'confirm' => 'Conferma',
     'notes' => 'Note',
+    'save' => 'Salva',
   ],
   'theme' =>
   [

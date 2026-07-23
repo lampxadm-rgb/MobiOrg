@@ -240,6 +240,21 @@ class StarCommsService
      *
      * @return array<int,array{userId: string, netUid: string}>|null
      */
+    /**
+     * Fetch the roster of connected users.  Requires ``read:roster`` scope.
+     *
+     * The Star Comms roster endpoint (``GET /api/v1/roster``) returns
+     * ``{"ok": true, "operators": [{userId, displayName, nets: [int,...]}]}``.
+     * Each operator's ``nets`` is a list of **numeric net IDs** — not the
+     * durable ``netUid`` strings we use elsewhere.  We resolve those IDs to
+     * netUid values via the ``/api/v1/status`` endpoint (which exposes the
+     * full ``nets`` array with both ``id`` and ``uid``/``netUid`` fields).
+     *
+     * The returned roster is a flat list of ``{userId, netUid}`` entries
+     * (one per operator-net pair).
+     *
+     * @return array<int,array{userId: string, netUid: string}>|null
+     */
     public function getRoster(): ?array
     {
         if ($this->rosterCache !== null) {
@@ -247,25 +262,91 @@ class StarCommsService
         }
 
         try {
-            $data = $this->request('GET', '/api/v1/roster');
-            $raw  = $data['roster'] ?? ($data['members'] ?? ($data['data'] ?? $data));
-            if (!is_array($raw)) {
-                $raw = [];
+            $data      = $this->request('GET', '/api/v1/roster');
+            $operators = $data['operators'] ?? ($data['roster'] ?? ($data['members'] ?? ($data['data'] ?? null)));
+            if (!is_array($operators)) {
+                $operators = [];
             }
+
+            if (empty($operators)) {
+                $this->rosterCache = [];
+                return $this->rosterCache;
+            }
+
+            // Build numeric-id → netUid map from /api/v1/status.
+            $netIdToUid = $this->buildNetIdMap();
+
             $roster = [];
-            foreach ($raw as $entry) {
-                $userId = (string)($entry['userId'] ?? $entry['discordId'] ?? $entry['id'] ?? '');
-                $netUid = (string)($entry['netUid'] ?? $entry['net'] ?? '');
-                if ($userId !== '' && $netUid !== '') {
-                    $roster[] = ['userId' => $userId, 'netUid' => $netUid];
+            foreach ($operators as $op) {
+                $userId = (string)($op['userId'] ?? $op['discordId'] ?? $op['id'] ?? '');
+                if ($userId === '') {
+                    continue;
+                }
+                $nets = $op['nets'] ?? [];
+                if (!is_array($nets)) {
+                    $nets = [];
+                }
+                foreach ($nets as $netRef) {
+                    // nets can be numeric IDs (int) or netUid strings.
+                    $netRef = (string)$netRef;
+                    $netUid = '';
+                    if (isset($netIdToUid[$netRef])) {
+                        $netUid = $netIdToUid[$netRef];
+                    } elseif (str_starts_with($netRef, 'net_')) {
+                        // Already a netUid string.
+                        $netUid = $netRef;
+                    }
+                    if ($netUid !== '') {
+                        $roster[] = ['userId' => $userId, 'netUid' => $netUid];
+                    }
                 }
             }
+
             $this->rosterCache = $roster;
             return $roster;
         } catch (\Throwable $e) {
             error_log('[StarComms] getRoster() failed: ' . $e->getMessage());
             return null;
         }
+    }
+
+    /**
+     * Build a map of numeric net ID → durable netUid from /api/v1/status.
+     *
+     * The status endpoint exposes a ``nets`` array where each entry has
+     * both ``id`` (int) and ``uid``/``netUid`` (string).  We also include
+     * the publicNet entry (``id`` + ``uid``).
+     *
+     * @return array<string,string>  Map: "12" → "net_emr5aktsr9...".
+     */
+    private function buildNetIdMap(): array
+    {
+        $map = [];
+        try {
+            $status = $this->request('GET', '/api/v1/status');
+            $nets   = $status['nets'] ?? [];
+            if (is_array($nets)) {
+                foreach ($nets as $net) {
+                    $id  = (string)($net['id'] ?? '');
+                    $uid = (string)($net['uid'] ?? ($net['netUid'] ?? ''));
+                    if ($id !== '' && $uid !== '') {
+                        $map[$id] = $uid;
+                    }
+                }
+            }
+            // Public net is a separate entry.
+            $pub = $status['publicNet'] ?? null;
+            if (is_array($pub)) {
+                $id  = (string)($pub['id'] ?? '');
+                $uid = (string)($pub['uid'] ?? ($pub['netUid'] ?? ''));
+                if ($id !== '' && $uid !== '') {
+                    $map[$id] = $uid;
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log('[StarComms] buildNetIdMap() failed: ' . $e->getMessage());
+        }
+        return $map;
     }
 
     /**

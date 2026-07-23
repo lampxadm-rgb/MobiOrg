@@ -56,6 +56,8 @@ class AdminStarCommsController extends Controller
             'api_key'        => (string)$this->settingService->get('starcomms_api_key', ''),
             'presence_source' => (string)$this->settingService->get('starcomms_presence_source', 'starcomms'),
             'safety_delay'   => (float)$this->settingService->get('starcomms_net_safety_delay_hours', '2'),
+            'leader_net_name' => (string)$this->settingService->get('starcomms_leader_net_name', ''),
+            'leader_net_uid'  => (string)$this->settingService->get('starcomms_leader_net_uid', ''),
         ];
 
         $this->render('admin/starcomms_config', [
@@ -81,6 +83,7 @@ class AdminStarCommsController extends Controller
         $apiKey           = trim($_POST['api_key'] ?? '');
         $presenceSource   = $_POST['presence_source'] ?? 'starcomms';
         $safetyDelay      = max(0, (float)($_POST['safety_delay'] ?? 2));
+        $leaderNetName    = trim($_POST['leader_net_name'] ?? '');
 
         // Keep the ``scok_`` prefix if present; do not strip it.
         if ($apiKey !== '' && !str_starts_with($apiKey, 'scok_')) {
@@ -104,6 +107,7 @@ class AdminStarCommsController extends Controller
         $this->settingService->set('starcomms_api_key', $apiKey);
         $this->settingService->set('starcomms_presence_source', in_array($presenceSource, ['discord', 'starcomms'], true) ? $presenceSource : 'starcomms');
         $this->settingService->set('starcomms_net_safety_delay_hours', (string)$safetyDelay);
+        $this->settingService->set('starcomms_leader_net_name', $leaderNetName !== '' ? $leaderNetName : null);
 
         $this->addFlash('success', trans('admin_starcomms.saved_success'));
         $this->redirect('/admin/starcomms');
@@ -135,5 +139,36 @@ class AdminStarCommsController extends Controller
         $this->renderPartial('admin/_starcomms_test_result', [
             'result' => $result,
         ]);
+    }
+
+    /**
+     * POST /admin/starcomms/rename-leader-net — HTMX endpoint that renames
+     * the permanent leader net in Star Comms.
+     */
+    public function renameLeaderNet(): void
+    {
+        $this->enforceAdmin();
+
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            return;
+        }
+
+        $newName = trim($_POST['leader_net_name'] ?? '');
+        if ($newName === '') {
+            $this->jsonResponse(['ok' => false, 'message' => 'starcomms.leader_net_rename_empty']);
+            return;
+        }
+
+        $uid = $this->starComms->getLeaderNetUid();
+        if ($uid === '') {
+            $this->jsonResponse(['ok' => false, 'message' => 'starcomms.leader_net_rename_not_created']);
+            return;
+        }
+
+        $ok = $this->starComms->renameNet($uid, $newName);
+        if ($ok) {
+            $this->settingService->set('starcomms_leader_net_name', $newName);
+        }
+        $this->jsonResponse(['ok' => $ok, 'message' => $ok ? 'starcomms.leader_net_renamed' : 'starcomms.leader_net_rename_failed']);
     }
 }

@@ -88,17 +88,50 @@
             <hr class="my-4">
             <h3 class="h6 fw-bold mb-2"><i class="bi bi-plug"></i> <?= trans('admin_starcomms.test_title') ?></h3>
             <p class="text-muted small"><?= trans('admin_starcomms.test_desc') ?></p>
-            <form hx-post="/admin/starcomms/test" hx-target="#scTestResult" hx-swap="innerHTML">
+            <form hx-post="/admin/starcomms/test" hx-target="#scTestResult" hx-swap="innerHTML" hx-indicator="#scTestSpinner">
                 <?= csrf_field() ?>
                 <input type="hidden" name="shard_url" value="<?= htmlspecialchars($cfg['shard_url']) ?>">
                 <input type="hidden" name="api_key" value="<?= htmlspecialchars($cfg['api_key']) ?>">
-                <button type="submit" class="btn btn-outline-secondary d-flex align-items-center gap-2"
-                    hx-indicator="#scTestSpinner">
+                <button type="submit" class="btn btn-outline-secondary d-flex align-items-center gap-2">
                     <i class="bi bi-lightning"></i> <?= trans('admin_starcomms.test_btn') ?>
                     <span class="spinner-grow spinner-grow-sm ms-1 htmx-indicator" id="scTestSpinner" role="status"></span>
                 </button>
             </form>
             <div id="scTestResult" class="mt-2"></div>
+        </div>
+    </div>
+
+    <!-- Leader Net Settings -->
+    <div class="card shadow-sm mb-4">
+        <div class="card-header">
+            <h2 class="card-title h5 mb-0"><i class="bi bi-star-fill"></i> <?= trans('admin_starcomms.leader_net_title') ?></h2>
+        </div>
+        <div class="card-body">
+            <p class="text-muted small"><?= trans('admin_starcomms.leader_net_desc') ?></p>
+            <form hx-post="/admin/starcomms/rename-leader-net" hx-target="#leaderNetRenameResult" hx-swap="innerHTML" class="row g-3 align-items-end">
+                <?= csrf_field() ?>
+                <div class="col-md-8">
+                    <label class="form-label fw-bold"><?= trans('admin_starcomms.leader_net_name') ?></label>
+                    <input type="text" class="form-control" name="leader_net_name"
+                        value="<?= htmlspecialchars($cfg['leader_net_name'] ?: 'Squad Leaders') ?>"
+                        placeholder="Squad Leaders">
+                    <div class="form-text">
+                        <?= trans('admin_starcomms.leader_net_name_help') ?>
+                        <?php if (!empty($cfg['leader_net_uid'])): ?>
+                            <br><span class="badge bg-success"><i class="bi bi-check-circle"></i> <?= trans('admin_starcomms.leader_net_active') ?></span>
+                            <code class="small"><?= htmlspecialchars($cfg['leader_net_uid']) ?></code>
+                        <?php else: ?>
+                            <br><span class="badge bg-secondary"><?= trans('admin_starcomms.leader_net_not_created') ?></span>
+                        <?php endif; ?>
+                    </div>
+                </div>
+                <div class="col-md-4">
+                    <button type="submit" class="btn btn-outline-primary w-100" <?= empty($cfg['leader_net_uid']) ? 'disabled' : '' ?>>
+                        <i class="bi bi-pencil"></i> <?= trans('admin_starcomms.leader_net_rename_btn') ?>
+                    </button>
+                </div>
+            </form>
+            <div id="leaderNetRenameResult" class="mt-2"></div>
         </div>
     </div>
 

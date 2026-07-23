@@ -88,6 +88,31 @@ class StarCommsService
         return $this->isNetGenerationActive() && $this->getPresenceSource() === 'starcomms';
     }
 
+    /**
+     * The durable UID of the permanent "Squad Leaders" net (reused across
+     * all events, never archived). Stored in system_settings so it survives
+     * container restarts. Created lazily by EventSquadService::ensureLeaderNet().
+     */
+    public function getLeaderNetUid(): string
+    {
+        return (string)$this->settingService->get('starcomms_leader_net_uid', '');
+    }
+
+    public function setLeaderNetUid(string $uid): void
+    {
+        $this->settingService->set('starcomms_leader_net_uid', $uid);
+    }
+
+    /**
+     * Display name for the leader net (default "Squad Leaders").
+     * Configurable in /admin/starcomms.
+     */
+    public function getLeaderNetName(): string
+    {
+        $name = (string)$this->settingService->get('starcomms_leader_net_name', '');
+        return $name !== '' ? $name : 'Squad Leaders';
+    }
+
     // ── API operations ───────────────────────────────────────────────
 
     /**
@@ -103,10 +128,22 @@ class StarCommsService
 
         try {
             $response = $this->request('GET', '/api/v1/status');
+            $scopes   = $response['scopes'] ?? ($response['keyScopes'] ?? null);
+            $missing  = [];
+            if (is_array($scopes)) {
+                $required = ['write:nets', 'write:assignments', 'write:archive'];
+                foreach ($required as $scope) {
+                    if (!in_array($scope, $scopes, true)) {
+                        $missing[] = $scope;
+                    }
+                }
+            }
             return [
-                'ok'      => true,
-                'message'  => 'starcomms.test.ok',
+                'ok'       => true,
+                'message'  => empty($missing) ? 'starcomms.test.ok' : 'starcomms.test.ok_missing_scopes',
                 'status'   => $response ?? [],
+                'scopes'   => $scopes,
+                'missing_scopes' => $missing,
             ];
         } catch (\Throwable $e) {
             return [
@@ -249,6 +286,339 @@ class StarCommsService
     public function isNetEmpty(string $netUid): bool
     {
         return count($this->getNetRoster($netUid)) === 0;
+    }
+
+    // ── Archive / Restore ────────────────────────────────────────────
+    //
+    // The Star Comms Archive subsystem (scope write:archive) lets us list
+    // archived channels, restore one back to an active net, or update its
+    // metadata.  Restoring a net preserves its durable UID and all
+    // client-side PTT/config settings — which is why we prefer restore over
+    // create-new-with-same-name when reusing squad nets across events.
+
+    /**
+     * List locally archived channels (nets that were archived in previous
+     * events).  Optional case-insensitive search filter on the channel name.
+     *
+     * @param string|null $search  Optional name substring to filter by.
+     * @return array<int,array{uid: string, name: string}>|null
+     *     Normalised list of archived nets, or null on API failure.
+     */
+    public function listArchivedNets(?string $search = null): ?array
+    {
+        $path = '/api/v1/archive';
+        if ($search !== null && $search !== '') {
+            $path .= '?search=' . urlencode($search);
+        }
+
+        try {
+            $data = $this->request('GET', $path);
+            $raw  = $data['archive'] ?? ($data['channels'] ?? ($data['data'] ?? $data));
+            if (!is_array($raw)) {
+                $raw = [];
+            }
+            $nets = [];
+            foreach ($raw as $entry) {
+                $uid  = (string)($entry['uid'] ?? ($entry['archiveUid'] ?? $entry['id'] ?? ''));
+                $name = (string)($entry['name'] ?? ($entry['channelName'] ?? ''));
+                if ($uid !== '' && $name !== '') {
+                    $nets[] = ['uid' => $uid, 'name' => $name];
+                }
+            }
+            return $nets;
+        } catch (\Throwable $e) {
+            error_log('[StarComms] listArchivedNets() failed: ' . $e->getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Get a single archived channel by its UID.
+     *
+     * @param string $uid  Archive UID.
+     * @return array|null  Raw archive entry, or null on failure.
+     */
+    public function getArchivedNet(string $uid): ?array
+    {
+        try {
+            $data = $this->request('GET', '/api/v1/archive/' . urlencode($uid));
+            return is_array($data) ? $data : null;
+        } catch (\Throwable $e) {
+            error_log("[StarComms] getArchivedNet({$uid}) failed: " . $e->getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Restore an archived net back to active status.
+     *
+     * On self-hosted shards the restore is immediate and returns the net's
+     * durable UID.  On centrally-hosted shards the restore may be
+     * "central-approved" (async) — in that case the API may return a
+     * pending status instead of a netUid.  The caller should keep the
+     * archive UID and retry on the next publish if this happens.
+     *
+     * @param string $archiveUid  The archive entry UID to restore.
+     * @return array{netUid: string|null, pending: bool}
+     *     ``netUid`` is the restored net's UID on success; ``pending`` is
+     *     true when the restore is awaiting central approval.
+     */
+    public function restoreNet(string $archiveUid): array
+    {
+        if ($archiveUid === '') {
+            return ['netUid' => null, 'pending' => false];
+        }
+
+        try {
+            $data = $this->request('POST', '/api/v1/archive/' . urlencode($archiveUid) . '/restore');
+            $netUid = (string)($data['netUid'] ?? ($data['uid'] ?? ''));
+            $status = (string)($data['status'] ?? ($data['state'] ?? ''));
+            $pending = in_array(strtolower($status), ['pending', 'awaiting_approval', 'queued'], true);
+
+            if ($netUid !== '') {
+                return ['netUid' => $netUid, 'pending' => false];
+            }
+            if ($pending) {
+                return ['netUid' => null, 'pending' => true];
+            }
+            // Some shards return the netUid directly in the top-level response
+            $fallback = (string)($data['net']['uid'] ?? ($data['net']['netUid'] ?? ''));
+            if ($fallback !== '') {
+                return ['netUid' => $fallback, 'pending' => false];
+            }
+            return ['netUid' => null, 'pending' => $pending];
+        } catch (\Throwable $e) {
+            error_log("[StarComms] restoreNet({$archiveUid}) failed: " . $e->getMessage());
+            return ['netUid' => null, 'pending' => false];
+        }
+    }
+
+    /**
+     * Update an archived channel's metadata (name, notes, tags).
+     *
+     * @param string $uid    Archive UID.
+     * @param array  $fields  Keys: name, notes, tags.
+     * @return bool
+     */
+    public function updateArchivedNet(string $uid, array $fields): bool
+    {
+        try {
+            $this->request('POST', '/api/v1/archive/' . urlencode($uid), $fields);
+            return true;
+        } catch (\Throwable $e) {
+            error_log("[StarComms] updateArchivedNet({$uid}) failed: " . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Delete an archived channel entry permanently.
+     *
+     * @param string $uid  Archive UID.
+     * @return bool
+     */
+    public function deleteArchivedNet(string $uid): bool
+    {
+        try {
+            $this->request('DELETE', '/api/v1/archive/' . urlencode($uid));
+            return true;
+        } catch (\Throwable $e) {
+            error_log("[StarComms] deleteArchivedNet({$uid}) failed: " . $e->getMessage());
+            return false;
+        }
+    }
+
+    // ── Net rename ───────────────────────────────────────────────────
+
+    /**
+     * Rename an active net without recreating it.
+     *
+     * @param string $netUid  The net's durable UID.
+     * @param string $name    New display name.
+     * @return bool
+     */
+    public function renameNet(string $netUid, string $name): bool
+    {
+        if ($netUid === '' || $name === '') {
+            return false;
+        }
+        try {
+            $this->request('POST', '/api/v1/nets/rename', ['netUid' => $netUid, 'name' => $name]);
+            return true;
+        } catch (\Throwable $e) {
+            error_log("[StarComms] renameNet({$netUid}, {$name}) failed: " . $e->getMessage());
+            return false;
+        }
+    }
+
+    // ── Temporary assignments ────────────────────────────────────────
+
+    /**
+     * Assign a Discord user to a net with an automatic expiry.  The user is
+     * auto-unassigned after the TTL expires.  Useful for observers or
+     * temporary cross-squad listeners.
+     *
+     * @param string $userId          Discord snowflake.
+     * @param string $netUid          Target net UID.
+     * @param int    $expiresMinutes  TTL in minutes.
+     * @return bool
+     */
+    public function temporaryAssignment(string $userId, string $netUid, int $expiresMinutes): bool
+    {
+        if ($userId === '' || $netUid === '' || $expiresMinutes <= 0) {
+            return false;
+        }
+        try {
+            $this->request('POST', '/api/v1/assignments/temporary', [
+                'userId'         => $userId,
+                'netUid'         => $netUid,
+                'expiresMinutes' => $expiresMinutes,
+            ]);
+            return true;
+        } catch (\Throwable $e) {
+            error_log("[StarComms] temporaryAssignment({$userId}, {$netUid}, {$expiresMinutes}m) failed: " . $e->getMessage());
+            return false;
+        }
+    }
+
+    // ── Presets ──────────────────────────────────────────────────────
+    //
+    // Presets snapshot a full configuration of nets + assignments under a
+    // name, and can be applied in one call.  Useful for recurring event
+    // layouts (e.g. "Standard 4-Squad Op") where the same squad structure
+    // is reused frequently.
+
+    /**
+     * List all saved presets.
+     *
+     * @return array<int,array{name: string}>|null
+     */
+    public function listPresets(): ?array
+    {
+        try {
+            $data = $this->request('GET', '/api/v1/presets');
+            $raw  = $data['presets'] ?? ($data['data'] ?? $data);
+            if (!is_array($raw)) {
+                $raw = [];
+            }
+            $presets = [];
+            foreach ($raw as $entry) {
+                $name = (string)($entry['name'] ?? '');
+                if ($name !== '') {
+                    $presets[] = ['name' => $name];
+                }
+            }
+            return $presets;
+        } catch (\Throwable $e) {
+            error_log('[StarComms] listPresets() failed: ' . $e->getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Save a preset with the given nets and assignments.
+     *
+     * @param string $name         Preset name.
+     * @param array  $nets         Net definitions.
+     * @param array  $assignments  Assignment definitions.
+     * @return bool
+     */
+    public function savePreset(string $name, array $nets, array $assignments): bool
+    {
+        if ($name === '') {
+            return false;
+        }
+        try {
+            $this->request('POST', '/api/v1/presets', [
+                'name'        => $name,
+                'nets'        => $nets,
+                'assignments' => $assignments,
+            ]);
+            return true;
+        } catch (\Throwable $e) {
+            error_log("[StarComms] savePreset({$name}) failed: " . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Apply a previously saved preset.
+     *
+     * @param string       $name  Preset name.
+     * @param array|null   $opts  Optional apply options.
+     * @return bool
+     */
+    public function applyPreset(string $name, ?array $opts = null): bool
+    {
+        if ($name === '') {
+            return false;
+        }
+        try {
+            $this->request('POST', '/api/v1/presets/' . urlencode($name) . '/apply', $opts);
+            return true;
+        } catch (\Throwable $e) {
+            error_log("[StarComms] applyPreset({$name}) failed: " . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Delete a saved preset.
+     *
+     * @param string $name  Preset name.
+     * @return bool
+     */
+    public function deletePreset(string $name): bool
+    {
+        if ($name === '') {
+            return false;
+        }
+        try {
+            $this->request('DELETE', '/api/v1/presets/' . urlencode($name));
+            return true;
+        } catch (\Throwable $e) {
+            error_log("[StarComms] deletePreset({$name}) failed: " . $e->getMessage());
+            return false;
+        }
+    }
+
+    // ── Rules (role → net) ───────────────────────────────────────────
+    //
+    // Rules automatically assign users to nets based on their Discord role.
+    // This can reduce manual squad management: e.g. all users with the
+    // "Pilot" role are auto-assigned to the "Air Support" net.
+
+    /**
+     * Get the current role-to-net rules.
+     *
+     * @return array|null  Raw rules array, or null on failure.
+     */
+    public function getRules(): ?array
+    {
+        try {
+            $data = $this->request('GET', '/api/v1/rules');
+            return $data['rules'] ?? ($data['data'] ?? $data);
+        } catch (\Throwable $e) {
+            error_log('[StarComms] getRules() failed: ' . $e->getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Replace all role-to-net rules.
+     *
+     * @param array $rules  Array of rule objects (roleIds, netUid, action).
+     * @return bool
+     */
+    public function setRules(array $rules): bool
+    {
+        try {
+            $this->request('POST', '/api/v1/rules', ['rules' => $rules]);
+            return true;
+        } catch (\Throwable $e) {
+            error_log('[StarComms] setRules() failed: ' . $e->getMessage());
+            return false;
+        }
     }
 
     // ── Internal ─────────────────────────────────────────────────────

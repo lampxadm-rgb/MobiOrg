@@ -62,11 +62,25 @@
         
         <!-- Add Squad Form -->
         <div class="card mb-4 shadow-sm border-0">
-            <div class="card-body bg-body-tertiary rounded d-flex align-items-center">
-                <form hx-post="/events/squads/create" hx-target="#squads-container" hx-swap="outerHTML" class="d-flex w-100 gap-2 m-0 align-items-center">
+            <div class="card-body bg-body-tertiary rounded">
+                <form id="add-squad-form" hx-post="/events/squads/create" hx-target="#squads-container" hx-swap="outerHTML" class="d-flex w-100 gap-2 m-0 align-items-center">
                     <input type="hidden" name="event_id" value="<?= $event['id'] ?>">
+                    <input type="hidden" name="starcomms_archive_uid" id="starcomms_archive_uid_hidden" value="">
                     <label class="fw-bold mb-0"><?= trans('events.squads.new_squad') ?></label>
-                    <input type="text" name="name" class="form-control" placeholder="<?= trans('events.squads.squad_name_placeholder') ?>" required>
+                    <?php if (!empty($starCommsEnabled)): ?>
+                        <input type="text" name="name" id="squad_name_input" class="form-control"
+                               list="starcomms_archived_nets"
+                               placeholder="<?= trans('events.squads.squad_name_placeholder') ?>"
+                               autocomplete="off" required>
+                        <datalist id="starcomms_archived_nets"
+                                  hx-get="/events/squads/archived-nets?id=<?= $event['id'] ?>"
+                                  hx-trigger="load"
+                                  hx-swap="innerHTML">
+                        </datalist>
+                    <?php else: ?>
+                        <input type="text" name="name" class="form-control"
+                               placeholder="<?= trans('events.squads.squad_name_placeholder') ?>" required>
+                    <?php endif; ?>
                     <button type="submit" class="btn btn-primary"><i class="bi bi-plus-circle"></i> <?= trans('events.squads.create_btn') ?></button>
                 </form>
             </div>
@@ -144,3 +158,29 @@
         </div>
     </div>
 </div>
+
+<?php if (!empty($starCommsEnabled)): ?>
+<script>
+// Resolve archived-net reuse: when the squad name matches an archived net in
+// the datalist, set the hidden starcomms_archive_uid so the backend knows to
+// restore that net on publish instead of creating a new one.
+// Mirrors the vehicle-add pattern in templates/user/vehicles.php.
+(function() {
+    var form = document.getElementById('add-squad-form');
+    if (!form) return;
+    form.addEventListener('submit', function() {
+        var input = document.getElementById('squad_name_input');
+        var list  = document.getElementById('starcomms_archived_nets');
+        var hidden = document.getElementById('starcomms_archive_uid_hidden');
+        if (!input || !list || !hidden) return;
+        hidden.value = '';
+        for (var i = 0; i < list.options.length; i++) {
+            if (list.options[i].value === input.value) {
+                hidden.value = list.options[i].getAttribute('data-uid') || '';
+                break;
+            }
+        }
+    });
+})();
+</script>
+<?php endif; ?>

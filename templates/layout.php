@@ -85,13 +85,12 @@
 
         /* HTMX Indicator */
         .htmx-indicator {
-            opacity: 0;
-            transition: opacity 200ms ease-in;
+            display: none;
             pointer-events: none; /* Avoid clicking while hidden if overlaid */
         }
         .htmx-request .htmx-indicator,
         .htmx-request.htmx-indicator {
-            opacity: 1;
+            display: inline-block;
             pointer-events: auto;
         }
 
@@ -130,12 +129,11 @@
         
         /* HTMX Indicator Support */
         .htmx-indicator {
-            opacity: 0;
-            transition: opacity 200ms ease-in;
+            display: none;
         }
         .htmx-request .htmx-indicator,
         .htmx-request.htmx-indicator {
-            opacity: 1;
+            display: inline-block;
         }
 
         /* Flash Messages - Fixed Bottom Overlay */
@@ -184,7 +182,7 @@
                     <?php if (empty($baseSection) || $baseSection === 'home' || $baseSection === 'dashboard'): ?>
                         <span class="fw-bold"><?= htmlspecialchars(config('app.name', 'System')) ?></span>
                     <?php else: ?>
-                        <a href="/" class="text-decoration-none opacity-75" style="color: inherit;"><?= htmlspecialchars(config('app.tag', 'DSC')) ?></a>
+                        <a href="/" class="text-decoration-none opacity-75" style="color: inherit;"><?= strtoupper(htmlspecialchars(config('app.tag', 'DSC'))) ?></a>
                         <?php 
                         $accumulatedPath = '';
                         foreach ($uriSegments as $index => $segment): 

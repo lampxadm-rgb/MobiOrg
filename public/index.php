@@ -216,6 +216,7 @@ $routes = [
     'GET /admin/starcomms'        => [\App\Controller\AdminStarCommsController::class, 'index'],
     'POST /admin/starcomms/save'  => [\App\Controller\AdminStarCommsController::class, 'save'],
     'POST /admin/starcomms/test'  => [\App\Controller\AdminStarCommsController::class, 'test'],
+    'POST /admin/starcomms/rename-leader-net' => [\App\Controller\AdminStarCommsController::class, 'renameLeaderNet'],
 
     // --- API: BOT (no CSRF, IP/secret auth) ---
     'POST /api/bot/sync-roles'      => [\App\Controller\Api\BotController::class, 'syncRoles'],
@@ -258,6 +259,7 @@ $routes = [
     'POST /events/squads/member/remove' => [\App\Controller\EventSquadController::class, 'removeMember'],
     'POST /events/squads/member/update' => [\App\Controller\EventSquadController::class, 'updateMember'],
     'GET /events/squads/list'         => [\App\Controller\EventSquadController::class, 'renderSquadsList'],
+    'GET /events/squads/archived-nets' => [\App\Controller\EventSquadController::class, 'archivedNets'],
 
     // --- EVENTS: ASSIGNMENTS ---
     'GET /events/assignments'         => [\App\Controller\EventAssignmentController::class, 'index'],

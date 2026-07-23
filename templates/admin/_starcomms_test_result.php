@@ -10,6 +10,12 @@ $message = $result['message'] ?? 'starcomms.test.failed';
         <i class="bi bi-check-circle-fill"></i>
         <span><?= trans('admin_starcomms.test_ok') ?></span>
     </div>
+    <?php if (!empty($result['missing_scopes'])): ?>
+        <div class="alert alert-warning d-flex align-items-center gap-2 py-2 mt-2">
+            <i class="bi bi-exclamation-triangle-fill"></i>
+            <span><?= trans('admin_starcomms.test_ok_missing_scopes', ['scopes' => implode(', ', $result['missing_scopes'])]) ?></span>
+        </div>
+    <?php endif; ?>
     <?php if (!empty($result['status'])): ?>
         <details class="small text-muted">
             <summary><?= trans('admin_starcomms.test_status_detail') ?></summary>

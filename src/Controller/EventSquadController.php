@@ -128,19 +128,46 @@ class EventSquadController extends Controller
             $loadouts[] = ['id' => $lo->id, 'name' => $lo->name];
         }
 
+        // Star Comms: check if net generation is active (controls whether the
+        // archived-nets datalist is shown in the squad creation form).
+        $starCommsService = new \App\Service\StarCommsService();
+        $starCommsEnabled = $starCommsService->isNetGenerationActive();
+
         // For HTMX partial update, we don't render layout
         require __DIR__ . '/../../templates/events/partials/squads_list.php';
+    }
+
+    /**
+     * HTMX endpoint: returns a <datalist> of archived Star Comms nets
+     * available for reuse. Only called when Star Comms is enabled.
+         */
+    public function archivedNets(): void
+    {
+        $eventId = (int)($_GET['id'] ?? 0);
+        $this->getEventAndCheckPerms($eventId, $this->user);
+
+        $archivedNets = $this->eventSquadService->getArchivedNetsForReuse($eventId);
+
+        header('Content-Type: text/html; charset=utf-8');
+        foreach ($archivedNets as $net) {
+            echo '<option data-uid="' . htmlspecialchars($net['uid'])
+                . '" value="' . htmlspecialchars($net['name']) . '"></option>';
+        }
     }
 
     public function createSquad(): void
     {
         $eventId = (int)($_POST['event_id'] ?? 0);
         $name = trim($_POST['name'] ?? '');
+        $archiveUid = trim($_POST['starcomms_archive_uid'] ?? '');
         $this->getEventAndCheckPerms($eventId, $this->user);
 
         if ($name) {
-            $this->eventSquadService->createSquad($eventId, $name);
-            // set needs_squad_sync or something? We'll just redirect to the list.
+            $this->eventSquadService->createSquad(
+                $eventId,
+                $name,
+                $archiveUid !== '' ? $archiveUid : null
+            );
             $this->markEventNeedsSync($eventId);
         }
 

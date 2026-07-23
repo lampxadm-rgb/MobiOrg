@@ -1,4 +1,15 @@
 <div class="row g-4">
+    <!-- Collaboration pending requests widget (HTMX lazy-load + poll) -->
+    <div class="col-12 mb-2">
+        <div id="collab-widget"
+             hx-get="/admin/collaboration/requests/incoming-widget"
+             hx-trigger="load, every 60s"
+             hx-swap="innerHTML">
+            <span class="spinner-grow spinner-grow-sm text-primary" role="status"></span>
+            <span class="text-muted small ms-1"><?= trans('admin_collab.loading') ?></span>
+        </div>
+    </div>
+
     <!-- Roles Configuration Card -->
     <div class="col-6 col-md-4 col-lg-3">
         <a href="/admin/roles" class="card h-100 text-decoration-none text-dark shadow-sm admin-card">
@@ -125,6 +136,21 @@
                 </div>
                 <h5 class="card-title text-primary fw-bold mb-lg-2 mb-sm-1"><?= trans('admin_dashboard.starcomms_title') ?></h5>
                 <p class="card-text small text-muted"><?= trans('admin_dashboard.starcomms_desc') ?></p>
+            </div>
+        </a>
+    </div>
+
+    <!-- Collaboration Card -->
+    <div class="col-6 col-md-4 col-lg-3">
+        <a href="/admin/collaboration" class="card h-100 text-decoration-none text-dark shadow-sm admin-card">
+            <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
+                <div class="mb-lg-3 mb-sm-2 text-primary">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" fill="currentColor" class="bi bi-people-fill" viewBox="0 0 16 16">
+                        <path d="M7 14s-1 0-1-1 1-4 5-4 5 3 5 4-1 1-1 1zm4-6a3 3 0 1 0 0-6 3 3 0 0 0 0 6m-5.784 6A2.24 2.24 0 0 1 5 13c0-1.355.68-2.75 1.936-3.72A6.3 6.3 0 0 0 5 9c-4 0-5 3-5 4s1 1 1 1zM4.5 8a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5"/>
+                    </svg>
+                </div>
+                <h5 class="card-title text-primary fw-bold mb-lg-2 mb-sm-1"><?= trans('admin_dashboard.collab_title') ?></h5>
+                <p class="card-text small text-muted"><?= trans('admin_dashboard.collab_desc') ?></p>
             </div>
         </a>
     </div>

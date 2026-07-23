@@ -218,6 +218,16 @@ $routes = [
     'POST /admin/starcomms/test'  => [\App\Controller\AdminStarCommsController::class, 'test'],
     'POST /admin/starcomms/rename-leader-net' => [\App\Controller\AdminStarCommsController::class, 'renameLeaderNet'],
 
+    // --- ADMIN: COLLABORATION (org-to-org collaboration via portal) ---
+    'GET /admin/collaboration'                  => [\App\Controller\AdminCollabController::class, 'index'],
+    'POST /admin/collaboration/settings'        => [\App\Controller\AdminCollabController::class, 'saveSettings'],
+    'POST /admin/collaboration/friends/invite'   => [\App\Controller\AdminCollabController::class, 'inviteFriend'],
+    'POST /admin/collaboration/friends/respond'  => [\App\Controller\AdminCollabController::class, 'respondToInvitation'],
+    'POST /admin/collaboration/friends/remove'   => [\App\Controller\AdminCollabController::class, 'removeFriend'],
+    'POST /admin/collaboration/requests/create'  => [\App\Controller\AdminCollabController::class, 'createRequest'],
+    'POST /admin/collaboration/requests/respond' => [\App\Controller\AdminCollabController::class, 'respondToRequest'],
+    'GET /admin/collaboration/requests/incoming-widget' => [\App\Controller\AdminCollabController::class, 'incomingWidget'],
+
     // --- API: BOT (no CSRF, IP/secret auth) ---
     'POST /api/bot/sync-roles'      => [\App\Controller\Api\BotController::class, 'syncRoles'],
     'GET /api/bot/config'           => [\App\Controller\Api\BotController::class, 'getConfig'],

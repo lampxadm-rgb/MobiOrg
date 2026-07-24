@@ -145,6 +145,11 @@ class EventService
             $this->refreshDiscordEventRoster($eventId);
         }
 
+        // Collab: push participant count if this event is shared
+        if ($success && !empty($ev['collab_share_id'])) {
+            $this->pushCollabParticipantCount($eventId, (int)$ev['collab_share_id']);
+        }
+
         return $success;
     }
     
@@ -787,12 +792,34 @@ class EventService
             'image' => $data['image'] ?? null
         ];
 
-        return $stmt->execute($params);
+        $result = $stmt->execute($params);
+
+        // Collab: push event_data update if this is a shared original event
+        if ($result) {
+            $this->pushCollabEventDataUpdate($id);
+        }
+
+        return $result;
     }
 
     public function deleteEvent(int $id): bool
     {
         $ev = $this->getEventById($id);
+        
+        // Collab: withdraw/cancel share before deleting the event
+        if ($ev && !empty($ev['collab_share_id'])) {
+            $this->handleCollabEventDeletion($id);
+        }
+
+        // Collab: archive all relay nets if this org is the Star Comms host
+        if ($ev) {
+            try {
+                $squadService = new \App\Service\EventSquadService();
+                $squadService->archiveAllRelayNets($id);
+            } catch (\Throwable $e) {
+                error_log("archiveAllRelayNets on delete failed: " . $e->getMessage());
+            }
+        }
         
         if ($ev) {
             if (!empty($ev['discord_event_id']) || (!empty($ev['discord_channel_id']) && !empty($ev['discord_message_id']))) {
@@ -1203,5 +1230,173 @@ class EventService
         // Also allow if user is creator/participant of unassigned events
         $unassignedEvents = $this->getUnassignedEventsByCreatorOrParticipants($userId);
         return !empty($unassignedEvents);
+    }
+
+    // -------------------------------------------------------------------------
+    // Collaboration: event sharing hooks
+    // -------------------------------------------------------------------------
+
+    /**
+     * Count accepted+maybe participants for an event.
+     */
+    public function countAcceptedParticipants(int $eventId): int
+    {
+        $stmt = $this->db->prepare(
+            "SELECT COUNT(*) FROM discord_event_signups
+             WHERE event_id = :eid
+               AND status IN ('"
+            . EventSubscriptionStatus::ACCEPTED->value . "', '"
+            . EventSubscriptionStatus::MAYBE->value . "')"
+        );
+        $stmt->execute([':eid' => $eventId]);
+        return (int)$stmt->fetchColumn();
+    }
+
+    /**
+     * Push participant count to the portal for a shared event.
+     * Called from signupUser() and from the cron job.
+     */
+    public function pushCollabParticipantCount(int $eventId, int $shareId): void
+    {
+        try {
+            $count = $this->countAcceptedParticipants($eventId);
+            $eventCollab = new EventCollabService();
+            $eventCollab->updateParticipants($shareId, $count);
+        } catch (\Throwable $e) {
+            error_log("pushCollabParticipantCount failed: " . $e->getMessage());
+        }
+    }
+
+    /**
+     * Push all shared events' participant counts to the portal (cron safety net).
+     */
+    public function pushAllCollabParticipantCounts(): void
+    {
+        $stmt = $this->db->query(
+            'SELECT id, collab_share_id FROM discord_events
+             WHERE collab_share_id IS NOT NULL'
+        );
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $this->pushCollabParticipantCount((int)$row['id'], (int)$row['collab_share_id']);
+        }
+    }
+
+    /**
+     * Build a portable event_data snapshot for sharing.
+     */
+    public function buildEventDataSnapshot(int $eventId): array
+    {
+        $event = $this->getEventById($eventId);
+        if ($event === null) {
+            return [];
+        }
+
+        $imageBase64 = null;
+        if (!empty($event['image'])) {
+            $raw = $this->byteaToBinary($event['image']);
+            if ($raw !== null) {
+                $imageBase64 = base64_encode($raw);
+            }
+        }
+
+        $vehicleList = $this->buildVehicleList($eventId);
+
+        return [
+            'title'         => $event['name'] ?? '',
+            'description'   => $event['description'] ?? '',
+            'image_base64'  => $imageBase64,
+            'start_time'    => $event['start_time'] ?? null,
+            'end_time'      => $event['end_time'] ?? null,
+            'location_type' => $event['location_type'] ?? null,
+            'location_name' => $event['location_name'] ?? null,
+            'vehicle_list'  => $vehicleList,
+        ];
+    }
+
+    /**
+     * Build vehicle list from event assignments (names + counts, no user info).
+     */
+    public function buildVehicleList(int $eventId): array
+    {
+        $assignments = $this->getGeneratedAssignmentsData($eventId);
+        $vehicleCounts = [];
+        foreach ($assignments as $a) {
+            $name = $a['vehicle_name'] ?? '';
+            if ($name === '') {
+                continue;
+            }
+            if (!isset($vehicleCounts[$name])) {
+                $vehicleCounts[$name] = 0;
+            }
+            $vehicleCounts[$name]++;
+        }
+        $list = [];
+        foreach ($vehicleCounts as $name => $count) {
+            $list[] = ['vehicle_name' => $name, 'count' => $count];
+        }
+        return $list;
+    }
+
+    /**
+     * Convert a PostgreSQL bytea value to binary string.
+     */
+    private function byteaToBinary($value): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+        if (is_string($value)) {
+            if (str_starts_with($value, '\x')) {
+                return hex2bin(substr($value, 2));
+            }
+            return $value;
+        }
+        if (is_resource($value)) {
+            return stream_get_contents($value);
+        }
+        return null;
+    }
+
+    /**
+     * Push event_data update to portal when sender edits a shared event.
+     */
+    public function pushCollabEventDataUpdate(int $eventId): void
+    {
+        $event = $this->getEventById($eventId);
+        if ($event === null || empty($event['collab_share_id']) || (int)$event['is_shared_copy'] === 1) {
+            return;
+        }
+
+        try {
+            $eventData = $this->buildEventDataSnapshot($eventId);
+            $eventCollab = new EventCollabService();
+            $eventCollab->updateEventShareData((int)$event['collab_share_id'], $eventData);
+        } catch (\Throwable $e) {
+            error_log("pushCollabEventDataUpdate failed: " . $e->getMessage());
+        }
+    }
+
+    /**
+     * Withdraw or cancel a share when an event is deleted.
+     */
+    public function handleCollabEventDeletion(int $eventId): void
+    {
+        $event = $this->getEventById($eventId);
+        if ($event === null || empty($event['collab_share_id'])) {
+            return;
+        }
+
+        try {
+            $eventCollab = new EventCollabService();
+            if ((int)$event['is_shared_copy'] === 1) {
+                // Recipient deleting their copy → withdraw
+                $eventCollab->withdrawEventShare((int)$event['collab_share_id']);
+            } else {
+                // Sender deleting original → cancel
+                $eventCollab->cancelEventShare((int)$event['collab_share_id']);
+            }
+        } catch (\Throwable $e) {
+            error_log("handleCollabEventDeletion failed: " . $e->getMessage());
+        }
     }
 }

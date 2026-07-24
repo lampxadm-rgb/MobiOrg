@@ -227,6 +227,15 @@ $routes = [
     'POST /admin/collaboration/requests/create'  => [\App\Controller\AdminCollabController::class, 'createRequest'],
     'POST /admin/collaboration/requests/respond' => [\App\Controller\AdminCollabController::class, 'respondToRequest'],
     'GET /admin/collaboration/requests/incoming-widget' => [\App\Controller\AdminCollabController::class, 'incomingWidget'],
+    // Event sharing
+    'POST /admin/collaboration/events/share'     => [\App\Controller\AdminCollabController::class, 'createEventShare'],
+    'POST /admin/collaboration/events/cancel'     => [\App\Controller\AdminCollabController::class, 'cancelEventShare'],
+    'POST /admin/collaboration/events/accept'     => [\App\Controller\AdminCollabController::class, 'acceptEventShare'],
+    'POST /admin/collaboration/events/decline'    => [\App\Controller\AdminCollabController::class, 'declineEventShare'],
+    'POST /admin/collaboration/events/withdraw'   => [\App\Controller\AdminCollabController::class, 'withdrawEventShare'],
+    'POST /admin/collaboration/events/sync'       => [\App\Controller\AdminCollabController::class, 'syncEventShareData'],
+    'GET /admin/collaboration/events/incoming-widget' => [\App\Controller\AdminCollabController::class, 'eventSharesWidget'],
+    'GET /admin/collaboration/events/participants'     => [\App\Controller\AdminCollabController::class, 'eventShareParticipants'],
 
     // --- API: BOT (no CSRF, IP/secret auth) ---
     'POST /api/bot/sync-roles'      => [\App\Controller\Api\BotController::class, 'syncRoles'],

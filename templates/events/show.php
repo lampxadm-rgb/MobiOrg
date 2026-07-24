@@ -37,6 +37,16 @@
                     <?php endif; ?>
                 </div>
             <?php endif; ?>
+            <?php if (isset($canManageEvent) && $canManageEvent && (int)($event['is_shared_copy'] ?? 0) === 0): ?>
+                <button class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#shareEventModal" title="<?= trans('admin_collab.event_share_btn') ?>">
+                    <i class="bi bi-share"></i> <?= trans('admin_collab.event_share_btn') ?>
+                </button>
+            <?php endif; ?>
+            <?php if ((int)($event['is_shared_copy'] ?? 0) === 1): ?>
+                <button class="btn btn-outline-warning" data-bs-toggle="modal" data-bs-target="#withdrawEventModal" title="<?= trans('admin_collab.event_share_withdraw') ?>">
+                    <i class="bi bi-box-arrow-right"></i> <?= trans('admin_collab.event_share_withdraw') ?>
+                </button>
+            <?php endif; ?>
         </div>
     </div>
 
@@ -365,3 +375,197 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 });
 </script>
+
+<!-- ===================== SHARE EVENT MODAL ===================== -->
+<?php if (isset($canManageEvent) && $canManageEvent && (int)($event['is_shared_copy'] ?? 0) === 0): ?>
+<?php
+$collab = new \App\Service\CollabClientService();
+$discovery = $collab->discovery();
+$discoveryOrgs = $discovery['orgs'] ?? [];
+$portalReachable = $discovery !== null;
+?>
+<div class="modal fade" id="shareEventModal" tabindex="-1" aria-labelledby="shareEventModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="shareEventModalLabel"><i class="bi bi-share"></i> <?= trans('admin_collab.event_share_modal_title') ?></h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <?php if (!$portalReachable): ?>
+          <div class="alert alert-warning"><?= trans('admin_collab.portal_unreachable') ?></div>
+        <?php elseif (empty($discoveryOrgs)): ?>
+          <div class="alert alert-info"><?= trans('admin_collab.no_discovery') ?></div>
+        <?php else: ?>
+          <form action="/admin/collaboration/events/share" method="POST" id="shareEventForm">
+            <?= csrf_field() ?>
+            <input type="hidden" name="event_id" value="<?= (int)$event['id'] ?>">
+
+            <div class="mb-3">
+              <div class="form-check">
+                <input class="form-check-input" type="checkbox" name="is_broadcast" id="share_broadcast" checked>
+                <label class="form-check-label" for="share_broadcast">
+                  <strong><?= trans('admin_collab.event_share_broadcast') ?></strong>
+                  <div class="small text-muted"><?= trans('admin_collab.event_share_broadcast_desc') ?></div>
+                </label>
+              </div>
+            </div>
+
+            <div class="mb-3" id="shareOrgsList" style="display:none;">
+              <label class="form-label fw-bold"><?= trans('admin_collab.event_share_select_orgs') ?>:</label>
+              <div class="row">
+                <?php foreach ($discoveryOrgs as $org): ?>
+                  <div class="col-md-6 mb-1">
+                    <div class="form-check">
+                      <input class="form-check-input" type="checkbox" name="to_org_ids[]" value="<?= (int)$org['org']['id'] ?>" id="org_<?= (int)$org['org']['id'] ?>">
+                      <label class="form-check-label" for="org_<?= (int)$org['org']['id'] ?>">
+                        <?= htmlspecialchars($org['org']['name']) ?>
+                        <small class="text-muted">(<?= htmlspecialchars($org['org']['slug']) ?>)</small>
+                      </label>
+                    </div>
+                  </div>
+                <?php endforeach; ?>
+              </div>
+            </div>
+
+            <div class="mb-3">
+              <label class="form-label"><?= trans('admin_collab.event_share_message') ?></label>
+              <textarea name="message" class="form-control" rows="2"
+                placeholder="<?= trans('admin_collab.event_share_message_placeholder') ?>"></textarea>
+            </div>
+
+            <?php
+            $sc = new \App\Service\StarCommsService();
+            if ($sc->isNetGenerationActive()):
+            ?>
+              <div class="alert alert-info">
+                <i class="bi bi-broadcast"></i> <strong><?= trans('admin_collab.event_share_starcomms_host') ?></strong>
+                <div class="small"><?= trans('admin_collab.event_share_starcomms_host_desc') ?></div>
+              </div>
+            <?php endif; ?>
+          </form>
+        <?php endif; ?>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('events.show.cancel_btn') ?></button>
+        <?php if ($portalReachable && !empty($discoveryOrgs)): ?>
+          <button type="submit" form="shareEventForm" class="btn btn-primary" id="btnConfirmShare">
+            <i class="bi bi-share"></i> <?= trans('admin_collab.event_share_btn') ?>
+          </button>
+        <?php endif; ?>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function() {
+    var broadcast = document.getElementById('share_broadcast');
+    var orgsList = document.getElementById('shareOrgsList');
+    if (!broadcast || !orgsList) return;
+    function update() {
+        orgsList.style.display = broadcast.checked ? 'none' : '';
+    }
+    broadcast.addEventListener('change', update);
+    update();
+    var form = document.getElementById('shareEventForm');
+    if (form) {
+        form.addEventListener('submit', function() {
+            var btn = document.getElementById('btnConfirmShare');
+            btn.innerHTML = '<span class="spinner-grow spinner-grow-sm" role="status" aria-hidden="true"></span> <?= trans('admin_collab.event_share_btn') ?>';
+            btn.disabled = true;
+        });
+    }
+})();
+</script>
+<?php endif; ?>
+
+<!-- ===================== WITHDRAW EVENT MODAL ===================== -->
+<?php if ((int)($event['is_shared_copy'] ?? 0) === 1 && !empty($event['collab_share_id'])): ?>
+<div class="modal fade" id="withdrawEventModal" tabindex="-1" aria-labelledby="withdrawEventModalLabel" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="withdrawEventModalLabel"><i class="bi bi-box-arrow-right"></i> <?= trans('admin_collab.event_share_withdraw') ?></h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <p><?= trans('admin_collab.event_share_withdraw_confirm') ?></p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('events.show.cancel_btn') ?></button>
+        <form action="/admin/collaboration/events/withdraw" method="POST" class="d-inline" id="withdrawForm">
+          <?= csrf_field() ?>
+          <input type="hidden" name="share_id" value="<?= (int)$event['collab_share_id'] ?>">
+          <button type="submit" class="btn btn-warning" id="btnConfirmWithdraw">
+            <i class="bi bi-box-arrow-right"></i> <?= trans('admin_collab.event_share_withdraw') ?>
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function() {
+    var form = document.getElementById('withdrawForm');
+    if (form) {
+        form.addEventListener('submit', function() {
+            var btn = document.getElementById('btnConfirmWithdraw');
+            btn.innerHTML = '<span class="spinner-grow spinner-grow-sm" role="status" aria-hidden="true"></span>';
+            btn.disabled = true;
+        });
+    }
+})();
+</script>
+<?php endif; ?>
+
+<!-- ===================== SHARED EVENT INFO (for shared copies) ===================== -->
+<?php if ((int)($event['is_shared_copy'] ?? 0) === 1 && !empty($event['collab_share_id'])): ?>
+<div class="card border-info mb-3">
+    <div class="card-header bg-info text-white">
+        <i class="bi bi-share"></i> <?= trans('admin_collab.event_share_shared_by') ?>
+    </div>
+    <div class="card-body">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <div>
+                <?php if (!empty($event['collab_last_sync'])): ?>
+                    <small class="text-muted">
+                        <i class="bi bi-clock-history"></i> <?= trans('admin_collab.event_share_last_sync') ?>:
+                        <?= htmlspecialchars($event['collab_last_sync']) ?>
+                    </small>
+                <?php endif; ?>
+            </div>
+            <form action="/admin/collaboration/events/sync" method="POST" class="d-inline">
+                <?= csrf_field() ?>
+                <input type="hidden" name="share_id" value="<?= (int)$event['collab_share_id'] ?>">
+                <input type="hidden" name="event_id" value="<?= (int)$event['id'] ?>">
+                <button type="submit" class="btn btn-outline-info btn-sm">
+                    <i class="bi bi-arrow-repeat"></i> <?= trans('admin_collab.event_share_sync_now') ?>
+                </button>
+            </form>
+        </div>
+        <div hx-get="/admin/collaboration/events/participants?share_id=<?= (int)$event['collab_share_id'] ?>"
+             hx-trigger="every 30s"
+             hx-swap="innerHTML">
+            <span class="spinner-grow spinner-grow-sm text-primary"></span>
+            <span class="text-muted small"><?= trans('admin_collab.loading') ?></span>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
+
+<!-- ===================== SHARED EVENT PARTICIPANTS (for originals) ===================== -->
+<?php if (!empty($event['collab_share_id']) && (int)($event['is_shared_copy'] ?? 0) === 0): ?>
+<div class="card border-success mb-3">
+    <div class="card-header bg-success text-white">
+        <i class="bi bi-people"></i> <?= trans('admin_collab.event_share_participants') ?>
+    </div>
+    <div class="card-body">
+        <div hx-get="/admin/collaboration/events/participants?share_id=<?= (int)$event['collab_share_id'] ?>"
+             hx-trigger="every 30s"
+             hx-swap="innerHTML">
+            <span class="spinner-grow spinner-grow-sm text-success"></span>
+            <span class="text-muted small"><?= trans('admin_collab.loading') ?></span>
+        </div>
+    </div>
+</div>
+<?php endif; ?>

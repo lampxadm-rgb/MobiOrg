@@ -10,6 +10,17 @@
         </div>
     </div>
 
+    <!-- Event shares pending widget (HTMX lazy-load + poll) -->
+    <div class="col-12 mb-2">
+        <div id="event-collab-widget"
+             hx-get="/admin/collaboration/events/incoming-widget"
+             hx-trigger="load, every 60s"
+             hx-swap="innerHTML">
+            <span class="spinner-grow spinner-grow-sm text-primary" role="status"></span>
+            <span class="text-muted small ms-1"><?= trans('admin_collab.loading') ?></span>
+        </div>
+    </div>
+
     <!-- Roles Configuration Card -->
     <div class="col-6 col-md-4 col-lg-3">
         <a href="/admin/roles" class="card h-100 text-decoration-none text-dark shadow-sm admin-card">

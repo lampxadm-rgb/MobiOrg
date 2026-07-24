@@ -106,7 +106,7 @@
                         <?php if (empty($members)): ?>
                             <p class="text-muted small text-center m-2"><?= trans('events.squads.no_members_assign') ?></p>
                         <?php else: ?>
-                            <ul class="list-group list-group-flush">
+                            <ul class="list-group list-group-flush" data-squad-leaders="<?= (int)$squad['id'] ?>">
                             <?php foreach ($members as $m): ?>
                                 <li class="list-group-item d-flex flex-wrap flex-md-nowrap justify-content-between align-items-center gap-2 mb-1 border rounded bg-body-tertiary">
                                     <div class="fw-bold d-flex align-items-center gap-2">
@@ -123,7 +123,7 @@
                                         <input type="hidden" name="user_id" value="<?= $m['user_id'] ?>">
                                         
                                         <div class="form-check form-switch m-0" style="min-width: 80px;" title="<?= trans('events.squads.leader_title') ?>">
-                                            <input class="form-check-input" type="checkbox" name="is_leader" value="1" <?= $m['is_leader'] ? 'checked' : '' ?> onchange="this.form.dispatchEvent(new Event('submit'))">
+                                            <input class="form-check-input squad-leader-cb" type="checkbox" name="is_leader" value="1" <?= $m['is_leader'] ? 'checked' : '' ?> onchange="SquadLeaders.onToggle(this)">
                                             <label class="form-check-label small"><?= trans('events.squads.ldr_label') ?></label>
                                         </div>
 
@@ -158,6 +158,32 @@
         </div>
     </div>
 </div>
+
+<script>
+// Squad leader uniqueness: each squad may have AT MOST ONE leader.
+// When a leader checkbox is checked, all other leader checkboxes in the
+// SAME squad are unchecked immediately (radio-like behavior), then the
+// member's update form is submitted via HTMX. The backend (EventSquadService
+// ::updateMember) also enforces the single-leader invariant, so this is a
+// UX convenience that prevents confusing double-leader visuals between the
+// checkbox toggle and the HTMX swap.
+window.SquadLeaders = window.SquadLeaders || {
+    onToggle: function(cb) {
+        if (cb.checked) {
+            var squadList = cb.closest('[data-squad-leaders]');
+            if (squadList) {
+                squadList.querySelectorAll('.squad-leader-cb').forEach(function(other) {
+                    if (other !== cb) {
+                        other.checked = false;
+                    }
+                });
+            }
+        }
+        // Submit the member update form (HTMX handles the swap).
+        cb.form.dispatchEvent(new Event('submit'));
+    }
+};
+</script>
 
 <?php if (!empty($starCommsEnabled)): ?>
 <script>

@@ -430,6 +430,177 @@ use App\Enum\SystemRole;
             </div>
         </div>
 
+        <!-- ===================== INCOMING EVENT INVITES ===================== -->
+        <div class="col-12 col-lg-6">
+            <div class="card shadow-sm h-100">
+                <div class="card-header">
+                    <h2 class="card-title h5 mb-0">
+                        <i class="bi bi-calendar-event"></i> <?= trans('admin_collab.event_shares_incoming') ?>
+                        <?php if (!empty($incomingEventShares)): ?>
+                            <span class="badge bg-danger ms-1"><?= count($incomingEventShares) ?></span>
+                        <?php endif; ?>
+                    </h2>
+                </div>
+                <div class="card-body">
+                    <?php if (empty($incomingEventShares)): ?>
+                        <p class="text-muted small"><?= trans('admin_collab.event_shares_no_incoming') ?></p>
+                    <?php else: ?>
+                        <ul class="list-group list-group-flush">
+                            <?php foreach ($incomingEventShares as $share): ?>
+                                <?php $ed = $share['event_data'] ?? []; ?>
+                                <li class="list-group-item px-0">
+                                    <div class="d-flex justify-content-between align-items-start mb-1">
+                                        <div>
+                                            <span class="small text-muted"><?= trans('admin_collab.event_share_shared_by') ?>:</span>
+                                            <span class="fw-bold"><?= htmlspecialchars($share['from_org']['name'] ?? '?') ?></span>
+                                        </div>
+                                    </div>
+                                    <div class="mb-2">
+                                        <strong><?= htmlspecialchars($ed['title'] ?? 'Unknown') ?></strong>
+                                        <?php if (!empty($ed['start_time'])): ?>
+                                            <div class="small text-muted">
+                                                <i class="bi bi-clock"></i> <?= htmlspecialchars($ed['start_time']) ?>
+                                            </div>
+                                        <?php endif; ?>
+                                        <?php if (!empty($ed['location_name'])): ?>
+                                            <div class="small text-muted">
+                                                <i class="bi bi-geo-alt"></i> <?= htmlspecialchars($ed['location_name']) ?>
+                                            </div>
+                                        <?php endif; ?>
+                                        <?php if (!empty($ed['vehicle_list'])): ?>
+                                            <div class="small text-muted">
+                                                <i class="bi bi-truck"></i> <?= trans('admin_collab.event_share_vehicles') ?>:
+                                                <?php foreach ($ed['vehicle_list'] as $v): ?>
+                                                    <span class="badge text-bg-light"><?= htmlspecialchars($v['vehicle_name']) ?> ×<?= (int)$v['count'] ?></span>
+                                                <?php endforeach; ?>
+                                            </div>
+                                        <?php endif; ?>
+                                        <?php if (!empty($ed['starcomms_available'])): ?>
+                                            <div class="small">
+                                                <i class="bi bi-broadcast"></i>
+                                                <?= trans('admin_collab.event_share_starcomms_available') ?>
+                                                <?php if (!empty($ed['starcomms_host_org_name'])): ?>
+                                                    (<?= trans('admin_collab.event_share_starcomms_host_org') ?>: <?= htmlspecialchars($ed['starcomms_host_org_name']) ?>)
+                                                <?php endif; ?>
+                                            </div>
+                                        <?php endif; ?>
+                                        <?php if (!empty($share['message'])): ?>
+                                            <p class="small text-muted mt-1 mb-0"><?= nl2br(htmlspecialchars($share['message'])) ?></p>
+                                        <?php endif; ?>
+                                    </div>
+                                    <!-- Accept form with category selection -->
+                                    <form method="post" action="/admin/collaboration/events/accept" class="d-inline-block">
+                                                        <?= csrf_field() ?>
+                                        <input type="hidden" name="share_id" value="<?= (int)$share['id'] ?>">
+                                        <select name="category_id" class="form-select form-select-sm d-inline-block w-auto" required>
+                                            <option value=""><?= trans('admin_collab.event_share_choose_category') ?>...</option>
+                                            <?php
+                                            $ecs = new \App\Service\EventCategoryService();
+                                            $cats = $ecs->getAll();
+                                            foreach ($cats as $cat):
+                                                if (!user_can(SystemRole::ADMIN) && !in_array($cat->id, \App\Core\EventContextTrait::getManageableCategoryIds(\App\Service\UserService::getCurrentUser()))):
+                                                    continue;
+                                                endif;
+                                            ?>
+                                                <option value="<?= (int)$cat->id ?>"><?= htmlspecialchars($cat->category) ?></option>
+                                            <?php endforeach; ?>
+                                        </select>
+                                        <button type="submit" class="btn btn-success btn-sm">
+                                            <i class="bi bi-check-lg"></i> <?= trans('admin_collab.accept') ?>
+                                        </button>
+                                    </form>
+                                    <!-- Decline form -->
+                                    <form method="post" action="/admin/collaboration/events/decline" class="d-inline-block">
+                                        <?= csrf_field() ?>
+                                        <input type="hidden" name="share_id" value="<?= (int)$share['id'] ?>">
+                                        <button type="submit" class="btn btn-outline-danger btn-sm">
+                                            <i class="bi bi-x-lg"></i> <?= trans('admin_collab.decline') ?>
+                                        </button>
+                                    </form>
+                                </li>
+                            <?php endforeach; ?>
+                        </ul>
+                    <?php endif; ?>
+                </div>
+            </div>
+        </div>
+
+        <!-- ===================== OUTGOING EVENT SHARES ===================== -->
+        <div class="col-12 col-lg-6">
+            <div class="card shadow-sm h-100">
+                <div class="card-header">
+                    <h2 class="card-title h5 mb-0">
+                        <i class="bi bi-calendar2-week"></i> <?= trans('admin_collab.event_shares_outgoing') ?>
+                    </h2>
+                </div>
+                <div class="card-body">
+                    <?php if (empty($outgoingEventShares)): ?>
+                        <p class="text-muted small"><?= trans('admin_collab.event_shares_no_outgoing') ?></p>
+                    <?php else: ?>
+                        <ul class="list-group list-group-flush">
+                            <?php foreach ($outgoingEventShares as $share): ?>
+                                <?php $ed = $share['event_data'] ?? []; ?>
+                                <li class="list-group-item px-0">
+                                    <div class="d-flex justify-content-between align-items-start mb-1">
+                                        <div>
+                                            <strong><?= htmlspecialchars($ed['title'] ?? 'Unknown') ?></strong>
+                                            <div class="small text-muted">
+                                                <?= trans('admin_collab.event_share_shared_with') ?>:
+                                                <?= $share['is_broadcast']
+                                                    ? '<span class="badge text-bg-warning">' . trans('admin_collab.broadcast_label') . '</span>'
+                                                    : htmlspecialchars($share['to_org']['name'] ?? '?') ?>
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <?php
+                                            $statusClass = [
+                                                'pending' => 'bg-secondary',
+                                                'accepted' => 'bg-success',
+                                                'declined' => 'bg-danger',
+                                                'cancelled' => 'bg-warning text-dark',
+                                                'expired' => 'bg-warning text-dark',
+                                            ];
+                                            $cls = $statusClass[$share['status'] ?? 'pending'] ?? 'bg-secondary';
+                                            ?>
+                                            <span class="badge <?= $cls ?>"><?= trans('admin_collab.event_share_status_' . ($share['status'] ?? 'pending')) ?></span>
+                                        </div>
+                                    </div>
+                                    <?php if (!empty($share['responses'])): ?>
+                                        <div class="small mt-1">
+                                            <?php foreach ($share['responses'] as $resp): ?>
+                                                <span class="badge <?= $resp['response'] === 'accepted' ? 'bg-success' : ($resp['response'] === 'declined' ? 'bg-danger' : 'bg-secondary') ?> me-1">
+                                                    <?= htmlspecialchars($resp['org']['name'] ?? '?') ?>: <?= trans('admin_collab.event_share_status_' . $resp['response']) ?>
+                                                </span>
+                                            <?php endforeach; ?>
+                                        </div>
+                                    <?php endif; ?>
+                                    <?php if (!empty($share['participants'])): ?>
+                                        <div class="small mt-1">
+                                            <?php foreach ($share['participants'] as $p): ?>
+                                                <span class="badge text-bg-light me-1">
+                                                    <?= htmlspecialchars($p['org']['name'] ?? '?') ?>: <?= (int)$p['participant_count'] ?>
+                                                </span>
+                                            <?php endforeach; ?>
+                                        </div>
+                                    <?php endif; ?>
+                                    <?php if ($share['status'] === 'pending'): ?>
+                                        <form method="post" action="/admin/collaboration/events/cancel" class="mt-1 d-inline">
+                                            <?= csrf_field() ?>
+                                            <input type="hidden" name="share_id" value="<?= (int)$share['id'] ?>">
+                                            <button type="submit" class="btn btn-outline-warning btn-sm"
+                                                    onclick="return confirm('<?= trans('admin_collab.event_share_cancel_confirm') ?>')">
+                                                <i class="bi bi-x-circle"></i> <?= trans('admin_collab.event_share_cancel') ?>
+                                            </button>
+                                        </form>
+                                    <?php endif; ?>
+                                </li>
+                            <?php endforeach; ?>
+                        </ul>
+                    <?php endif; ?>
+                </div>
+            </div>
+        </div>
+
     </div>
 </div>
 

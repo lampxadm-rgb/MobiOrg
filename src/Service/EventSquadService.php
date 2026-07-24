@@ -185,6 +185,17 @@ class EventSquadService
         $signup = $stmtStatus->fetch(\PDO::FETCH_ASSOC);
 
         if ($signup && in_array($signup['status'], [\App\Enum\EventSubscriptionStatus::ACCEPTED->value, \App\Enum\EventSubscriptionStatus::MAYBE->value])) {
+            // Enforce at-most-one leader per squad: when promoting a member
+            // to leader, demote every other member of the same squad first.
+            // This guarantees a single leader invariant regardless of the
+            // UI state or concurrent requests.
+            if ($isLeader) {
+                $stmtClear = $this->db->prepare(
+                    "UPDATE discord_event_squad_members SET is_leader = 0 WHERE squad_id = ? AND user_id <> ? AND is_leader = 1"
+                );
+                $stmtClear->execute([$squadId, $userId]);
+            }
+
             $stmt = $this->db->prepare("UPDATE discord_event_squad_members SET set_id = ?, is_leader = ? WHERE squad_id = ? AND user_id = ?");
             return $stmt->execute([$setId, $isLeader, $squadId, $userId]);
         }
@@ -308,6 +319,29 @@ class EventSquadService
         // from all squads in this event. Created once, never archived — members
         // are updated (assign new / unassign stale) on every publish.
         $this->syncLeaderNet($eventId);
+
+        // ── Org-to-Org Relay ──────────────────────────────────────
+        //
+        // If this event is a shared copy (partner org), push our squad structure
+        // to the portal so the host can create relay nets.
+        // If this org is the Star Comms host, sync relay nets for all partners.
+        $stmt = $this->db->prepare(
+            'SELECT collab_share_id, is_shared_copy FROM discord_events WHERE id = ?'
+        );
+        $stmt->execute([$eventId]);
+        $eventRow = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if ($eventRow && !empty($eventRow['collab_share_id'])) {
+            $shareId = (int)$eventRow['collab_share_id'];
+            if ((int)$eventRow['is_shared_copy'] === 1) {
+                // Partner: push squad structure to portal
+                $this->pushSquadStructureToPortal($eventId, $shareId);
+            } else {
+                // Original (sender): check if we are the Star Comms host
+                if ($this->isStarCommsHost($eventId)) {
+                    $this->syncRelayNets($eventId, $shareId);
+                }
+            }
+        }
 
         return $results;
     }
@@ -495,6 +529,51 @@ class EventSquadService
                 ];
             }
         }
+
+        // Also archive relay nets for ended events (partner squad nets + partner leader nets).
+        // These are NOT permanent (unlike the host's own leader net) and should be archived
+        // when the event ends.
+        $stmtRelay = $this->db->prepare("
+            SELECT rn.id, rn.partner_org_id, rn.partner_squad_name, rn.starcomms_net_uid, e.end_time
+            FROM collab_relay_nets rn
+            JOIN discord_events e ON rn.event_id = e.id
+            WHERE rn.starcomms_net_uid IS NOT NULL
+              AND e.end_time < NOW()
+        ");
+        $stmtRelay->execute();
+        foreach ($stmtRelay->fetchAll(\PDO::FETCH_ASSOC) as $relayRow) {
+            $relayNetUid = (string)$relayRow['starcomms_net_uid'];
+
+            // Skip if it's the permanent leader net (shouldn't be, but safety check)
+            if ($leaderNetUid !== '' && $relayNetUid === $leaderNetUid) {
+                continue;
+            }
+
+            $endTime = strtotime($relayRow['end_time']);
+            $safetyDeadline = $endTime + (int)($safetyDelay * 3600);
+
+            $reason = null;
+            $roster = $sc->getNetRoster($relayNetUid);
+            if (empty($roster)) {
+                $reason = 'empty';
+            } elseif (time() >= $safetyDeadline) {
+                $reason = 'safety_delay';
+            }
+
+            if ($reason !== null) {
+                $sc->archiveNet($relayNetUid);
+                $stmt = $this->db->prepare("DELETE FROM collab_relay_nets WHERE id = ?");
+                $stmt->execute([(int)$relayRow['id']]);
+                $archived[] = [
+                    'event_id' => 0,
+                    'partner_org_id' => (int)$relayRow['partner_org_id'],
+                    'partner_squad_name' => $relayRow['partner_squad_name'],
+                    'net_uid'  => $relayNetUid,
+                    'reason'   => $reason,
+                ];
+            }
+        }
+
         return $archived;
     }
 
@@ -632,5 +711,251 @@ class EventSquadService
             return false;
         }
         return $sc->setRules($roleToNetMap);
+    }
+
+    // -------------------------------------------------------------------------
+    // Org-to-Org Relay (Star Comms shared event voice comms)
+    // -------------------------------------------------------------------------
+
+    /** Sentinel value for partner leader net tracking in collab_relay_nets. */
+    private const RELAY_LEADER_SENTINEL = '__leaders__';
+
+    /**
+     * Build the per-squad structure for Star Comms relay (pushed to portal).
+     *
+     * @return array [{squad_name, members: [discord_ids], leader_discord_id}]
+     */
+    public function buildSquadStructureForRelay(int $eventId): array
+    {
+        $squads = $this->getSquadsForEvent($eventId);
+        $members = $this->getSquadMembers($squads);
+
+        $out = [];
+        foreach ($squads as $squad) {
+            $squadId = (int)$squad['id'];
+            $squadMembers = $members[$squadId] ?? [];
+
+            $discordIds = [];
+            $leaderDiscordId = null;
+
+            foreach ($squadMembers as $m) {
+                if (!empty($m['discord_id'])) {
+                    $discordIds[] = strval($m['discord_id']);
+                    if ((int)($m['is_leader'] ?? 0) === 1) {
+                        $leaderDiscordId = strval($m['discord_id']);
+                    }
+                }
+            }
+
+            $out[] = [
+                'squad_name'        => $squad['name'],
+                'members'           => $discordIds,
+                'leader_discord_id' => $leaderDiscordId,
+            ];
+        }
+        return $out;
+    }
+
+    /**
+     * Push this org's squad structure to the portal for Star Comms relay.
+     * Called on publish/re-sync when this org is a partner (not host).
+     */
+    public function pushSquadStructureToPortal(int $eventId, int $shareId): void
+    {
+        try {
+            $squads = $this->buildSquadStructureForRelay($eventId);
+            $eventCollab = new EventCollabService();
+            $eventCollab->pushStarCommsMembers($shareId, $squads);
+        } catch (\Throwable $e) {
+            error_log("[StarComms Relay] pushSquadStructureToPortal failed: " . $e->getMessage());
+        }
+    }
+
+    /**
+     * Sync relay nets for all partner orgs (host-side operation).
+     *
+     * For each partner org's squad: create a net if it doesn't exist,
+     * sync membership via diff. For each partner org: create/manage a
+     * leader net containing all that org's squad leaders.
+     *
+     * Called after generateStarCommsNets() when this org is the Star Comms host.
+     */
+    public function syncRelayNets(int $eventId, int $shareId): void
+    {
+        $sc = $this->starComms();
+        if (!$sc->isNetGenerationActive()) {
+            return;
+        }
+
+        try {
+            $eventCollab = new EventCollabService();
+            $response = $eventCollab->getStarCommsMembers($shareId);
+            $partnerOrgs = $response['members'] ?? [];
+        } catch (\Throwable $e) {
+            error_log("[StarComms Relay] getStarCommsMembers failed: " . $e->getMessage());
+            return;
+        }
+
+        // Load existing relay net tracking rows
+        $stmt = $this->db->prepare(
+            'SELECT partner_org_id, partner_squad_name, starcomms_net_uid
+             FROM collab_relay_nets WHERE event_id = ?'
+        );
+        $stmt->execute([$eventId]);
+        $existingRows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+        $existing = [];
+        foreach ($existingRows as $row) {
+            $key = (int)$row['partner_org_id'] . ':' . $row['partner_squad_name'];
+            $existing[$key] = $row['starcomms_net_uid'];
+        }
+
+        // Build set of desired keys from portal data
+        $desiredKeys = [];
+        foreach ($partnerOrgs as $partner) {
+            $partnerOrgId = (int)$partner['org']['id'];
+            $partnerName = $partner['org']['name'] ?? 'Unknown';
+            $partnerSlug = $partner['org']['slug'] ?? 'org-' . $partnerOrgId;
+            $squads = $partner['squads'] ?? [];
+
+            // Per-squad nets
+            foreach ($squads as $squad) {
+                $squadName = $squad['squad_name'] ?? 'Unknown';
+                $members = $squad['members'] ?? [];
+                $key = $partnerOrgId . ':' . $squadName;
+                $desiredKeys[$key] = true;
+
+                $netUid = $existing[$key] ?? null;
+
+                if ($netUid === null) {
+                    // New partner squad → create net
+                    $netName = "[{$partnerSlug}] {$squadName}";
+                    $netUid = $sc->createNet($netName);
+                    if ($netUid !== null) {
+                        $stmt = $this->db->prepare(
+                            'INSERT INTO collab_relay_nets (event_id, partner_org_id, partner_squad_name, starcomms_net_uid)
+                             VALUES (?, ?, ?, ?)
+                             ON CONFLICT (event_id, partner_org_id, partner_squad_name) DO UPDATE SET starcomms_net_uid = EXCLUDED.starcomms_net_uid'
+                        );
+                        $stmt->execute([$eventId, $partnerOrgId, $squadName, $netUid]);
+                    }
+                }
+
+                if ($netUid !== null) {
+                    // Sync membership via diff
+                    $currentAssigned = $sc->getNetAssignments($netUid);
+                    $sc->syncExternalMembers($netUid, $currentAssigned, $members);
+                }
+            }
+
+            // Partner leader net
+            $leaderIds = [];
+            foreach ($squads as $squad) {
+                if (!empty($squad['leader_discord_id'])) {
+                    $leaderIds[] = $squad['leader_discord_id'];
+                }
+            }
+
+            $leaderKey = $partnerOrgId . ':' . self::RELAY_LEADER_SENTINEL;
+            $leaderNetUid = $existing[$leaderKey] ?? null;
+
+            if (!empty($leaderIds)) {
+                $desiredKeys[$leaderKey] = true;
+
+                if ($leaderNetUid === null) {
+                    // Create partner leader net
+                    $leaderNetName = "[{$partnerSlug}] " . $sc->getLeaderNetName();
+                    $leaderNetUid = $sc->createNet($leaderNetName);
+                    if ($leaderNetUid !== null) {
+                        $stmt = $this->db->prepare(
+                            'INSERT INTO collab_relay_nets (event_id, partner_org_id, partner_squad_name, starcomms_net_uid)
+                             VALUES (?, ?, ?, ?)
+                             ON CONFLICT (event_id, partner_org_id, partner_squad_name) DO UPDATE SET starcomms_net_uid = EXCLUDED.starcomms_net_uid'
+                        );
+                        $stmt->execute([$eventId, $partnerOrgId, self::RELAY_LEADER_SENTINEL, $leaderNetUid]);
+                    }
+                }
+
+                if ($leaderNetUid !== null) {
+                    $currentAssigned = $sc->getNetAssignments($leaderNetUid);
+                    $sc->syncExternalMembers($leaderNetUid, $currentAssigned, $leaderIds);
+                }
+            }
+        }
+
+        // Archive nets for removed squads/orgs (in existing but not in desired)
+        foreach ($existing as $key => $netUid) {
+            if (!isset($desiredKeys[$key]) && $netUid !== null) {
+                $sc->archiveNet($netUid);
+                [$partnerOrgId, $squadName] = explode(':', $key, 2);
+                $stmt = $this->db->prepare(
+                    'DELETE FROM collab_relay_nets
+                     WHERE event_id = ? AND partner_org_id = ? AND partner_squad_name = ?'
+                );
+                $stmt->execute([$eventId, (int)$partnerOrgId, $squadName]);
+            }
+        }
+    }
+
+    /**
+     * Archive all relay nets for an event (before event deletion).
+     */
+    public function archiveAllRelayNets(int $eventId): void
+    {
+        $sc = $this->starComms();
+        if (!$sc->isNetGenerationActive()) {
+            return;
+        }
+
+        $stmt = $this->db->prepare(
+            'SELECT partner_org_id, partner_squad_name, starcomms_net_uid
+             FROM collab_relay_nets WHERE event_id = ?'
+        );
+        $stmt->execute([$eventId]);
+        foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $netUid = $row['starcomms_net_uid'];
+            if ($netUid !== null && $netUid !== '') {
+                $sc->archiveNet($netUid);
+            }
+        }
+
+        // Delete all tracking rows (ON DELETE CASCADE also handles this via event FK,
+        // but we clean up explicitly in case the event isn't deleted yet)
+        $stmt = $this->db->prepare('DELETE FROM collab_relay_nets WHERE event_id = ?');
+        $stmt->execute([$eventId]);
+    }
+
+    /**
+     * Check if this org is the Star Comms host for a shared event.
+     */
+    public function isStarCommsHost(int $eventId): bool
+    {
+        $stmt = $this->db->prepare(
+            'SELECT collab_share_id FROM discord_events WHERE id = ?'
+        );
+        $stmt->execute([$eventId]);
+        $shareId = $stmt->fetchColumn();
+        if (!$shareId) {
+            return false;
+        }
+
+        try {
+            $eventCollab = new EventCollabService();
+            $orgId = $eventCollab->getOrgIdForHost();
+            if ($orgId === null) {
+                return false;
+            }
+
+            // Check outgoing shares to find the event_data with host info
+            $outgoing = $eventCollab->listOutgoingEventShares();
+            foreach ($outgoing['shares'] ?? [] as $share) {
+                if ((int)$share['id'] === (int)$shareId) {
+                    $hostOrgId = $share['event_data']['starcomms_host_org_id'] ?? null;
+                    return $hostOrgId !== null && (int)$hostOrgId === $orgId;
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log("[StarComms Relay] isStarCommsHost failed: " . $e->getMessage());
+        }
+        return false;
     }
 }

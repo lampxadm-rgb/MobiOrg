@@ -760,4 +760,92 @@ class StarCommsService
             throw new \RuntimeException($msg, 0, $e);
         }
     }
+
+    // -------------------------------------------------------------------------
+    // Org-to-Org Relay (shared event voice comms)
+    // -------------------------------------------------------------------------
+
+    /**
+     * Assign external (partner org) members to a net.
+     * Wrapper around bulkAssignments with relay-specific logging.
+     *
+     * @param string $netUid
+     * @param array<int,string> $discordIds
+     * @return bool
+     */
+    public function assignExternalMembers(string $netUid, array $discordIds): bool
+    {
+        if (empty($discordIds)) {
+            return true;
+        }
+        $ok = $this->bulkAssignments($netUid, $discordIds, 'assign');
+        if ($ok) {
+            error_log("[StarComms] Relay: assigned " . count($discordIds) . " external members to net {$netUid}");
+        }
+        return $ok;
+    }
+
+    /**
+     * Unassign external (partner org) members from a net.
+     *
+     * @param string $netUid
+     * @param array<int,string> $discordIds
+     * @return bool
+     */
+    public function unassignExternalMembers(string $netUid, array $discordIds): bool
+    {
+        if (empty($discordIds)) {
+            return true;
+        }
+        $ok = $this->bulkAssignments($netUid, $discordIds, 'unassign');
+        if ($ok) {
+            error_log("[StarComms] Relay: unassigned " . count($discordIds) . " external members from net {$netUid}");
+        }
+        return $ok;
+    }
+
+    /**
+     * Get the Discord IDs currently assigned to a net (for diff computation).
+     *
+     * @return array<int,string>
+     */
+    public function getNetAssignments(string $netUid): array
+    {
+        $roster = $this->getNetRoster($netUid);
+        $ids = [];
+        foreach ($roster as $entry) {
+            $id = $entry['userId'] ?? $entry['discordId'] ?? $entry['id'] ?? null;
+            if ($id !== null) {
+                $ids[] = (string)$id;
+            }
+        }
+        return $ids;
+    }
+
+    /**
+     * Sync external members on a net using diff-based logic.
+     * Assigns new members, unassigns removed members.
+     *
+     * @param string $netUid
+     * @param array<int,string> $currentAssigned Discord IDs currently on the net
+     * @param array<int,string> $desiredAssigned Discord IDs that should be on the net
+     * @return array{assigned: array<int,string>, unassigned: array<int,string>}
+     */
+    public function syncExternalMembers(string $netUid, array $currentAssigned, array $desiredAssigned): array
+    {
+        $currentSet = array_unique($currentAssigned);
+        $desiredSet = array_unique($desiredAssigned);
+
+        $toAssign = array_values(array_diff($desiredSet, $currentSet));
+        $toUnassign = array_values(array_diff($currentSet, $desiredSet));
+
+        if (!empty($toAssign)) {
+            $this->assignExternalMembers($netUid, $toAssign);
+        }
+        if (!empty($toUnassign)) {
+            $this->unassignExternalMembers($netUid, $toUnassign);
+        }
+
+        return ['assigned' => $toAssign, 'unassigned' => $toUnassign];
+    }
 }

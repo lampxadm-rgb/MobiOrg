@@ -7,6 +7,8 @@ namespace App\Controller;
 use App\Core\Controller;
 use App\Enum\SystemRole;
 use App\Service\CollabClientService;
+use App\Service\EventCollabService;
+use App\Service\EventService;
 use App\Service\LoggerService;
 use App\Service\NotificationService;
 
@@ -32,6 +34,7 @@ use App\Service\NotificationService;
 class AdminCollabController extends Controller
 {
     private CollabClientService $collab;
+    private ?EventCollabService $eventCollab = null;
 
     public function __construct()
     {
@@ -39,6 +42,14 @@ class AdminCollabController extends Controller
             $this->redirect('/login');
         }
         $this->collab = new CollabClientService();
+    }
+
+    /**
+     * Lazy-get the EventCollabService client.
+     */
+    private function eventCollab(): EventCollabService
+    {
+        return $this->eventCollab ??= new EventCollabService();
     }
 
     /**
@@ -67,6 +78,12 @@ class AdminCollabController extends Controller
         $outgoing     = $this->collab->listOutgoingRequests();
         $pendingCount = $this->collab->countPendingRequests();
 
+        // Event shares
+        $eventCollab   = $this->eventCollab();
+        $incomingShares = $eventCollab->listIncomingEventShares(false);
+        $outgoingShares = $eventCollab->listOutgoingEventShares();
+        $pendingShareCount = $eventCollab->countPendingEventShares();
+
         $this->render('admin/collaboration', [
             'pageTitle'    => trans('admin_collab.title'),
             'settings'     => $settings,
@@ -76,6 +93,9 @@ class AdminCollabController extends Controller
             'outgoing'     => $outgoing['requests'] ?? [],
             'pendingCount' => $pendingCount,
             'portalReachable' => $settings !== null,
+            'incomingEventShares'  => $incomingShares['shares'] ?? [],
+            'outgoingEventShares'  => $outgoingShares['shares'] ?? [],
+            'pendingShareCount'    => $pendingShareCount,
         ]);
     }
 
@@ -304,6 +324,558 @@ class AdminCollabController extends Controller
         $pendingCount = $this->collab->countPendingRequests();
         $this->renderPartial('admin/_collab_widget', [
             'pendingCount' => $pendingCount,
+        ]);
+    }
+
+    // -------------------------------------------------------------------------
+    // Event Sharing
+    // -------------------------------------------------------------------------
+
+    /**
+     * POST /admin/collaboration/events/share — create an event share.
+     *
+     * Body: event_id, to_org_ids[] (empty=broadcast), message
+     */
+    public function createEventShare(): void
+    {
+        $this->enforceAdmin();
+        if (!$this->isPost()) {
+            return;
+        }
+
+        $eventId = $this->getInt('event_id', 0);
+        if ($eventId <= 0) {
+            $this->addFlash('danger', trans('admin_collab.event_share_failed'));
+            $this->redirect('/admin/collaboration');
+        }
+
+        $eventService = new EventService();
+        $event = $eventService->getEventById($eventId);
+        if ($event === null) {
+            $this->addFlash('danger', trans('admin_collab.event_share_failed'));
+            $this->redirect('/admin/collaboration');
+        }
+
+        $toOrgIds = $_POST['to_org_ids'] ?? [];
+        if (!is_array($toOrgIds)) {
+            $toOrgIds = [];
+        }
+        $toOrgIds = array_values(array_filter(array_map('intval', $toOrgIds), fn($v) => $v > 0));
+        $isBroadcast = isset($_POST['is_broadcast']) || empty($toOrgIds);
+        if ($isBroadcast) {
+            $toOrgIds = [];
+        }
+
+        $message = $this->getPostString('message', '');
+
+        // Build event_data snapshot
+        $eventData = $this->buildEventDataSnapshot($event, $eventService);
+
+        // Determine Star Comms availability
+        $starcommsAvailable = false;
+        $starcommsHostOrgId = null;
+        $starcommsHostOrgName = null;
+        if (class_exists(\App\Service\StarCommsService::class)) {
+            $sc = new \App\Service\StarCommsService();
+            if ($sc->isNetGenerationActive()) {
+                $starcommsAvailable = true;
+                $orgId = $this->eventCollab()->getOrgIdForHost();
+                if ($orgId !== null) {
+                    $starcommsHostOrgId = $orgId;
+                }
+            }
+        }
+
+        $originalEventRef = 'event:' . $eventId . ':' . ($event['name'] ?? '');
+
+        $result = $this->eventCollab()->createEventShare(
+            $toOrgIds,
+            $eventData,
+            $message,
+            $starcommsAvailable,
+            $starcommsHostOrgId,
+            $starcommsHostOrgName,
+            $originalEventRef
+        );
+
+        if ($result !== null && !isset($result['error'])) {
+            $this->addFlash('success', trans('admin_collab.event_share_sent'));
+        } else {
+            $msg = $result['error'] ?? trans('admin_collab.event_share_failed');
+            $this->addFlash('danger', $msg);
+        }
+
+        $this->redirect('/admin/collaboration');
+    }
+
+    /**
+     * POST /admin/collaboration/events/{share_id}/cancel — cancel outgoing share.
+     */
+    public function cancelEventShare(): void
+    {
+        $this->enforceAdmin();
+        if (!$this->isPost()) {
+            return;
+        }
+
+        $shareId = $this->getInt('share_id', 0);
+        if ($shareId <= 0) {
+            $this->addFlash('danger', trans('admin_collab.event_share_cancel_failed'));
+            $this->redirect('/admin/collaboration');
+        }
+
+        $result = $this->eventCollab()->cancelEventShare($shareId);
+        if ($result !== null && !isset($result['error'])) {
+            $this->addFlash('success', trans('admin_collab.event_share_cancelled'));
+        } else {
+            $this->addFlash('danger', trans('admin_collab.event_share_cancel_failed'));
+        }
+
+        $this->redirect('/admin/collaboration');
+    }
+
+    /**
+     * POST /admin/collaboration/events/{share_id}/accept — accept incoming share.
+     *
+     * Body: share_id, category_id (local category selection)
+     */
+    public function acceptEventShare(): void
+    {
+        $this->enforceAdmin();
+        if (!$this->isPost()) {
+            return;
+        }
+
+        $shareId = $this->getInt('share_id', 0);
+        $categoryId = $this->getInt('category_id', 0);
+        if ($shareId <= 0 || $categoryId <= 0) {
+            $this->addFlash('danger', trans('admin_collab.event_share_accept_failed'));
+            $this->redirect('/admin/collaboration');
+        }
+
+        // Resolve category name
+        $eventCategoryService = new \App\Service\EventCategoryService();
+        $category = $eventCategoryService->getById($categoryId);
+        $categoryName = $category ? $category->category : 'Unknown';
+
+        // Accept the share on the portal
+        $result = $this->eventCollab()->acceptEventShare($shareId, $categoryName, '');
+        if ($result === null || isset($result['error']) || !isset($result['event_data'])) {
+            $msg = $result['error'] ?? trans('admin_collab.event_share_accept_failed');
+            $this->addFlash('danger', $msg);
+            $this->redirect('/admin/collaboration');
+        }
+
+        $eventData = $result['event_data'];
+
+        // Map event_data to local event fields
+        $localData = $this->mapEventDataToLocal($eventData, $categoryId);
+
+        // Create local event
+        $eventService = new EventService();
+        $creatorId = (int)($_SESSION['user_id'] ?? 0);
+        $localEventId = $eventService->createEvent($localData, $creatorId);
+
+        if ($localEventId > 0) {
+            // Set collab_share_id and is_shared_copy
+            $this->markEventAsSharedCopy($localEventId, $shareId);
+
+            // Push initial participant count (0 — no signups yet)
+            $this->eventCollab()->updateParticipants($shareId, 0);
+
+            $this->addFlash('success', trans('admin_collab.event_share_accepted'));
+            $this->redirect('/events/show?id=' . $localEventId);
+        } else {
+            $this->addFlash('danger', trans('admin_collab.event_share_accept_failed'));
+            $this->redirect('/admin/collaboration');
+        }
+    }
+
+    /**
+     * POST /admin/collaboration/events/{share_id}/decline — decline incoming share.
+     */
+    public function declineEventShare(): void
+    {
+        $this->enforceAdmin();
+        if (!$this->isPost()) {
+            return;
+        }
+
+        $shareId = $this->getInt('share_id', 0);
+        if ($shareId <= 0) {
+            $this->addFlash('danger', trans('admin_collab.event_share_decline_failed'));
+            $this->redirect('/admin/collaboration');
+        }
+
+        $message = $this->getPostString('message', '');
+        $result = $this->eventCollab()->declineEventShare($shareId, $message);
+        if ($result !== null && !isset($result['error'])) {
+            $this->addFlash('success', trans('admin_collab.event_share_declined'));
+        } else {
+            $this->addFlash('danger', trans('admin_collab.event_share_decline_failed'));
+        }
+
+        $this->redirect('/admin/collaboration');
+    }
+
+    /**
+     * POST /admin/collaboration/events/{share_id}/withdraw — withdraw accepted share.
+     */
+    public function withdrawEventShare(): void
+    {
+        $this->enforceAdmin();
+        if (!$this->isPost()) {
+            return;
+        }
+
+        $shareId = $this->getInt('share_id', 0);
+        if ($shareId <= 0) {
+            $this->addFlash('danger', trans('admin_collab.event_share_withdraw_failed'));
+            $this->redirect('/admin/collaboration');
+        }
+
+        $result = $this->eventCollab()->withdrawEventShare($shareId);
+        if ($result !== null && !isset($result['error'])) {
+            $this->addFlash('success', trans('admin_collab.event_share_withdrawn'));
+        } else {
+            $this->addFlash('danger', trans('admin_collab.event_share_withdraw_failed'));
+        }
+
+        $this->redirect('/admin/collaboration');
+    }
+
+    /**
+     * GET /admin/collaboration/events/incoming-widget — HTMX polling widget.
+     */
+    public function eventSharesWidget(): void
+    {
+        $this->enforceAdmin();
+
+        // Poll for newly-notified event shares
+        $newShares = $this->eventCollab()->listIncomingEventShares(true);
+        $newList = $newShares['shares'] ?? [];
+
+        if (!empty($newList)) {
+            $notificationService = new NotificationService();
+            foreach ($newList as $share) {
+                $fromName = $share['from_org']['name'] ?? trans('admin_collab.unknown_org');
+                $title = $share['event_data']['title'] ?? '';
+                $msg = trans('admin_collab.event_share_notification', [
+                    'org' => $fromName,
+                    'title' => $title,
+                ]);
+                $notificationService->notifyRole(SystemRole::ADMIN, $msg, '/admin/collaboration', true);
+            }
+        }
+
+        $pendingShareCount = $this->eventCollab()->countPendingEventShares();
+        $this->renderPartial('admin/_event_collab_widget', [
+            'pendingShareCount' => $pendingShareCount,
+        ]);
+    }
+
+    /**
+     * GET /admin/collaboration/events/{share_id}/participants — HTMX partial.
+     */
+    public function eventShareParticipants(): void
+    {
+        $this->enforceAdmin();
+        $shareId = $this->getInt('share_id', 0);
+        if ($shareId <= 0) {
+            $this->jsonResponse(['participants' => []]);
+        }
+
+        $result = $this->eventCollab()->getEventShareParticipants($shareId);
+        $participants = $result['participants'] ?? [];
+        $this->renderPartial('events/partials/_collab_participants', [
+            'participants' => $participants,
+            'shareId' => $shareId,
+        ]);
+    }
+
+    /**
+     * POST /admin/collaboration/events/{share_id}/sync — manual sync trigger.
+     */
+    public function syncEventShareData(): void
+    {
+        $this->enforceAdmin();
+        if (!$this->isPost()) {
+            return;
+        }
+
+        $shareId = $this->getInt('share_id', 0);
+        $eventId = $this->getInt('event_id', 0);
+        if ($shareId <= 0 || $eventId <= 0) {
+            $this->addFlash('danger', trans('admin_collab.event_share_sync_failed'));
+            $this->redirect('/admin/collaboration');
+        }
+
+        $eventService = new EventService();
+        $event = $eventService->getEventById($eventId);
+        if ($event === null) {
+            $this->addFlash('danger', trans('admin_collab.event_share_sync_failed'));
+            $this->redirect('/admin/collaboration');
+        }
+
+        // Fetch latest event_data from portal
+        $outgoing = $this->eventCollab()->listOutgoingEventShares();
+        $shares = $outgoing['shares'] ?? [];
+        $targetShare = null;
+        foreach ($shares as $s) {
+            if ((int)$s['id'] === $shareId) {
+                $targetShare = $s;
+                break;
+            }
+        }
+
+        // If not in outgoing, check incoming
+        if ($targetShare === null) {
+            $incoming = $this->eventCollab()->listIncomingEventShares(false);
+            foreach ($incoming['shares'] ?? [] as $s) {
+                if ((int)$s['id'] === $shareId) {
+                    $targetShare = $s;
+                    break;
+                }
+            }
+        }
+
+        if ($targetShare === null || !isset($targetShare['event_data'])) {
+            $this->addFlash('danger', trans('admin_collab.event_share_sync_failed'));
+            $this->redirect('/admin/collaboration');
+        }
+
+        $eventData = $targetShare['event_data'];
+
+        // Update local event with synced data
+        $this->syncLocalEventFromEventData($eventService, $eventId, $eventData, $shareId);
+
+        $this->addFlash('success', trans('admin_collab.event_share_synced'));
+        $this->redirect('/events/show?id=' . $eventId);
+    }
+
+    // -------------------------------------------------------------------------
+    // Event Share helpers
+    // -------------------------------------------------------------------------
+
+    /**
+     * Build a portable event_data snapshot from a local event.
+     */
+    private function buildEventDataSnapshot(array $event, EventService $eventService): array
+    {
+        $imageBase64 = null;
+        if (!empty($event['image'])) {
+            // image is stored as bytea — convert to base64
+            $raw = $this->byteaToBinary($event['image']);
+            if ($raw !== null) {
+                $imageBase64 = base64_encode($raw);
+            }
+        }
+
+        // Build vehicle list from assignments
+        $vehicleList = $this->buildVehicleList($eventService, (int)$event['id']);
+
+        return [
+            'title'             => $event['name'] ?? '',
+            'description'       => $event['description'] ?? '',
+            'image_base64'      => $imageBase64,
+            'start_time'        => $event['start_time'] ?? null,
+            'end_time'          => $event['end_time'] ?? null,
+            'location_type'     => $event['location_type'] ?? null,
+            'location_name'     => $event['location_name'] ?? null,
+            'vehicle_list'      => $vehicleList,
+        ];
+    }
+
+    /**
+     * Convert a PostgreSQL bytea value (hex format or raw) to binary string.
+     */
+    private function byteaToBinary($value): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+        if (is_string($value)) {
+            if (str_starts_with($value, '\x')) {
+                return hex2bin(substr($value, 2));
+            }
+            return $value;
+        }
+        if (is_resource($value)) {
+            return stream_get_contents($value);
+        }
+        return null;
+    }
+
+    /**
+     * Build vehicle list from event assignments (vehicle names + counts, no user info).
+     */
+    private function buildVehicleList(EventService $eventService, int $eventId): array
+    {
+        $assignments = $eventService->getGeneratedAssignmentsData($eventId);
+        $vehicleCounts = [];
+        foreach ($assignments as $a) {
+            $name = $a['vehicle_name'] ?? '';
+            if ($name === '') {
+                continue;
+            }
+            if (!isset($vehicleCounts[$name])) {
+                $vehicleCounts[$name] = 0;
+            }
+            $vehicleCounts[$name]++;
+        }
+        $list = [];
+        foreach ($vehicleCounts as $name => $count) {
+            $list[] = ['vehicle_name' => $name, 'count' => $count];
+        }
+        return $list;
+    }
+
+    /**
+     * Map event_data from portal to local event fields for createEvent().
+     */
+    private function mapEventDataToLocal(array $eventData, int $categoryId): array
+    {
+        // Decode image base64 to bytea hex format
+        $imageBlob = null;
+        if (!empty($eventData['image_base64'])) {
+            $rawBytes = base64_decode($eventData['image_base64']);
+            if ($rawBytes !== false) {
+                $imageBlob = '\x' . bin2hex($rawBytes);
+            }
+        }
+
+        // Resolve location by name
+        $locationType = null;
+        $locationId = null;
+        if (!empty($eventData['location_name'])) {
+            $resolved = $this->resolveLocationByName($eventData['location_name'], $eventData['location_type'] ?? null);
+            if ($resolved !== null) {
+                $locationType = $resolved['type'];
+                $locationId = $resolved['id'];
+            }
+        }
+
+        return [
+            'name'          => $eventData['title'] ?? 'Shared Event',
+            'category'      => $categoryId,
+            'entity_type'   => 3, // External
+            'description'   => $eventData['description'] ?? null,
+            'start_time'    => $eventData['start_time'] ?? date('Y-m-d H:i:s'),
+            'end_time'      => $eventData['end_time'] ?? null,
+            'location_type' => $locationType,
+            'location_id'   => $locationId,
+            'image'         => $imageBlob,
+            'sell_group'    => 0,
+        ];
+    }
+
+    /**
+     * Resolve a location by name, searching cities, stations, and outposts.
+     *
+     * @return array{type: string, id: int}|null
+     */
+    private function resolveLocationByName(string $name, ?string $hintType = null): ?array
+    {
+        $db = \App\Core\Database::getInstance()->getConnection();
+
+        // If we have a type hint, try that first
+        $searchOrder = $hintType
+            ? [[$hintType, $this->locationTableForType($hintType)]]
+            : [['city', 'uex_cities'], ['station', 'uex_space_stations'], ['outpost', 'uex_outposts']];
+
+        foreach ($searchOrder as [$type, $table]) {
+            if ($table === null) {
+                continue;
+            }
+            $stmt = $db->prepare("SELECT id FROM {$table} WHERE name ILIKE :name LIMIT 1");
+            $stmt->execute([':name' => $name]);
+            $id = $stmt->fetchColumn();
+            if ($id !== false) {
+                return ['type' => $type, 'id' => (int)$id];
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Get the table name for a location type.
+     */
+    private function locationTableForType(string $type): ?string
+    {
+        return match ($type) {
+            'city' => 'uex_cities',
+            'station' => 'uex_space_stations',
+            'outpost' => 'uex_outposts',
+            default => null,
+        };
+    }
+
+    /**
+     * Mark a local event as a shared copy.
+     */
+    private function markEventAsSharedCopy(int $eventId, int $shareId): void
+    {
+        $db = \App\Core\Database::getInstance()->getConnection();
+        $stmt = $db->prepare(
+            'UPDATE discord_events
+             SET collab_share_id = :share_id, is_shared_copy = 1, collab_last_sync = NOW()
+             WHERE id = :event_id'
+        );
+        $stmt->execute([':share_id' => $shareId, ':event_id' => $eventId]);
+    }
+
+    /**
+     * Sync local event metadata from portal event_data.
+     */
+    private function syncLocalEventFromEventData(EventService $eventService, int $eventId, array $eventData, int $shareId): void
+    {
+        $event = $eventService->getEventById($eventId);
+        if ($event === null) {
+            return;
+        }
+
+        // Decode image
+        $imageBlob = null;
+        if (!empty($eventData['image_base64'])) {
+            $rawBytes = base64_decode($eventData['image_base64']);
+            if ($rawBytes !== false) {
+                $imageBlob = '\x' . bin2hex($rawBytes);
+            }
+        }
+
+        // Resolve location
+        $locationType = $event['location_type'] ?? null;
+        $locationId = $event['location_id'] ?? null;
+        if (!empty($eventData['location_name'])) {
+            $resolved = $this->resolveLocationByName($eventData['location_name'], $eventData['location_type'] ?? null);
+            if ($resolved !== null) {
+                $locationType = $resolved['type'];
+                $locationId = $resolved['id'];
+            }
+        }
+
+        $db = \App\Core\Database::getInstance()->getConnection();
+        $stmt = $db->prepare(
+            'UPDATE discord_events
+             SET name = :name,
+                 description = :description,
+                 start_time = :start_time,
+                 end_time = :end_time,
+                 location_type = :loc_type,
+                 location_id = :loc_id,
+                 image = COALESCE(:image, image),
+                 collab_last_sync = NOW()
+             WHERE id = :id'
+        );
+        $stmt->execute([
+            ':id'        => $eventId,
+            ':name'      => $eventData['title'] ?? $event['name'],
+            ':description' => $eventData['description'] ?? $event['description'],
+            ':start_time' => $eventData['start_time'] ?? $event['start_time'],
+            ':end_time'   => $eventData['end_time'] ?? $event['end_time'],
+            ':loc_type'   => $locationType,
+            ':loc_id'     => $locationId,
+            ':image'      => $imageBlob,
         ]);
     }
 }

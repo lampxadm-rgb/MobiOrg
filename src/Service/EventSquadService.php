@@ -80,11 +80,27 @@ class EventSquadService
     public function createSquad(int $eventId, string $name, ?string $archiveUid = null): bool
     {
         if (!$name) return false;
+
+        // Only reference the starcomms_archive_uid column when Star Comms is
+        // active for this org. The column is added by the
+        // add_starcomms_archive_uid migration, which may not be applied on
+        // vhosts where Star Comms is disabled. Building the INSERT column
+        // list dynamically avoids an "Undefined column" error in that case.
+        // When Star Comms is enabled the column is populated later, during
+        // publish, via generateStarCommsNets()/restoreNet() — it is not
+        // required at squad-creation time, but we accept it from the form
+        // (archived-net reuse) when the feature is active.
         if ($archiveUid !== null && $archiveUid === '') {
             $archiveUid = null;
         }
-        $stmt = $this->db->prepare("INSERT INTO discord_event_squads (event_id, name, starcomms_archive_uid) VALUES (?, ?, ?)");
-        return $stmt->execute([$eventId, $name, $archiveUid]);
+
+        if ($this->starComms()->isNetGenerationActive()) {
+            $stmt = $this->db->prepare("INSERT INTO discord_event_squads (event_id, name, starcomms_archive_uid) VALUES (?, ?, ?)");
+            return $stmt->execute([$eventId, $name, $archiveUid]);
+        }
+
+        $stmt = $this->db->prepare("INSERT INTO discord_event_squads (event_id, name) VALUES (?, ?)");
+        return $stmt->execute([$eventId, $name]);
     }
 
     /**

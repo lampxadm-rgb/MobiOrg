@@ -97,11 +97,29 @@ class EventController extends Controller
         $manageableCategories = $this->getManageableCategories($user);
         $manageableIds = array_map(fn($cat) => $cat->id, $manageableCategories);
 
+        // $canEditEvent: full event lifecycle control (edit, delete, first-publish).
+        // Restricted to administrators or the event creator — category-managers
+        // and CAPTAINs cannot edit/delete/publish the event itself.
+        $canEditEvent = user_can(SystemRole::ADMIN) || (int)$event['creator_id'] === $user->id;
+
+        // $canManageEvent: squad/assignment management + "Aggiorna" (re-sync).
+        // Granted to administrators, the event creator, and category-managers
+        // (legacy rule).  Additionally granted to CAPTAIN role users for events
+        // whose category is NOT a unit-role category — so captains can manage
+        // squads, vehicle assignments, and trigger Discord/StarComms re-sync on
+        // published org events.  Unit-role (personal/unit) events stay
+        // exclusive to the creator/admin.
         $canManageEvent = false;
         if (in_array($event['category'], $manageableIds)) {
-            if (user_can(SystemRole::ADMIN) || (int)$event['creator_id'] === $user->id) {
+            if ($canEditEvent) {
                 $canManageEvent = true;
             }
+        }
+        if (!$canManageEvent
+            && user_can(SystemRole::CAPTAIN)
+            && !$this->eventCategoryService->isUnitRoleCategory((int)$event['category'])
+        ) {
+            $canManageEvent = true;
         }
 
         $participants = $this->eventService->getEventParticipants($eventId);
@@ -117,6 +135,7 @@ class EventController extends Controller
             'participants' => $participants,
             'manageableIds' => $manageableIds,
             'canManageEvent' => $canManageEvent,
+            'canEditEvent' => $canEditEvent,
             'hasUnsyncedChanges' => $hasUnsyncedChanges,
             'squads' => $squads,
             'assignments' => $assignments
@@ -360,13 +379,32 @@ class EventController extends Controller
             $user = $userService->find((int)$_SESSION['user_id']);
             $manageableIds = array_map(fn($cat) => $cat->id, $this->getManageableCategories($user));
 
-            if (!in_array($event['category'], $manageableIds)) {
+            $isCreator = (int)$event['creator_id'] === $user->id;
+            $isAdmin = user_can(SystemRole::ADMIN);
+            $isCategoryManager = in_array($event['category'], $manageableIds, true);
+            $isAlreadyPublished = !empty($event['discord_event_id']);
+            // First publication (no discord_event_id yet) is restricted to the
+            // event creator or an administrator who manages the category.
+            // Re-sync of an already-published event ("Aggiorna") is additionally
+            // allowed for CAPTAIN role users on non-UNIT_ROLE categories — so a
+            // captain can refresh squads, assignments, and StarComms nets
+            // without owning the event.
+            $isCaptainResync = $isAlreadyPublished
+                && user_can(SystemRole::CAPTAIN)
+                && !$this->eventCategoryService->isUnitRoleCategory((int)$event['category']);
+
+            // Creator/admin always pass the category gate (they manage at least
+            // via ownership/override).  A category-manager also passes.  A
+            // captain doing a re-sync bypasses the category gate entirely —
+            // their authority comes from the CAPTAIN role, not category config.
+            $passesCategoryGate = $isAdmin || $isCreator || $isCategoryManager || $isCaptainResync;
+            if (!$passesCategoryGate) {
                 $this->addFlash('danger', trans('events.messages.no_manage_category_permission'));
                 $this->redirect('/events');
                 return;
             }
 
-            if (!user_can(SystemRole::ADMIN) && (int)$event['creator_id'] !== $user->id) {
+            if (!$isAdmin && !$isCreator && !$isCaptainResync) {
                 $this->addFlash('danger', trans('events.messages.no_publish_permission'));
                 $this->redirect('/events');
                 return;

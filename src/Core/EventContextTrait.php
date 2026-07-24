@@ -124,7 +124,16 @@ trait EventContextTrait
         $manageableIds = $this->getManageableCategoryIds($user);
         $isManager = in_array($event['category'], $manageableIds, true);
 
-        if (!$isAdmin && !$isCreator && !$isManager) {
+        // CAPTAIN capability: squad/assignment management on published, non-UNIT_ROLE events.
+        // A CAPTAIN can manage squads and vehicle assignments (and trigger the
+        // "Aggiorna" re-sync) for any event whose category is NOT a unit-role
+        // category.  Unit-role (personal/unit) events remain exclusive to the
+        // creator and administrators.  The unit-role check is delegated to
+        // EventCategoryService (SRP — the service owns category business logic).
+        $isCaptain = user_can(SystemRole::CAPTAIN)
+            && !$this->getEventCategoryService()->isUnitRoleCategory((int)$event['category']);
+
+        if (!$isAdmin && !$isCreator && !$isManager && !$isCaptain) {
             $this->addFlash('error', trans('events.messages.no_manage_event_permission'));
             $this->redirect('/events/show?id=' . $eventId);
             exit;

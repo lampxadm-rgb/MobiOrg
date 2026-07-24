@@ -13,9 +13,11 @@
                         <i class="bi bi-car-front"></i>
                     </a>
                     <?php if (empty($event['discord_event_id'])): ?>
-                        <button class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#publishEventModal" title="<?= trans('events.show.publish_discord_title') ?>">
-                            <i class="bi bi-discord"></i> Pubblica
-                        </button>
+                        <?php if (isset($canEditEvent) && $canEditEvent): ?>
+                            <button class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#publishEventModal" title="<?= trans('events.show.publish_discord_title') ?>">
+                                <i class="bi bi-discord"></i> Pubblica
+                            </button>
+                        <?php endif; ?>
                     <?php elseif (!empty($hasUnsyncedChanges)): ?>
                         <button class="btn btn-warning" data-bs-toggle="modal" data-bs-target="#publishEventModal" title="<?= trans('events.show.sync_discord_title') ?>">
                             <i class="bi bi-arrow-repeat"></i> Aggiorna
@@ -25,12 +27,14 @@
                             <i class="bi bi-check-circle"></i>
                         </span>
                     <?php endif; ?>
-                    <a href="/events/edit?id=<?= $event['id'] ?>" class="btn btn-outline-secondary" title="<?= trans('events.show.edit_title') ?>">
-                        <i class="bi bi-pencil"></i>
-                    </a>
-                    <button type="button" class="btn btn-outline-danger" data-bs-toggle="modal" data-bs-target="#deleteEventModal" title="<?= trans('events.show.remove_event_title') ?>">
-                        <i class="bi bi-trash"></i>
-                    </button>
+                    <?php if (isset($canEditEvent) && $canEditEvent): ?>
+                        <a href="/events/edit?id=<?= $event['id'] ?>" class="btn btn-outline-secondary" title="<?= trans('events.show.edit_title') ?>">
+                            <i class="bi bi-pencil"></i>
+                        </a>
+                        <button type="button" class="btn btn-outline-danger" data-bs-toggle="modal" data-bs-target="#deleteEventModal" title="<?= trans('events.show.remove_event_title') ?>">
+                            <i class="bi bi-trash"></i>
+                        </button>
+                    <?php endif; ?>
                 </div>
             <?php endif; ?>
         </div>
@@ -259,8 +263,8 @@
     </div>
 </div>
 
-<?php if (isset($manageableIds) && in_array($event['category'], $manageableIds)): ?>
-<!-- Modal Conferma Pubblicazione -->
+<?php if (isset($canManageEvent) && $canManageEvent): ?>
+<!-- Modal Conferma Pubblicazione / Aggiornamento -->
 <div class="modal fade" id="publishEventModal" tabindex="-1" aria-labelledby="publishEventModalLabel" aria-hidden="true">
   <div class="modal-dialog">
     <div class="modal-content">
@@ -289,6 +293,7 @@
 </div>
 
 <!-- Modal Conferma Eliminazione -->
+<?php if (isset($canEditEvent) && $canEditEvent): ?>
 <div class="modal fade" id="deleteEventModal" tabindex="-1" aria-labelledby="deleteEventModalLabel" aria-hidden="true">
   <div class="modal-dialog">
     <div class="modal-content">
@@ -313,6 +318,7 @@
   </div>
 </div>
 <?php endif; ?>
+<?php endif; // end canManageEvent modal block ?>
 
 <script>
 function toggleSignup(eventId, status) {

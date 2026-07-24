@@ -30,6 +30,27 @@ class EventCategoryService
         return $result ?: null;
     }
 
+    /**
+     * Check if a category is configured as a UNIT_ROLE category (personal/unit events).
+     *
+     * A category is a unit-role category when its `roles` JSON array contains
+     * the synthetic `unit_role` sentinel (App\Enum\SystemRole::UNIT_ROLE->value).
+     * Such categories represent personal/unit events and are excluded from the
+     * CAPTAIN squad/assignment management capability — they remain exclusive to
+     * the event creator and administrators.
+     *
+     * @param int $categoryId
+     * @return bool  True if the category has unit_role among its configured roles.
+     */
+    public function isUnitRoleCategory(int $categoryId): bool
+    {
+        $category = $this->getById($categoryId);
+        if (!$category) {
+            return false;
+        }
+        return in_array(SystemRole::UNIT_ROLE->value, $category->getRolesArray(), true);
+    }
+
     public function isSellGroup(int $ev_id): bool
     {
         $stmt = $this->db->prepare("SELECT sell_group FROM discord_events_category WHERE id = ?");

@@ -117,6 +117,11 @@ class EventAssignmentController extends Controller
 
     private function markEventNeedsSync(int $eventId): void
     {
+        // Flag the event for Discord re-sync so the "Aggiorna" button appears
+        // after vehicle assignment changes.  Mirrors EventSquadController.
+        // Previously this was an empty stub — assignment changes never triggered
+        // a needs_sync flag, so the re-sync button did not appear.
+        $this->eventService->markEventNeedsSync($eventId);
     }
 
 }

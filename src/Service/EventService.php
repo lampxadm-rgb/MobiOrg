@@ -244,9 +244,6 @@ class EventService
             'allow_maybe' => $ev['allow_maybe'] ?? false,
             'allow_decline' => $ev['allow_decline'] ?? true,
             'allow_remove' => $ev['allow_remove'] ?? true,
-            // Cross-org collaboration: pass share id so the bot can refresh
-            // the participating-orgs header message above the embed.
-            'collab_share_id' => (int)($ev['collab_share_id'] ?? 0) ?: null,
         ];
 
         $discordService = new \App\Service\DiscordService();
@@ -278,11 +275,6 @@ class EventService
             'allow_maybe' => $ev['allow_maybe'] ?? false,
             'allow_decline' => $ev['allow_decline'] ?? true,
             'allow_remove' => $ev['allow_remove'] ?? true,
-            // Cross-org collaboration: pass the collab share id so the bot
-            // can render the participating-orgs header message above the
-            // event embed. Null/0 for non-shared events.
-            'collab_share_id' => (int)($ev['collab_share_id'] ?? 0) ?: null,
-            'is_shared_copy' => (int)($ev['is_shared_copy'] ?? 0) === 1,
         ];
                 
         if (!empty($ev['image'])) {
@@ -1268,8 +1260,9 @@ class EventService
     {
         try {
             $count = $this->countAcceptedParticipants($eventId);
+            $vehicleList = $this->buildVehicleList($eventId);
             $eventCollab = new EventCollabService();
-            $eventCollab->updateParticipants($shareId, $count);
+            $eventCollab->updateParticipants($shareId, $count, $vehicleList);
         } catch (\Throwable $e) {
             error_log("pushCollabParticipantCount failed: " . $e->getMessage());
         }

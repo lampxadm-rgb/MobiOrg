@@ -634,27 +634,11 @@ class AdminCollabController extends Controller
             $this->redirect('/admin/collaboration');
         }
 
-        // Fetch latest event_data from portal
-        $outgoing = $this->eventCollab()->listOutgoingEventShares();
-        $shares = $outgoing['shares'] ?? [];
-        $targetShare = null;
-        foreach ($shares as $s) {
-            if ((int)$s['id'] === $shareId) {
-                $targetShare = $s;
-                break;
-            }
-        }
-
-        // If not in outgoing, check incoming
-        if ($targetShare === null) {
-            $incoming = $this->eventCollab()->listIncomingEventShares(false);
-            foreach ($incoming['shares'] ?? [] as $s) {
-                if ((int)$s['id'] === $shareId) {
-                    $targetShare = $s;
-                    break;
-                }
-            }
-        }
+        // Fetch the share detail directly by id (works for both sender and
+        // recipient, regardless of status — accepted shares are neither in
+        // the pending-incoming list nor the outgoing list for the recipient).
+        $detail = $this->eventCollab()->getEventShareDetail($shareId);
+        $targetShare = $detail['share'] ?? null;
 
         if ($targetShare === null || !isset($targetShare['event_data'])) {
             $this->addFlash('danger', trans('admin_collab.event_share_sync_failed'));

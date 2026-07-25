@@ -248,6 +248,7 @@ $routes = [
     'GET /api/bot/event-channels'   => [\App\Controller\Api\EventApiController::class, 'getChannels'],
     'POST /api/bot/event-channels'  => [\App\Controller\Api\EventApiController::class, 'getChannels'],
     'POST /api/bot/event-signup'    => [\App\Controller\Api\EventApiController::class, 'saveSubscription'],
+    'POST /api/bot/event-collab-info' => [\App\Controller\Api\EventApiController::class, 'getCollabInfo'],
     'POST /api/bot/presence'        => [\App\Controller\Api\EventApiController::class, 'markPresence'],
 
     // --- API: NOTIFICATIONS ---

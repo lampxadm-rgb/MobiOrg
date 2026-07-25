@@ -153,9 +153,19 @@
                         <h6 class="text-muted small text-uppercase mb-2"><?= trans('admin_collab.event_share_participating_orgs') ?></h6>
                         <ul class="list-group list-group-flush mb-2">
                             <?php foreach ($collabParticipants as $p): ?>
-                                <li class="list-group-item d-flex justify-content-between align-items-center px-0">
-                                    <span><i class="bi bi-people-fill text-primary"></i> <?= htmlspecialchars($p['org']['name'] ?? '') ?></span>
-                                    <span class="badge bg-primary rounded-pill"><?= (int)($p['participant_count'] ?? 0) ?></span>
+                                <li class="list-group-item px-0">
+                                    <div class="d-flex justify-content-between align-items-center">
+                                        <span><i class="bi bi-people-fill text-primary"></i> <?= htmlspecialchars($p['org']['name'] ?? '') ?></span>
+                                        <span class="badge bg-primary rounded-pill"><?= (int)($p['participant_count'] ?? 0) ?></span>
+                                    </div>
+                                    <?php if (!empty($p['vehicle_list'])): ?>
+                                        <div class="mt-1 small">
+                                            <i class="bi bi-truck text-muted"></i>
+                                            <?php foreach ($p['vehicle_list'] as $v): ?>
+                                                <span class="badge text-bg-light"><?= htmlspecialchars($v['vehicle_name'] ?? '') ?> ×<?= (int)($v['count'] ?? 0) ?></span>
+                                            <?php endforeach; ?>
+                                        </div>
+                                    <?php endif; ?>
                                 </li>
                             <?php endforeach; ?>
                         </ul>

@@ -120,10 +120,72 @@ class EventApiController extends Controller
             'declined' => $participants[\App\Enum\EventSubscriptionStatus::DECLINED->value] ?? [],
             'assignments' => $assignments,
             'squads' => $squads,
-            // Cross-org: pass the share id so the bot can refresh the
-            // participating-orgs header message after a signup change.
-            'collab_share_id' => (int)($event['collab_share_id'] ?? 0) ?: null,
-            'is_shared_copy' => (int)($event['is_shared_copy'] ?? 0) === 1,
+        ]);
+    }
+
+    /**
+     * POST /api/bot/event-collab-info — cross-org share detail for the bot.
+     *
+     * Body: { message_id } — the Discord message id of the event embed.
+     * Returns { collab: bool, share_id, is_shared_copy, from_org_name,
+     *           participants: [{org:{id,slug,name}, participant_count, vehicle_list}] }
+     * filtered to exclude the current org. Used by the bot in dev mode
+     * (legacy single-org, no REGISTRY_URL) to render the collab header.
+     */
+    public function getCollabInfo(): void
+    {
+        $data = json_decode(file_get_contents('php://input'), true);
+        $messageId = (string)($data['message_id'] ?? '');
+
+        if ($messageId === '') {
+            $this->jsonResponse(['collab' => false]);
+            return;
+        }
+
+        $eventService = new EventService();
+        $event = $eventService->getEventByMessageId($messageId);
+
+        if (!$event || empty($event['collab_share_id'])) {
+            $this->jsonResponse(['collab' => false]);
+            return;
+        }
+
+        $shareId = (int)$event['collab_share_id'];
+        $isSharedCopy = (int)($event['is_shared_copy'] ?? 0) === 1;
+
+        // Fetch share detail from the portal registry.
+        $eventCollab = new \App\Service\EventCollabService();
+        $detail = $eventCollab->getEventShareDetail($shareId);
+
+        if ($detail === null) {
+            $this->jsonResponse(['collab' => false]);
+            return;
+        }
+
+        $share = $detail['share'] ?? null;
+        $participants = $detail['participants'] ?? [];
+
+        // Filter out the current org.
+        $collabClient = new \App\Service\CollabClientService();
+        $ownOrgId = $collabClient->getOrgId();
+        if ($ownOrgId !== null) {
+            $participants = array_values(array_filter(
+                $participants,
+                fn($p) => (int)($p['org']['id'] ?? 0) !== $ownOrgId
+            ));
+        }
+
+        $fromOrgName = null;
+        if ($share && !empty($share['from_org']['name'])) {
+            $fromOrgName = $share['from_org']['name'];
+        }
+
+        $this->jsonResponse([
+            'collab'         => true,
+            'share_id'        => $shareId,
+            'is_shared_copy'  => $isSharedCopy,
+            'from_org_name'   => $fromOrgName,
+            'participants'    => $participants,
         ]);
     }
 

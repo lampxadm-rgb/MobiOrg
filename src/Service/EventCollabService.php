@@ -256,17 +256,20 @@ class EventCollabService
     // -------------------------------------------------------------------------
 
     /**
-     * Push this org's participant count for a share.
+     * Push this org's participant count (+ vehicle list) for a share.
+     *
+     * @param array $vehicleList Display-only [{vehicle_name, count}] — no user info.
      */
-    public function updateParticipants(int $shareId, int $count): ?array
+    public function updateParticipants(int $shareId, int $count, array $vehicleList = []): ?array
     {
         $orgId = $this->orgId();
         if ($orgId === null) {
             return null;
         }
         return $this->post('/collab/events/' . $shareId . '/participants', [
-            'org_id' => $orgId,
-            'count'  => $count,
+            'org_id'       => $orgId,
+            'count'        => $count,
+            'vehicle_list' => array_values($vehicleList),
         ]);
     }
 

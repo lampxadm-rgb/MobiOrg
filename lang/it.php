@@ -1636,5 +1636,12 @@ return [
     'event_share_status_cancelled' => 'Annullato',
     'event_share_status_withdrawn' => 'Ritirato',
     'event_share_no_vehicles' => 'Nessun veicolo assegnato',
+    'event_share_shared_by_label' => 'Condiviso da :name',
+    'event_share_participating_orgs' => 'Organizzazioni partecipanti',
+    'event_share_participants_unavailable' => 'Info collaborazione non disponibili al momento.',
+    'event_share_original_header' => 'Condiviso con :count organizzazione/organizzazioni',
+    'event_share_accepted_title' => 'Inviti evento accettati',
+    'event_share_accepted_empty' => 'Nessun invito evento accettato.',
+    'event_share_accepted_view' => 'Vedi evento',
   ],
 ];

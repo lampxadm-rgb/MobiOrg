@@ -119,7 +119,11 @@ class EventApiController extends Controller
             'maybe' => $participants[\App\Enum\EventSubscriptionStatus::MAYBE->value] ?? [],
             'declined' => $participants[\App\Enum\EventSubscriptionStatus::DECLINED->value] ?? [],
             'assignments' => $assignments,
-            'squads' => $squads
+            'squads' => $squads,
+            // Cross-org: pass the share id so the bot can refresh the
+            // participating-orgs header message after a signup change.
+            'collab_share_id' => (int)($event['collab_share_id'] ?? 0) ?: null,
+            'is_shared_copy' => (int)($event['is_shared_copy'] ?? 0) === 1,
         ]);
     }
 

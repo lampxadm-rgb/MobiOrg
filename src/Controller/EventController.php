@@ -9,6 +9,8 @@ use App\Core\EventContextTrait;
 use App\Service\EventService;
 use App\Service\EventCategoryService;
 use App\Service\NotificationService;
+use App\Service\EventCollabService;
+use App\Service\CollabClientService;
 use App\Model\User;
 use App\Enum\SystemRole;
 
@@ -19,12 +21,30 @@ class EventController extends Controller
     private EventService $eventService;
     private \App\Service\UserService $userService;
     private EventCategoryService $eventCategoryService;
+    private ?EventCollabService $eventCollab = null;
+    private ?CollabClientService $collabClient = null;
 
     public function __construct()
     {
         $this->eventService = new EventService();
         $this->userService = new \App\Service\UserService();
         $this->eventCategoryService = new EventCategoryService();
+    }
+
+    /**
+     * Lazy EventCollabService getter (only instantiated when needed).
+     */
+    private function eventCollab(): EventCollabService
+    {
+        return $this->eventCollab ??= new EventCollabService();
+    }
+
+    /**
+     * Lazy CollabClientService getter.
+     */
+    private function collabClient(): CollabClientService
+    {
+        return $this->collabClient ??= new CollabClientService();
     }
 
     public function index(): void
@@ -128,6 +148,32 @@ class EventController extends Controller
         $squads = $this->eventService->getGeneratedSquadsData($eventId);
         $assignments = $this->eventService->getGeneratedAssignmentsData($eventId);
 
+        // Cross-org collaboration info: if this event participates in a
+        // shared event (either as the original sender or as an accepted copy),
+        // fetch the share detail (from_org + participant counts per org) from
+        // the portal registry so the page can render the participating-orgs
+        // section under the title. The current org is filtered out of the
+        // participant list. Failures (registry unreachable) → nulls → the
+        // template shows a muted "unavailable" fallback.
+        $collabShare       = null;
+        $collabParticipants = [];
+        if (!empty($event['collab_share_id'])) {
+            $ownOrgId = $this->collabClient()->getOrgId();
+            $detail   = $this->eventCollab()->getEventShareDetail((int)$event['collab_share_id']);
+            if ($detail !== null) {
+                $collabShare        = $detail['share'] ?? null;
+                $collabParticipants = $detail['participants'] ?? [];
+                // Filter out the current org from the participant list — the
+                // user sees the OTHER participating orgs, never their own.
+                if ($ownOrgId !== null) {
+                    $collabParticipants = array_values(array_filter(
+                        $collabParticipants,
+                        fn($p) => (int)($p['org']['id'] ?? 0) !== $ownOrgId
+                    ));
+                }
+            }
+        }
+
         $this->render('events/show', [
             'event' => $event,
             'user' => $user,
@@ -138,7 +184,9 @@ class EventController extends Controller
             'canEditEvent' => $canEditEvent,
             'hasUnsyncedChanges' => $hasUnsyncedChanges,
             'squads' => $squads,
-            'assignments' => $assignments
+            'assignments' => $assignments,
+            'collabShare' => $collabShare,
+            'collabParticipants' => $collabParticipants,
         ]);
     }
 

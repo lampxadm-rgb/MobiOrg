@@ -525,6 +525,78 @@ use App\Enum\SystemRole;
             </div>
         </div>
 
+        <!-- ===================== ACCEPTED EVENT SHARES ===================== -->
+        <div class="col-12 col-lg-6">
+            <div class="card shadow-sm h-100">
+                <div class="card-header">
+                    <h2 class="card-title h5 mb-0">
+                        <i class="bi bi-calendar-check"></i> <?= trans('admin_collab.event_share_accepted_title') ?>
+                        <?php if (!empty($acceptedEventShares)): ?>
+                            <span class="badge bg-success ms-1"><?= count($acceptedEventShares) ?></span>
+                        <?php endif; ?>
+                    </h2>
+                </div>
+                <div class="card-body">
+                    <?php if (empty($acceptedEventShares)): ?>
+                        <p class="text-muted small"><?= trans('admin_collab.event_share_accepted_empty') ?></p>
+                    <?php else: ?>
+                        <ul class="list-group list-group-flush">
+                            <?php foreach ($acceptedEventShares as $share): ?>
+                                <?php $ed = $share['event_data'] ?? []; ?>
+                                <li class="list-group-item px-0">
+                                    <div class="d-flex justify-content-between align-items-start mb-1">
+                                        <div>
+                                            <span class="small text-muted"><?= trans('admin_collab.event_share_shared_by') ?>:</span>
+                                            <span class="fw-bold"><?= htmlspecialchars($share['from_org']['name'] ?? '?') ?></span>
+                                        </div>
+                                        <span class="badge bg-success"><?= trans('admin_collab.event_share_status_accepted') ?></span>
+                                    </div>
+                                    <div class="mb-2">
+                                        <strong><?= htmlspecialchars($ed['title'] ?? 'Unknown') ?></strong>
+                                        <?php if (!empty($ed['start_time'])): ?>
+                                            <div class="small text-muted">
+                                                <i class="bi bi-clock"></i> <?= htmlspecialchars($ed['start_time']) ?>
+                                            </div>
+                                        <?php endif; ?>
+                                        <?php if (!empty($ed['location_name'])): ?>
+                                            <div class="small text-muted">
+                                                <i class="bi bi-geo-alt"></i> <?= htmlspecialchars($ed['location_name']) ?>
+                                            </div>
+                                        <?php endif; ?>
+                                    </div>
+                                    <div class="d-flex flex-wrap gap-2">
+                                        <?php
+                                        // Resolve the local event id from local_event_ref
+                                        // (stored as "event:{id}" or plain id at accept time).
+                                        $localId = 0;
+                                        $ref = (string)($share['local_event_ref'] ?? '');
+                                        if ($ref !== '') {
+                                            if (preg_match('/(\d+)/', $ref, $mref)) {
+                                                $localId = (int)$mref[1];
+                                            }
+                                        }
+                                        ?>
+                                        <?php if ($localId > 0): ?>
+                                            <a href="/events/show?id=<?= $localId ?>" class="btn btn-outline-primary btn-sm">
+                                                <i class="bi bi-eye"></i> <?= trans('admin_collab.event_share_accepted_view') ?>
+                                            </a>
+                                        <?php endif; ?>
+                                        <form method="post" action="/admin/collaboration/events/withdraw" class="d-inline-block">
+                                            <?= csrf_field() ?>
+                                            <input type="hidden" name="share_id" value="<?= (int)$share['id'] ?>">
+                                            <button type="submit" class="btn btn-outline-warning btn-sm">
+                                                <i class="bi bi-box-arrow-right"></i> <?= trans('admin_collab.event_share_withdraw') ?>
+                                            </button>
+                                        </form>
+                                    </div>
+                                </li>
+                            <?php endforeach; ?>
+                        </ul>
+                    <?php endif; ?>
+                </div>
+            </div>
+        </div>
+
         <!-- ===================== OUTGOING EVENT SHARES ===================== -->
         <div class="col-12 col-lg-6">
             <div class="card shadow-sm h-100">

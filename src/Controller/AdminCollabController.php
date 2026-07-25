@@ -83,6 +83,7 @@ class AdminCollabController extends Controller
         $incomingShares = $eventCollab->listIncomingEventShares(false);
         $outgoingShares = $eventCollab->listOutgoingEventShares();
         $pendingShareCount = $eventCollab->countPendingEventShares();
+        $acceptedShares = $eventCollab->listAcceptedIncomingShares();
 
         $this->render('admin/collaboration', [
             'pageTitle'    => trans('admin_collab.title'),
@@ -96,6 +97,7 @@ class AdminCollabController extends Controller
             'incomingEventShares'  => $incomingShares['shares'] ?? [],
             'outgoingEventShares'  => $outgoingShares['shares'] ?? [],
             'pendingShareCount'    => $pendingShareCount,
+            'acceptedEventShares'  => $acceptedShares['shares'] ?? [],
         ]);
     }
 
@@ -399,6 +401,15 @@ class AdminCollabController extends Controller
         );
 
         if ($result !== null && !isset($result['error'])) {
+            // Mark the original event with the collab_share_id so the event
+            // page can render the cross-org participants section. Use the id
+            // of the first created share (broadcast = single row with
+            // to_org_id=NULL; targeted = one row per target, all sharing the
+            // same original event — we store the first share id as the link).
+            $shares = $result['shares'] ?? [];
+            if (!empty($shares) && !empty($shares[0]['id'])) {
+                $this->markEventAsSharedOriginal($eventId, (int)$shares[0]['id']);
+            }
             $this->addFlash('success', trans('admin_collab.event_share_sent'));
         } else {
             $msg = $result['error'] ?? trans('admin_collab.event_share_failed');
@@ -482,6 +493,12 @@ class AdminCollabController extends Controller
 
             // Push initial participant count (0 — no signups yet)
             $this->eventCollab()->updateParticipants($shareId, 0);
+
+            // Backfill the local_event_ref on the portal so the
+            // "Accepted Event Shares" card can link back to the local event.
+            // (The accept call above sent an empty ref because the local id
+            // did not exist yet.)
+            $this->eventCollab()->updateEventShareLocalRef($shareId, 'event:' . $localEventId);
 
             $this->addFlash('success', trans('admin_collab.event_share_accepted'));
             $this->redirect('/events/show?id=' . $localEventId);
@@ -819,6 +836,22 @@ class AdminCollabController extends Controller
         $stmt = $db->prepare(
             'UPDATE discord_events
              SET collab_share_id = :share_id, is_shared_copy = 1, collab_last_sync = NOW()
+             WHERE id = :event_id'
+        );
+        $stmt->execute([':share_id' => $shareId, ':event_id' => $eventId]);
+    }
+
+    /**
+     * Mark an event as the ORIGINAL sender of a collab share (is_shared_copy=0,
+     * but collab_share_id set so the event page can render the cross-org
+     * participants section). Idempotent — safe to call again on re-share.
+     */
+    private function markEventAsSharedOriginal(int $eventId, int $shareId): void
+    {
+        $db = \App\Core\Database::getInstance()->getConnection();
+        $stmt = $db->prepare(
+            'UPDATE discord_events
+             SET collab_share_id = :share_id
              WHERE id = :event_id'
         );
         $stmt->execute([':share_id' => $shareId, ':event_id' => $eventId]);

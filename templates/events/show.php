@@ -114,6 +114,71 @@
         </div>
 
         <?php
+            // ===================================================================
+            // CROSS-ORG COLLABORATION SECTION (under the title/description).
+            // Shown for both the original shared event (is_shared_copy=0) and
+            // for accepted copies (is_shared_copy=1) when collab_share_id is
+            // present and the portal registry returned share detail.
+            // - Copies: badge "Condiviso da {from_org.name}" + sync button.
+            // - Originals: badge "Evento condiviso con {N} org".
+            // - Both: list of OTHER participating orgs with live participant
+            //   counts (own org filtered out by the controller).
+            // - Registry unreachable: muted fallback.
+            // ===================================================================
+            $hasCollab = !empty($event['collab_share_id']);
+            $isSharedCopy = (int)($event['is_shared_copy'] ?? 0) === 1;
+            $collabAvailable = $hasCollab && $collabShare !== null;
+        ?>
+        <?php if ($hasCollab): ?>
+        <div class="card border-info mb-3 mt-3">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span><i class="bi bi-share"></i>
+                    <?php if ($isSharedCopy && $collabAvailable && !empty($collabShare['from_org']['name'])): ?>
+                        <?= trans('admin_collab.event_share_shared_by_label', ['name' => htmlspecialchars($collabShare['from_org']['name'])]) ?>
+                    <?php elseif ($isSharedCopy): ?>
+                        <?= trans('admin_collab.event_share_shared_by') ?>
+                    <?php else: ?>
+                        <?= trans('admin_collab.event_share_original_header', ['count' => count($collabParticipants)]) ?>
+                    <?php endif; ?>
+                </span>
+                <?php if ($isSharedCopy && !empty($event['collab_last_sync'])): ?>
+                    <small class="text-muted"><i class="bi bi-clock-history"></i> <?= trans('admin_collab.event_share_last_sync') ?>: <?= htmlspecialchars($event['collab_last_sync']) ?></small>
+                <?php endif; ?>
+            </div>
+            <div class="card-body">
+                <?php if (!$collabAvailable): ?>
+                    <p class="text-muted small mb-2"><?= trans('admin_collab.event_share_participants_unavailable') ?></p>
+                <?php else: ?>
+                    <?php if (!empty($collabParticipants)): ?>
+                        <h6 class="text-muted small text-uppercase mb-2"><?= trans('admin_collab.event_share_participating_orgs') ?></h6>
+                        <ul class="list-group list-group-flush mb-2">
+                            <?php foreach ($collabParticipants as $p): ?>
+                                <li class="list-group-item d-flex justify-content-between align-items-center px-0">
+                                    <span><i class="bi bi-people-fill text-primary"></i> <?= htmlspecialchars($p['org']['name'] ?? '') ?></span>
+                                    <span class="badge bg-primary rounded-pill"><?= (int)($p['participant_count'] ?? 0) ?></span>
+                                </li>
+                            <?php endforeach; ?>
+                        </ul>
+                    <?php else: ?>
+                        <p class="text-muted small mb-2"><?= trans('admin_collab.event_share_no_participants') ?></p>
+                    <?php endif; ?>
+
+                    <?php if ($isSharedCopy): ?>
+                        <form action="/admin/collaboration/events/sync" method="POST" class="d-inline">
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="share_id" value="<?= (int)$event['collab_share_id'] ?>">
+                            <input type="hidden" name="event_id" value="<?= (int)$event['id'] ?>">
+                            <button type="submit" class="btn btn-outline-info btn-sm">
+                                <i class="bi bi-arrow-repeat"></i> <?= trans('admin_collab.event_share_sync_now') ?>
+                            </button>
+                        </form>
+                    <?php endif; ?>
+                <?php endif; ?>
+            </div>
+        </div>
+        <?php endif; ?>
+
+        <?php
             $visible_lists = 0;
             if ($event['allow_join'] ?? true) $visible_lists++;
             if ($event['allow_maybe'] ?? false) $visible_lists++;
@@ -518,54 +583,11 @@ $portalReachable = $discovery !== null;
 </script>
 <?php endif; ?>
 
-<!-- ===================== SHARED EVENT INFO (for shared copies) ===================== -->
-<?php if ((int)($event['is_shared_copy'] ?? 0) === 1 && !empty($event['collab_share_id'])): ?>
-<div class="card border-info mb-3">
-    <div class="card-header bg-info text-white">
-        <i class="bi bi-share"></i> <?= trans('admin_collab.event_share_shared_by') ?>
-    </div>
-    <div class="card-body">
-        <div class="d-flex justify-content-between align-items-center mb-2">
-            <div>
-                <?php if (!empty($event['collab_last_sync'])): ?>
-                    <small class="text-muted">
-                        <i class="bi bi-clock-history"></i> <?= trans('admin_collab.event_share_last_sync') ?>:
-                        <?= htmlspecialchars($event['collab_last_sync']) ?>
-                    </small>
-                <?php endif; ?>
-            </div>
-            <form action="/admin/collaboration/events/sync" method="POST" class="d-inline">
-                <?= csrf_field() ?>
-                <input type="hidden" name="share_id" value="<?= (int)$event['collab_share_id'] ?>">
-                <input type="hidden" name="event_id" value="<?= (int)$event['id'] ?>">
-                <button type="submit" class="btn btn-outline-info btn-sm">
-                    <i class="bi bi-arrow-repeat"></i> <?= trans('admin_collab.event_share_sync_now') ?>
-                </button>
-            </form>
-        </div>
-        <div hx-get="/admin/collaboration/events/participants?share_id=<?= (int)$event['collab_share_id'] ?>"
-             hx-trigger="every 30s"
-             hx-swap="innerHTML">
-            <span class="spinner-grow spinner-grow-sm text-primary"></span>
-            <span class="text-muted small"><?= trans('admin_collab.loading') ?></span>
-        </div>
-    </div>
-</div>
-<?php endif; ?>
-
-<!-- ===================== SHARED EVENT PARTICIPANTS (for originals) ===================== -->
-<?php if (!empty($event['collab_share_id']) && (int)($event['is_shared_copy'] ?? 0) === 0): ?>
-<div class="card border-success mb-3">
-    <div class="card-header bg-success text-white">
-        <i class="bi bi-people"></i> <?= trans('admin_collab.event_share_participants') ?>
-    </div>
-    <div class="card-body">
-        <div hx-get="/admin/collaboration/events/participants?share_id=<?= (int)$event['collab_share_id'] ?>"
-             hx-trigger="every 30s"
-             hx-swap="innerHTML">
-            <span class="spinner-grow spinner-grow-sm text-success"></span>
-            <span class="text-muted small"><?= trans('admin_collab.loading') ?></span>
-        </div>
-    </div>
-</div>
-<?php endif; ?>
+<?php
+// NOTE: The old "SHARED EVENT INFO" (for shared copies) and
+// "SHARED EVENT PARTICIPANTS" (for originals) sections that lived here were
+// replaced by the unified cross-org collaboration section rendered near the
+// top of the event card (under the title/description). That section uses the
+// $collabShare + $collabParticipants variables prepared by
+// EventController::show() via EventCollabService::getEventShareDetail().
+?>

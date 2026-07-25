@@ -165,6 +165,46 @@ class EventCollabService
     }
 
     /**
+     * List incoming event shares already accepted by this org (with local_event_ref).
+     *
+     * @return array|null Response with 'shares' array, or null on failure.
+     */
+    public function listAcceptedIncomingShares(): ?array
+    {
+        $orgId = $this->orgId();
+        if ($orgId === null) {
+            return null;
+        }
+        return $this->get('/collab/events/accepted/' . $orgId);
+    }
+
+    /**
+     * Get full event share detail (share + participants) for a share.
+     *
+     * Returns {share: {...}, participants: [...]} or null on failure.
+     * Used by the event page to render cross-org participant info.
+     */
+    public function getEventShareDetail(int $shareId): ?array
+    {
+        return $this->get('/collab/events/' . $shareId);
+    }
+
+    /**
+     * Update the local_event_ref on an accepted response (post-create backfill).
+     */
+    public function updateEventShareLocalRef(int $shareId, string $localEventRef): ?array
+    {
+        $orgId = $this->orgId();
+        if ($orgId === null) {
+            return null;
+        }
+        return $this->post('/collab/events/' . $shareId . '/local-ref', [
+            'org_id'          => $orgId,
+            'local_event_ref' => $localEventRef,
+        ]);
+    }
+
+    /**
      * Accept an incoming event share.
      *
      * @return array|null Response with 'event_data' for local event creation

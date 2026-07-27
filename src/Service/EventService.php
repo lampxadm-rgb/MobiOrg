@@ -346,6 +346,14 @@ class EventService
             $this->db->prepare("UPDATE discord_events SET needs_sync = 0 WHERE id = ?")->execute([$eventId]);
         }
 
+        // Collab: push participant count + vehicle list snapshot to the portal
+        // whenever a shared event is (re-)published.  This keeps the
+        // vehicle_list shown to partner orgs in sync after assignment changes
+        // that go through the "Aggiorna" (re-sync) flow.
+        if (!empty($ev['collab_share_id'])) {
+            $this->pushCollabParticipantCount($eventId, (int)$ev['collab_share_id']);
+        }
+
         return $res;
     }
 

@@ -89,6 +89,7 @@ class EventAssignmentController extends Controller
                 );
                 if ($success) {
                     $this->markEventNeedsSync($eventId);
+                    $this->pushCollabParticipantCount($eventId);
                 }
             }
         }
@@ -108,6 +109,7 @@ class EventAssignmentController extends Controller
         if ($userId) {
             $this->eventAssignmentService->removeAssignment($eventId, $userId);
             $this->markEventNeedsSync($eventId);
+            $this->pushCollabParticipantCount($eventId);
         }
 
         $_GET['id'] = $eventId;
@@ -122,6 +124,20 @@ class EventAssignmentController extends Controller
         // Previously this was an empty stub — assignment changes never triggered
         // a needs_sync flag, so the re-sync button did not appear.
         $this->eventService->markEventNeedsSync($eventId);
+    }
+
+    /**
+     * Push the updated participant count + vehicle list to the portal when
+     * the event is a shared cross-org event.  Vehicle assignments change the
+     * vehicle_list snapshot, so the portal/partners must be kept in sync.
+     */
+    private function pushCollabParticipantCount(int $eventId): void
+    {
+        $event = $this->eventService->getEventById($eventId);
+        if ($event === null || empty($event['collab_share_id'])) {
+            return;
+        }
+        $this->eventService->pushCollabParticipantCount($eventId, (int)$event['collab_share_id']);
     }
 
 }

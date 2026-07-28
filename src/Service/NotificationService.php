@@ -96,12 +96,22 @@ class NotificationService {
 
         if (empty($subscriptions)) return;
 
+        // Absolute URL: ensures the notification opens on the correct
+        // org subdomain even if a stale service worker from another origin
+        // delivers the push. config('app.url') = "https://{BASE_DOMAIN}".
+        $baseUrl = rtrim((string) config('app.url', ''), '/');
+        $absoluteUrl = $baseUrl . '/' . ltrim($link, '/');
+
+        // Use the org name (e.g. "Baia Dei Porci") as the push title,
+        // not the slug (app.tag).
+        $pushTitle = config('app.name', 'DSC') ?: 'DSC';
+
         $payload = json_encode([
-            'title' => config('app.tag', 'DSC'),
-            'body' => $message,
-            'url' => $link,
-            'icon' => '/favicon.ico'
-        ]);
+            'title' => $pushTitle,
+            'body'  => $message,
+            'url'   => $absoluteUrl,
+            'icon'  => '/favicon.ico'
+        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 
         foreach ($subscriptions as $sub) {
             $subscription = Subscription::create([

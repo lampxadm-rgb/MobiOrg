@@ -50,7 +50,29 @@ function initializePush(registration) {
     registration.pushManager.getSubscription()
     .then(function(subscription) {
         if (subscription) {
-            updateSubscriptionOnServer(subscription);
+            // Validate the existing subscription against the current VAPID key.
+            // If the applicationServerKey doesn't match (e.g. VAPID rotated, or
+            // a stale subscription migrated from another domain), unsubscribe
+            // the old one and re-subscribe with the correct key.
+            var currentKey = window.VAPID_PUBLIC_KEY;
+            var subKeyRaw = subscription.options && subscription.options.applicationServerKey;
+            var subKeyB64 = subKeyRaw ? uint8ArrayToB64(new Uint8Array(subKeyRaw)) : null;
+            var keyMatches = subKeyB64 && currentKey &&
+                subKeyB64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') ===
+                currentKey.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+            if (keyMatches) {
+                // Keys match — re-save (refresh user_id mapping if user changed)
+                updateSubscriptionOnServer(subscription);
+            } else {
+                console.log("Subscription VAPID key mismatch — unsubscribing and re-subscribing.");
+                subscription.unsubscribe().then(function() {
+                    subscribeUser(registration);
+                }).catch(function() {
+                    // If unsubscribe fails, try subscribing anyway
+                    subscribeUser(registration);
+                });
+            }
         } else {
             console.log("No subscription found. Permission state:", Notification.permission);
             if (Notification.permission === 'granted') {
@@ -60,10 +82,22 @@ function initializePush(registration) {
                  // Show button
                  addSubscribeButton(registration);
             } else {
+                 // Notifications blocked — show a hint so the user knows
+                 // they need to unblock in browser settings.
                  console.log("Notifications blocked.");
+                 addBlockedHint();
             }
         }
     });
+}
+
+// Helper: Uint8Array → base64url string (for VAPID key comparison)
+function uint8ArrayToB64(arr) {
+    var chars = [];
+    for (var i = 0; i < arr.length; i++) {
+        chars.push(String.fromCharCode(arr[i]));
+    }
+    return btoa(chars.join(''));
 }
 
 function addSubscribeButton(registration) {
@@ -96,6 +130,20 @@ function addSubscribeButton(registration) {
     }
 }
 
+function addBlockedHint() {
+    const header = document.querySelector('.notification-header');
+    if (header && !document.getElementById('pushBlockedHint')) {
+        const span = document.createElement('span');
+        span.id = 'pushBlockedHint';
+        span.className = 'text-muted small ms-2';
+        span.style.fontSize = '0.65rem';
+        span.textContent = '🔒 ' + (document.documentElement.lang === 'it'
+            ? 'Notifiche bloccate — sbloccale nelle impostazioni del browser'
+            : 'Notifications blocked — unblock in browser settings');
+        header.appendChild(span);
+    }
+}
+
 function subscribeUser(registration) {
     // If VAPID key is missing or invalid, conversion fails
     let applicationServerKey;
@@ -118,6 +166,8 @@ function subscribeUser(registration) {
     })
     .catch(function(err) {
         console.log('Failed to subscribe the user: ', err);
+        // Show the button so the user can retry manually
+        addSubscribeButton(registration);
     });
 }
 

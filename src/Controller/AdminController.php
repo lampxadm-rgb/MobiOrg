@@ -57,6 +57,25 @@ class AdminController extends Controller
         ]);
     }
 
+    /**
+     * Clear all push subscriptions (useful after domain migration or VAPID
+     * key rotation — stale subscriptions bound to a previous origin/key would
+     * otherwise keep delivering pushes to the wrong service worker).
+     *
+     * POST /admin/notifications/clear-subscriptions
+     */
+    public function clearPushSubscriptions()
+    {
+        $pdo = Database::getInstance()->getConnection();
+        $stmt = $pdo->query("SELECT COUNT(*) FROM push_subscriptions");
+        $count = (int)$stmt->fetchColumn();
+
+        $del = $pdo->exec("TRUNCATE push_subscriptions RESTART IDENTITY CASCADE");
+
+        $this->addFlash('success', trans('admin.notifications.push_cleared', ['count' => $count]));
+        $this->redirect('/admin/logs');
+    }
+
     public function siteTheme() 
     {
         $settings = $this->settingService->getAllBranding();

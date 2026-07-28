@@ -48,6 +48,10 @@ By continuing to browse, you accept the use of these operational cookies.',
       'role_update_failed' => 'Error updating role: :message',
       'role_not_found_after_update' => 'Role not found after update.',
     ],
+    'notifications' =>
+    [
+      'push_cleared' => 'Push subscriptions cleared (:count removed). Users will be re-subscribed on next visit.',
+    ],
   ],
   'app' => 
   [

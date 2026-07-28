@@ -48,6 +48,10 @@ return [
       'role_update_failed' => 'Errore durante l\'aggiornamento del ruolo: :message',
       'role_not_found_after_update' => 'Ruolo non trovato dopo l\'aggiornamento.',
     ],
+    'notifications' =>
+    [
+      'push_cleared' => 'Sottoscrizioni push cancellate (:count rimosse). Gli utenti verranno re-iscritti alla prossima visita.',
+    ],
   ],
   'app' => 
   [

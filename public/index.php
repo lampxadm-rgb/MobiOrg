@@ -191,6 +191,7 @@ $routes = [
     'GET /admin/homepage'         => [\App\Controller\AdminController::class, 'homepageConfig'],
     'POST /admin/homepage/update' => [\App\Controller\AdminController::class, 'updateHomepageConfig'],
     'GET /admin/logs'             => [\App\Controller\AdminController::class, 'logs'],
+    'POST /admin/notifications/clear-subscriptions' => [\App\Controller\AdminController::class, 'clearPushSubscriptions'],
 
     // --- ADMIN: EVENTS ---
     'GET /admin/events'                   => [\App\Controller\AdminEventController::class, 'index'],

@@ -47,6 +47,57 @@ class NotificationService {
         }
     }
 
+    /**
+     * Get all push subscriptions for a user (for the notifications settings page).
+     *
+     * @return array<int, array{id: int, endpoint: string, created_at: string}>
+     */
+    public function getUserSubscriptions(int $userId): array {
+        $stmt = $this->pdo->prepare("
+            SELECT id, endpoint, created_at
+            FROM push_subscriptions
+            WHERE user_id = ?
+            ORDER BY created_at DESC
+        ");
+        $stmt->execute([$userId]);
+        return $stmt->fetchAll(\PDO::FETCH_ASSOC);
+    }
+
+    /**
+     * Delete a single push subscription owned by a specific user.
+     * The user can only delete their own subscriptions (user_id check prevents
+     * deleting another user's subscription by guessing the id).
+     *
+     * @return bool True if a row was deleted, false if not found/owned.
+     */
+    public function deleteUserSubscription(int $userId, int $subscriptionId): bool {
+        $stmt = $this->pdo->prepare("
+            DELETE FROM push_subscriptions
+            WHERE id = ? AND user_id = ?
+        ");
+        $stmt->execute([$subscriptionId, $userId]);
+        return $stmt->rowCount() > 0;
+    }
+
+    /**
+     * Delete all push subscriptions for a user.
+     *
+     * @return int Number of rows deleted.
+     */
+    public function deleteAllUserSubscriptions(int $userId): int {
+        $stmt = $this->pdo->prepare("DELETE FROM push_subscriptions WHERE user_id = ?");
+        $stmt->execute([$userId]);
+        return $stmt->rowCount();
+    }
+
+    /**
+     * Count total push subscriptions across all users (admin stat).
+     */
+    public function countAllSubscriptions(): int {
+        $stmt = $this->pdo->query("SELECT COUNT(*) FROM push_subscriptions");
+        return (int)$stmt->fetchColumn();
+    }
+
     public function getUnreadNotifications(int $userId): array {
         $stmt = $this->pdo->prepare("
             SELECT * FROM notifications 

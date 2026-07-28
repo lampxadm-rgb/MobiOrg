@@ -161,6 +161,28 @@ return [
     'theme_auto' => 'Auto',
     'registered_on' => 'Registrato il',
     'last_login' => 'Last Login:',
+    'notifications' =>
+    [
+      'title' => 'Notifiche',
+      'subtitle' => 'Gestisci le tue sottoscrizioni push.',
+      'push_title' => 'Sottoscrizioni Push',
+      'no_subscriptions' => 'Nessuna sottoscrizione push trovata.',
+      'enable_hint' => 'Apri la campanella delle notifiche nella barra in alto e clicca "Attiva Push" per abilitare le notifiche su questo dispositivo.',
+      'col_device' => 'Dispositivo / Endpoint',
+      'col_created' => 'Creata',
+      'confirm_delete' => 'Rimuovere questa sottoscrizione push?',
+      'confirm_clear_all' => 'Rimuovere TUTTE le tue sottoscrizioni push?',
+      'clear_all_own' => 'Rimuovi tutte le mie sottoscrizioni',
+      'sub_deleted' => 'Sottoscrizione push rimossa.',
+      'subs_cleared' => 'Rimosse :count sottoscrizioni push.',
+      'preferences_title' => 'Preferenze Notifiche',
+      'preferences_future' => 'Le preferenze per tipo di notifica (eventi, banca, collaborazione, ecc.) saranno disponibili in un futuro aggiornamento.',
+      'admin_section' => 'Admin — Tutti gli Utenti',
+      'admin_clear_desc' => 'Rimuove TUTTE le sottoscrizioni push di TUTTI gli utenti. Usa dopo una migrazione di dominio o rotazione delle chiavi VAPID per pulire le sottoscrizioni stale.',
+      'admin_total' => 'Sottoscrizioni totali di tutti gli utenti: :count',
+      'admin_confirm' => 'Rimuovere TUTTE le sottoscrizioni push di TUTTI gli utenti? Operazione irreversibile.',
+      'admin_clear_all' => 'Cancella Tutte le Sottoscrizioni (Tutti gli Utenti)',
+    ],
   ],
   'login' => 
   [

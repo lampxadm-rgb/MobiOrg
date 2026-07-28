@@ -5,6 +5,7 @@ namespace App\Controller;
 use App\Core\Controller;
 use App\Service\AuthService;
 use App\Service\CreditService;
+use App\Service\NotificationService;
 use App\Service\RoleService;
 use App\Service\UserService;
 use App\Enum\SystemRole;
@@ -15,6 +16,7 @@ class ProfileController extends Controller
     private RoleService $roleService;
     private CreditService $creditService;
     private UserService $userService;
+    private NotificationService $notificationService;
 
     public function __construct()
     {
@@ -22,6 +24,7 @@ class ProfileController extends Controller
         $this->roleService = new RoleService();
         $this->creditService = new CreditService();
         $this->userService = new UserService();
+        $this->notificationService = new NotificationService();
     }
 
     public function index()
@@ -181,6 +184,56 @@ class ProfileController extends Controller
         $this->renderPartial('user/credits_widget', [
             'balance' => $balance,
             'pending' => $pending,
+        ]);
+    }
+
+    /**
+     * Notifications settings page (/profile/notifications).
+     *
+     * GET  — renders the page: lists the user's push subscriptions with a
+     *        delete button per row; admins also see a "clear all" button.
+     * POST — handles two actions:
+     *        - action=delete_own    : deletes one of the user's subscriptions
+     *        - action=clear_all_own : deletes all of the user's subscriptions
+     *        Admin "clear all across all users" is handled by
+     *        AdminController::clearPushSubscriptions()
+     *        (POST /admin/notifications/clear-subscriptions).
+     */
+    public function notifications(): void
+    {
+        if (!$this->authService->isAuthenticated()) {
+            $this->redirect('/login');
+        }
+
+        $user = $this->authService->getCurrentUser();
+
+        if ($this->isPost()) {
+            $action = $_POST['action'] ?? '';
+
+            if ($action === 'delete_own') {
+                $subId = (int)($_POST['subscription_id'] ?? 0);
+                if ($subId > 0) {
+                    $this->notificationService->deleteUserSubscription($user->id, $subId);
+                    $this->addFlash('success', trans('profile.notifications.sub_deleted'));
+                }
+            } elseif ($action === 'clear_all_own') {
+                $count = $this->notificationService->deleteAllUserSubscriptions($user->id);
+                $this->addFlash('success', trans('profile.notifications.subs_cleared', ['count' => $count]));
+            }
+
+            $this->redirect('/profile/notifications');
+            return;
+        }
+
+        $subscriptions = $this->notificationService->getUserSubscriptions($user->id);
+        $isAdmin = user_can(SystemRole::ADMIN);
+        $totalAll = $isAdmin ? $this->notificationService->countAllSubscriptions() : 0;
+
+        $this->render('user/notifications', [
+            'pageTitle'      => trans('profile.notifications.title'),
+            'subscriptions'  => $subscriptions,
+            'isAdmin'        => $isAdmin,
+            'totalAll'       => $totalAll,
         ]);
     }
 

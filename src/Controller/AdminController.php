@@ -63,6 +63,10 @@ class AdminController extends Controller
      * otherwise keep delivering pushes to the wrong service worker).
      *
      * POST /admin/notifications/clear-subscriptions
+     *
+     * Uses DELETE FROM (not TRUNCATE) because the per-org container DB user
+     * has only DML privileges (least-privilege model) — TRUNCATE requires
+     * ownership/elevated privileges that the app user does not have.
      */
     public function clearPushSubscriptions()
     {
@@ -70,10 +74,12 @@ class AdminController extends Controller
         $stmt = $pdo->query("SELECT COUNT(*) FROM push_subscriptions");
         $count = (int)$stmt->fetchColumn();
 
-        $del = $pdo->exec("TRUNCATE push_subscriptions RESTART IDENTITY CASCADE");
+        $del = $pdo->exec("DELETE FROM push_subscriptions");
+        // Reset the sequence so new subscriptions start from 1
+        $pdo->exec("SELECT setval('push_subscriptions_id_seq', 1, false)");
 
         $this->addFlash('success', trans('admin.notifications.push_cleared', ['count' => $count]));
-        $this->redirect('/admin/logs');
+        $this->redirect('/profile/notifications');
     }
 
     public function siteTheme() 

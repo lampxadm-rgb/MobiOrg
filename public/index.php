@@ -293,6 +293,8 @@ $routes = [
     'POST /profile/theme'      => [\App\Controller\ProfileController::class, 'updateTheme'],
     'GET /profile/credits'     => [\App\Controller\ProfileController::class, 'credits'],
     'GET /profile/credits-widget' => [\App\Controller\ProfileController::class, 'creditsWidget'],
+    'GET /profile/notifications'  => [\App\Controller\ProfileController::class, 'notifications'],
+    'POST /profile/notifications' => [\App\Controller\ProfileController::class, 'notifications'],
 
     // --- VEHICLES (DI controller) ---
     'GET /vehicles'                 => [\App\Controller\VehicleController::class, 'index'],

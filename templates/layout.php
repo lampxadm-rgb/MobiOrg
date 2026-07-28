@@ -246,6 +246,9 @@
                             </a>
                             <ul class="dropdown-menu dropdown-menu-end">
                                 <li><a class="dropdown-item" href="/profile"><?= trans('layout.profile') ?></a></li>
+                                <li><a class="dropdown-item" href="/profile/notifications"><i class="bi bi-bell me-1"></i> <?= trans('profile.notifications.title') ?></a></li>
+                                <li><a class="dropdown-item" href="/profile/credits"><i class="bi bi-coin me-1"></i> <?= trans('credits.title') ?></a></li>
+                                <li><hr class="dropdown-divider"></li>
                                 <li><a class="dropdown-item" href="/logout"><?= trans('general.logout') ?></a></li>
                             </ul>
                         </li>

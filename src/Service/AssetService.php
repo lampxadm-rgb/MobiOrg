@@ -1548,18 +1548,25 @@ class AssetService
             // Get the ID of the just-inserted EVENT_USE log
             $logId = (int)$this->db->lastInsertId();
 
-            // Award event-use credits (PENDING) if the setting is configured
-            $eventAssetCreditValue = $this->creditService->getEventAssetCreditValue();
-            if ($eventAssetCreditValue > 0 && !$this->creditService->hasEventUseCreditForLog($logId)) {
-                $creditAmount = round($eventAssetCreditValue * $quantity, 2);
-                if ($creditAmount > 0) {
-                    $this->creditService->addEventUseCredit(
-                        $userId,
-                        $logId,
-                        $creditAmount,
-                        trans('credits.event_use_note', ['quantity' => $quantity]),
-                        $operationId
-                    );
+            // Award event-use credits (PENDING) if the setting is configured.
+            // Per project rule: event-use credits are awarded ONLY for events whose
+            // category is NOT a UNIT_ROLE (personal/unit) category — mirroring
+            // CreditService::calculateTotalEventCredits() which skips unit-role
+            // categories. Personal/unit events never receive EVENT_USE_CREDIT rows.
+            $isUnitRoleEvent = $this->isLinkedEventUnitRoleCategory($operationId, $eventId);
+            if (!$isUnitRoleEvent) {
+                $eventAssetCreditValue = $this->creditService->getEventAssetCreditValue();
+                if ($eventAssetCreditValue > 0 && !$this->creditService->hasEventUseCreditForLog($logId)) {
+                    $creditAmount = round($eventAssetCreditValue * $quantity, 2);
+                    if ($creditAmount > 0) {
+                        $this->creditService->addEventUseCredit(
+                            $userId,
+                            $logId,
+                            $creditAmount,
+                            trans('credits.event_use_note', ['quantity' => $quantity]),
+                            $operationId
+                        );
+                    }
                 }
             }
 
@@ -1581,6 +1588,56 @@ class AssetService
             }
             throw $e;
         }
+    }
+
+    /**
+     * Determine whether the event linked to an EVENT operation is a UNIT_ROLE
+     * (personal/unit) category event.
+     *
+     * Mirrors CreditService::calculateTotalEventCredits(): that method skips
+     * categories whose `roles` JSON contains the `unit_role` sentinel when
+     * computing dynamic event credits. To keep the two credit sources
+     * consistent, event-use credits (EVENT_USE_CREDIT) are also skipped for
+     * unit-role category events — personal/unit events never generate credit
+     * rows of any kind.
+     *
+     * Resolution order:
+     *  1. If $eventId is provided, use it directly.
+     *  2. Otherwise, resolve the linked event via EventService::getEventIdByOperationId().
+     *  3. Fetch the event row (EventService::getEventById) and read its `category` id.
+     *  4. Delegate to EventCategoryService::isUnitRoleCategory().
+     *
+     * If no event can be resolved (no $eventId and the operation is not linked
+     * to an event, or the event/category no longer exists), returns false —
+     * i.e. keep the current behavior (award credits). The exclusion is strictly
+     * about confirming a linked event is a unit-role event, not about requiring
+     * an event link for an EVENT operation.
+     *
+     * @param int      $operationId
+     * @param int|null $eventId
+     * @return bool  True when the linked event's category is a unit-role category.
+     */
+    private function isLinkedEventUnitRoleCategory(int $operationId, ?int $eventId): bool
+    {
+        $resolvedEventId = $eventId;
+        if ($resolvedEventId === null || $resolvedEventId <= 0) {
+            $resolvedEventId = $this->getEventService()->getEventIdByOperationId($operationId);
+        }
+        if ($resolvedEventId === null || $resolvedEventId <= 0) {
+            return false;
+        }
+
+        $event = $this->getEventService()->getEventById($resolvedEventId);
+        if (!$event) {
+            return false;
+        }
+
+        $categoryId = isset($event['category']) ? (int)$event['category'] : 0;
+        if ($categoryId <= 0) {
+            return false;
+        }
+
+        return (new \App\Service\EventCategoryService())->isUnitRoleCategory($categoryId);
     }
 
     /**

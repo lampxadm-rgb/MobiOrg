@@ -523,7 +523,7 @@ class AssetController extends Controller
                 ? '/assets/' . $asset->role_context . '/history'
                 : '/assets/history';
             $defaultReturn = $historyBase . '?id=' . $assetId;
-            $resolvedReturn = $this->resolveReturnPath($defaultReturn);
+            $resolvedReturn = $this->resolveReturnPath($defaultReturn, 'return_path', '/assets');
             // Ensure the return path always carries the asset id when it
             // points to a history page. The submitted return_path may have
             // been captured without the query string (older modals), which
@@ -577,7 +577,7 @@ class AssetController extends Controller
                     ? '/assets/' . $roleCtxForRedirect . '/history'
                     : '/assets/history';
                 $defaultReturn = $historyBase . '?id=' . $assetId;
-                $resolvedReturn = $this->resolveReturnPath($defaultReturn);
+                $resolvedReturn = $this->resolveReturnPath($defaultReturn, 'return_path', '/assets');
                 if (preg_match('#^/assets(?:/[a-z]+)?/history$#', parse_url($resolvedReturn, PHP_URL_PATH) ?: '') && !str_contains($resolvedReturn, 'id=')) {
                     $resolvedReturn .= (str_contains($resolvedReturn, '?') ? '&' : '?') . 'id=' . $assetId;
                 }
@@ -805,7 +805,7 @@ class AssetController extends Controller
             } catch (\Exception $e) {
                 $this->addFlash('danger', trans('assets.errors.donation_failed', ['message' => $e->getMessage()]));
             }
-            return $this->redirect($this->resolveReturnPath('/assets/history?id=' . $assetId));
+            return $this->redirect($this->resolveReturnPath('/assets/history?id=' . $assetId, 'return_path', '/assets'));
         }
 
         $asset = $this->populateAssetReferences([$asset])[0];
@@ -859,7 +859,7 @@ class AssetController extends Controller
                 $this->addFlash('success', trans('assets.messages.event_use_submitted'));
                 // Redirect to the operation detail page preserving the asset path context
                 // (e.g. /assets/operation?id=X or /assets/banker/operation?id=X)
-                $returnPath = $this->resolveReturnPath('/assets/history?id=' . $assetId);
+                $returnPath = $this->resolveReturnPath('/assets/history?id=' . $assetId, 'return_path', '/assets');
                 $opPath = '/assets/operation';
                 if (preg_match('#^/assets/([a-z]+)/#i', $returnPath, $m)) {
                     $opPath = '/assets/' . $m[1] . '/operation';
@@ -868,7 +868,7 @@ class AssetController extends Controller
                 return;
             } catch (\Exception $e) {
                 $this->addFlash('danger', trans('assets.errors.event_use_failed', ['message' => $e->getMessage()]));
-                $this->redirect($this->resolveReturnPath('/assets/history?id=' . $assetId));
+                $this->redirect($this->resolveReturnPath('/assets/history?id=' . $assetId, 'return_path', '/assets'));
                 return;
             }
         }

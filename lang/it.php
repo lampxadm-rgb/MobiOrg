@@ -615,6 +615,7 @@ return [
     'minutes' => 'Minuti',
     'net_amount' => 'Importo Netto',
     'transfer_tax' => 'Tassa Trasferimento',
+    'org_tax_transfer' => 'Tassa org al banker',
     'remainder' => 'Resto',
     'event_payment_created' => 'Pagamento evento creato con successo',
     'salary_payment_created' => 'Pagamento stipendi creato con successo',

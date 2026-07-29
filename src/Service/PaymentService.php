@@ -21,6 +21,7 @@ class PaymentService
     private EventCategoryService $eventCategoryService;
     private SystemSettingService $systemSettingService;
     private RoleService $roleService;
+    private UserService $userService;
 
     public function __construct(
         ?OperationService $operationService = null,
@@ -28,7 +29,8 @@ class PaymentService
         ?EventService $eventService = null,
         ?EventCategoryService $eventCategoryService = null,
         ?SystemSettingService $systemSettingService = null,
-        ?RoleService $roleService = null
+        ?RoleService $roleService = null,
+        ?UserService $userService = null
     ) {
         $this->pdo = Database::getInstance()->getConnection();
         $this->operationService = $operationService ?? new OperationService();
@@ -37,6 +39,7 @@ class PaymentService
         $this->eventCategoryService = $eventCategoryService ?? new EventCategoryService();
         $this->systemSettingService = $systemSettingService ?? new SystemSettingService();
         $this->roleService = $roleService ?? new RoleService();
+        $this->userService = $userService ?? new UserService();
     }
 
     /**
@@ -127,8 +130,34 @@ class PaymentService
         $orgTax = (int)floor($operationTotal * $orgTaxRate / 100);
         $distributable = $operationTotal - $orgTax;
 
+        // Resolve manager role (same as createEventPaymentOperation)
+        $managerRole = $operation->manager_role ?? null;
+        $resolvedManagerRole = $managerRole
+            ? (SystemRole::tryFrom($managerRole) ?? SystemRole::BANKER)
+            : SystemRole::UNIT_ROLE;
+
         // 12. Get manager user ID for tax exemption (self-transfers don't incur transfer tax)
         $managerUserId = $operation->manager_user_id ?? null;
+
+        // Check if manager user has BANKER system role (even though their manager_role for
+        // this operation may be a different role). If so, the org tax can be auto-completed
+        // with the gross amount and no transfer fee — the manager IS a banker, so no in-game
+        // transfer is needed (same user, different role context). Mirrors the
+        // createUserIncome() $autoApproveBanker pattern and createEventPaymentOperation()'s
+        // tier-2 logic so the preview matches the created transactions exactly.
+        $managerUser = $managerUserId ? $this->userService->find((int)$managerUserId) : null;
+        $isManagerBanker = $managerUser
+            && $this->roleService->hasSystemRole($managerUser->getRolesArray(), SystemRole::BANKER);
+
+        // Org tax: gross when the manager role is BANKER or the manager user is a banker
+        // (no in-game transfer needed); net (with transfer fee deducted) when the manager
+        // is not a banker.
+        $orgTaxFee = 0;
+        $netOrgTax = $orgTax;
+        if ($resolvedManagerRole !== SystemRole::BANKER && !$isManagerBanker && $orgTax > 0) {
+            $orgTaxFee = (int)floor($orgTax * $transferTaxRate);
+            $netOrgTax = $orgTax - $orgTaxFee;
+        }
 
         // 13. Distribute based on mode
         //     The distributable pool must cover BOTH net payouts AND transfer taxes, so that
@@ -243,6 +272,8 @@ class PaymentService
             'operation_total' => $operationTotal,
             'org_tax_rate' => $orgTaxRate,
             'org_tax' => $orgTax,
+            'org_tax_fee' => $orgTaxFee,
+            'net_org_tax' => $netOrgTax,
             'distributable' => $distributable,
             'calculation_mode' => $calculationMode,
             'tax_rate' => $transferTaxRate,
@@ -460,6 +491,15 @@ class PaymentService
                 $transferTax = (int)($distribution['tax'] ?? 0);
                 $outgoingAmount = $payoutAmount + $transferTax;
 
+                // Skip zero-amount distributions: no point creating transactions that transfer nothing.
+                // The preview (calculateEventPayment) still shows these rows for transparency, but
+                // the actual payment operation should only contain transactions that move money.
+                // When payoutAmount is 0, transferTax is also 0 (tax = floor(amount * rate)), so
+                // outgoingAmount is 0 too — the guard safely skips both sides of the pair.
+                if ($payoutAmount <= 0) {
+                    continue;
+                }
+
                 // Incoming: money arrives to the recipient's personal account
                 $this->transactionService->createTransaction(
                     $userId,
@@ -495,33 +535,89 @@ class PaymentService
             //    (if manager is BANKER, org tax stays in the same account — no transfer needed)
             $orgTax = $calculation['org_tax'] ?? 0;
             if ($orgTax > 0 && $resolvedRole !== SystemRole::BANKER) {
-                // Incoming: money arrives to BANKER role account (withholding/tax)
-                $this->transactionService->createTransaction(
-                    $userId,
-                    TransactionType::EVENT_WITHHOLDING,
-                    $orgTax,
-                    '+',
-                    trans('operations.org_tax_note'),
-                    TransactionStatus::PENDING,
-                    null,
-                    SystemRole::BANKER,
-                    $transactionRole,
-                    $newOperationId
-                );
+                // Check if the manager user has the BANKER system role (even though their
+                // manager_role for this operation is a different role). If so, the org tax
+                // can be auto-completed with the gross amount and no transfer fee — the
+                // manager IS a banker, so no in-game transfer is needed (same user, different
+                // role context). Mirrors the createUserIncome() $autoApproveBanker pattern.
+                $managerUser = $managerUserId ? $this->userService->find((int)$managerUserId) : null;
+                $isManagerBanker = $managerUser
+                    && $this->roleService->hasSystemRole($managerUser->getRolesArray(), SystemRole::BANKER);
 
-                // Outgoing: money leaves the manager's role/personal account
-                $this->transactionService->createTransaction(
-                    $userId,
-                    TransactionType::EVENT_PAYOUT,
-                    $orgTax,
-                    '-',
-                    trans('operations.org_tax_note'),
-                    TransactionStatus::PENDING,
-                    $managerUserId,
-                    $transactionRole,
-                    $transactionRole,
-                    $newOperationId
-                );
+                if ($isManagerBanker) {
+                    // Tier 2: Manager user is a banker — auto-complete with gross, no fee.
+                    // The incoming target is the manager (who is a banker) rather than null,
+                    // because the org tax already lives in their banker account. Both sides use
+                    // the gross orgTax and are marked COMPLETED (no banker confirmation needed).
+                    // The operation itself stays PENDING — it has user payout transactions that
+                    // still need confirmation. confirmPayout() step 7 only auto-completes the
+                    // operation when ALL transactions are COMPLETED; this auto-completed org tax
+                    // pair counts as done, the user payouts remain PENDING until confirmed.
+                    $this->transactionService->createTransaction(
+                        $userId,
+                        TransactionType::EVENT_WITHHOLDING,
+                        $orgTax,
+                        '+',
+                        trans('operations.org_tax_note'),
+                        TransactionStatus::COMPLETED,
+                        $managerUserId,        // target = the manager (who is a banker)
+                        SystemRole::BANKER,
+                        $transactionRole,
+                        $newOperationId
+                    );
+                    $this->transactionService->createTransaction(
+                        $userId,
+                        TransactionType::EVENT_PAYOUT,
+                        $orgTax,
+                        '-',
+                        trans('operations.org_tax_note'),
+                        TransactionStatus::COMPLETED,
+                        $managerUserId,
+                        $transactionRole,
+                        $transactionRole,
+                        $newOperationId
+                    );
+                } else {
+                    // Tier 3: Manager is NOT a banker — deduct transfer fee, PENDING.
+                    // Both sides use the net amount so the initiator sees the exact amount to
+                    // transfer in-game. The fee is the in-game UEC transfer cost, lost in transit.
+                    //
+                    // Accounting: calculateEventPayment() deducted the full gross orgTax from
+                    // the distributable pool. Here only netOrgTax is transferred to the banker.
+                    // The difference (fee) evaporates as the in-game transfer cost. The books
+                    // balance: distributable + netOrgTax + fee
+                    //   = (operationTotal - orgTax) + (orgTax - fee) + fee = operationTotal
+                    $fee = (int)floor($orgTax * $transferTaxRate);
+                    $netOrgTax = $orgTax - $fee;
+
+                    // Incoming: money arrives to BANKER role account (withholding/tax, net of fee)
+                    $this->transactionService->createTransaction(
+                        $userId,
+                        TransactionType::EVENT_WITHHOLDING,
+                        $netOrgTax,
+                        '+',
+                        trans('operations.org_tax_note'),
+                        TransactionStatus::PENDING,
+                        null,
+                        SystemRole::BANKER,
+                        $transactionRole,
+                        $newOperationId
+                    );
+
+                    // Outgoing: money leaves the manager's role/personal account (net to transfer)
+                    $this->transactionService->createTransaction(
+                        $userId,
+                        TransactionType::EVENT_PAYOUT,
+                        $netOrgTax,
+                        '-',
+                        trans('operations.org_tax_note'),
+                        TransactionStatus::PENDING,
+                        $managerUserId,
+                        $transactionRole,
+                        $transactionRole,
+                        $newOperationId
+                    );
+                }
             }
 
             // 4. Mark source events as paid
@@ -606,6 +702,13 @@ class PaymentService
                 $isSelf = (int)$eligibleUser['user_id'] === $userId;
                 $transferTax = $isSelf ? 0 : (int)floor($payoutAmount * $transferTaxRate);
                 $outgoingAmount = $payoutAmount + $transferTax;
+
+                // Skip zero-amount distributions: no point creating transactions that transfer nothing.
+                // The preview (calculateSalaryPayment) still shows these rows for transparency, but
+                // the actual payment operation should only contain transactions that move money.
+                if ($payoutAmount <= 0) {
+                    continue;
+                }
 
                 // Incoming: money arrives to the recipient's personal account
                 $this->transactionService->createTransaction(

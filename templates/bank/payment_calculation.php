@@ -84,6 +84,13 @@ $hasAnyPending = $hasPendingTransactions || $hasPendingAssetLogs;
                             <td colspan="2"><?= trans('operations.distributable') ?></td>
                             <td colspan="2"><?= number_format($calculation['total_outgoing'] ?? $calculation['distributable'], 0, ',', '.') ?> aUEC</td>
                         </tr>
+                        <?php if (($calculation['org_tax_fee'] ?? 0) > 0): ?>
+                        <tr>
+                            <td colspan="2"><?= trans('operations.org_tax_transfer') ?></td>
+                            <td class="text-success"><?= number_format($calculation['net_org_tax'], 0, ',', '.') ?> aUEC</td>
+                            <td class="text-danger"><?= number_format($calculation['org_tax_fee'], 0, ',', '.') ?> aUEC</td>
+                        </tr>
+                        <?php endif; ?>
                         <?php if ($calculation['remainder'] > 0): ?>
                         <tr>
                             <td colspan="2"><?= trans('operations.remainder') ?> (→ manager)</td>

@@ -352,8 +352,9 @@ $routes = [
     'POST /bank/transfer'                 => [\App\Controller\BankController::class, 'transferFunds'],
     'GET /bank/calculate-event-payment'  => [\App\Controller\BankController::class, 'calculateEventPayment'],
     'POST /bank/create-event-payment'     => [\App\Controller\BankController::class, 'createEventPayment'],
-    'GET /bank/banker/salary-payment'     => [\App\Controller\BankController::class, 'salaryPayment'],
-    'POST /bank/banker/salary-payment/create' => [\App\Controller\BankController::class, 'createSalaryPayment'],
+    'GET /bank/banker/salary-payment'          => [\App\Controller\BankController::class, 'salaryPayment'],
+    'GET /bank/banker/salary-payment/preview'  => [\App\Controller\BankController::class, 'calculateSalaryPaymentPreview'],
+    'POST /bank/banker/salary-payment/create'  => [\App\Controller\BankController::class, 'createSalaryPayment'],
     'GET /bank/operation'                 => [\App\Controller\BankController::class, 'operation'],
 
     // --- OPERATIONS ---

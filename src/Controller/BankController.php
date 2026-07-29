@@ -984,6 +984,70 @@ class BankController extends Controller
     }
 
     /**
+     * GET /bank/banker/salary-payment/preview  (HTMX partial)
+     * Calculates the salary distribution and renders a preview partial.
+     * Supports an "exclude" query parameter (comma-separated user IDs) so the banker
+     * can remove users from the list and recalculate the distribution.
+     */
+    public function calculateSalaryPaymentPreview()
+    {
+        if (!$this->authService->isAuthenticated()) {
+            return $this->redirect('/');
+        }
+        $this->requireRoleOrFlash(SystemRole::BANKER, '/bank', trans('bank.errors.unauthorized'));
+
+        $amount = (float)($_GET['amount'] ?? 0);
+        if ($amount <= 0) {
+            // No valid amount yet — render an empty hint partial
+            $this->renderPartial('bank/salary_payment_preview', [
+                'calculation' => null,
+                'excludeIds' => [],
+                'excludeString' => '',
+            ]);
+            return;
+        }
+
+        $user = $this->authService->getCurrentUser();
+        $bankerBalance = $this->transactionService->getUserRoleFunds($user->getId(), SystemRole::BANKER);
+
+        // Parse excluded user IDs from query string (comma-separated)
+        $excludeRaw = (string)($_GET['exclude'] ?? '');
+        $excludeIds = [];
+        if ($excludeRaw !== '') {
+            foreach (explode(',', $excludeRaw) as $exId) {
+                $exId = (int)trim($exId);
+                if ($exId > 0) {
+                    $excludeIds[$exId] = $exId;
+                }
+            }
+        }
+
+        $paymentService = new PaymentService();
+        $calculation = $paymentService->calculateSalaryPayment($amount, (int)$user->getId(), array_values($excludeIds));
+
+        if (isset($calculation['error'])) {
+            // Render the partial with the error so it shows inside the preview area
+            $this->renderPartial('bank/salary_payment_preview', [
+                'calculation' => $calculation, // contains ['error' => ...]
+                'excludeIds' => array_values($excludeIds),
+                'excludeString' => implode(',', array_keys($excludeIds)),
+            ]);
+            return;
+        }
+
+        // Check if the amount exceeds the banker balance
+        $insufficientBalance = ($calculation['total_amount'] > $bankerBalance);
+
+        $this->renderPartial('bank/salary_payment_preview', [
+            'calculation' => $calculation,
+            'excludeIds' => array_values($excludeIds),
+            'excludeString' => implode(',', array_keys($excludeIds)),
+            'bankerBalance' => $bankerBalance,
+            'insufficientBalance' => $insufficientBalance,
+        ]);
+    }
+
+    /**
      * POST /bank/banker/salary-payment/create
      * Creates a SALARY_PAYMENT operation.
      */
@@ -1017,7 +1081,20 @@ class BankController extends Controller
         }
 
         $paymentService = new PaymentService();
-        $calculation = $paymentService->calculateSalaryPayment($amount, (int)$user->getId());
+
+        // Parse excluded user IDs (users removed by the banker during preview)
+        $excludeRaw = (string)($_POST['exclude'] ?? '');
+        $excludedUserIds = [];
+        if ($excludeRaw !== '') {
+            foreach (explode(',', $excludeRaw) as $exId) {
+                $exId = (int)trim($exId);
+                if ($exId > 0) {
+                    $excludedUserIds[$exId] = $exId;
+                }
+            }
+        }
+
+        $calculation = $paymentService->calculateSalaryPayment($amount, (int)$user->getId(), array_values($excludedUserIds));
 
         if (isset($calculation['error'])) {
             $errorKey = match ($calculation['error']) {

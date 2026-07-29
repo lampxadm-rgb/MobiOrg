@@ -267,14 +267,21 @@ class PaymentService
      *
      * @param float $amount Manual total amount to distribute
      * @param int|null $userId The banker creating the payment (for tax exemption check)
+     * @param array $excludedUserIds User IDs to exclude from the distribution (removed by the banker during preview)
      * @return array Distribution result or error
      */
-    public function calculateSalaryPayment(float $amount, ?int $userId = null): array
+    public function calculateSalaryPayment(float $amount, ?int $userId = null, array $excludedUserIds = []): array
     {
         $totalAmount = (int)floor($amount);
 
         if ($totalAmount <= 0) {
             return ['error' => trans('payment.errors.zero_amount')];
+        }
+
+        // Normalize excluded user IDs to a set of integers
+        $excludedSet = [];
+        foreach ($excludedUserIds as $exId) {
+            $excludedSet[(int)$exId] = true;
         }
 
         // 1. Get salary-eligible roles
@@ -306,12 +313,20 @@ class PaymentService
             }
         }
 
-        // 3. If no eligible users, return error
+        // 3. Remove excluded users (banker removed them during preview)
+        if (!empty($excludedSet)) {
+            $eligibleUsers = array_values(array_filter(
+                $eligibleUsers,
+                fn($eu) => !isset($excludedSet[(int)$eu['user_id']])
+            ));
+        }
+
+        // 4. If no eligible users, return error
         if (empty($eligibleUsers)) {
             return ['error' => trans('payment.errors.no_eligible_users')];
         }
 
-        // 4. Calculate distribution
+        // 5. Calculate distribution
         // When the banker (userId) is also an eligible recipient, their share is
         // tax-exempt because no in-game transfer is needed (money stays in same account).
         $transferTaxRate = $this->systemSettingService->getTaxPercentage() / 100;

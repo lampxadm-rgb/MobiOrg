@@ -516,6 +516,16 @@ return [
     'salary_eligible_users' => 'Utenti Eligibili',
     'salary_per_user' => 'Per Utente',
     'salary_balance' => 'Saldo Disponibile',
+    'salary_preview_hint' => 'Inserisci l\'importo sopra per visualizzare l\'anteprima della distribuzione.',
+    'salary_preview_title' => 'Anteprima Distribuzione',
+    'salary_remove_user' => 'Rimuovi dalla distribuzione',
+    'salary_reset' => 'Ripristina (mostra tutti gli utenti)',
+    'salary_excluded_count' => '{n} utente/i escluso/i',
+    'salary_remainder_help' => 'in banca',
+    'salary_outgoing' => 'Uscita',
+    'salary_actions' => 'Azioni',
+    'salary_no_users' => 'Nessun utente nella distribuzione. Rimuovi meno utenti o ripristina.',
+    'salary_self' => 'Tu',
     'messages' => 
     [
       'event_movement_success' => 'Movimento evento registrato con successo.',

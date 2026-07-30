@@ -30,6 +30,7 @@ $isAssetOp = $permissions['is_asset_op'] ?? false;
 $canManageAsTargetBanker = $permissions['can_manage_as_target_banker'] ?? false;
 $canDeleteAsTargetBanker = $permissions['can_delete_as_target_banker'] ?? false;
 $canChangeManager = $permissions['can_change_manager'] ?? false;
+$canCompleteEvent = $permissions['can_complete_event'] ?? false;
 $isEventPaymentOp = ($operation->type ?? '') === \App\Enum\OperationType::EVENT_PAYMENT->value;
 $isSalaryPaymentOp = ($operation->type ?? '') === \App\Enum\OperationType::SALARY_PAYMENT->value;
 $managerRole = strtoupper($permissions['manager_role'] ?? 'PERSONAL');
@@ -87,6 +88,13 @@ $showPaymentButton = $canManage && (
     || $viewContext === $managerRoleLower
 );
 
+// Complete-event button visibility: same view-context matching as payment button,
+// but gated by can_complete_event (which already checks can_manage + no pending movements + no pending payment op)
+$showCompleteButton = $canCompleteEvent && (
+    ($viewContext === null && $isPersonalManaged)
+    || $viewContext === $managerRoleLower
+);
+
 // Check if a payment operation already exists for this EVENT operation
 // Fetched for ALL users with access, so anyone can see the "view payment" button if it exists
 $existingPaymentOperationId = null;
@@ -129,6 +137,14 @@ if ($isEventOp && $hasCompletedTransactions) {
         <div id="payment-calculation" class="mt-3">
             <div class="spinner-grow spinner-grow-sm text-primary d-none" role="status"></div>
         </div>
+    </div>
+    <?php endif; ?>
+    
+    <?php if ($isEventOp && $showCompleteButton): ?>
+    <div class="mb-4">
+        <button type="button" class="btn btn-success" data-bs-toggle="modal" data-bs-target="#completeEventModal">
+            <i class="bi bi-check-circle me-1"></i> <?= trans('operations.complete_event') ?>
+        </button>
     </div>
     <?php endif; ?>
     

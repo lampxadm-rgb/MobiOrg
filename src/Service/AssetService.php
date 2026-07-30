@@ -1581,10 +1581,18 @@ class AssetService
             }
 
             // Auto-approve: if the requesting user is also the operation manager,
-            // confirm the asset use immediately (same pattern as bank transaction auto-approval)
+            // confirm the asset use immediately (same pattern as bank transaction auto-approval).
+            // For org EVENT operations (manager_role='banker', manager_user_id=NULL), a BANKER
+            // acting on the operation is treated as the manager and claims the role — mirroring
+            // the bank-side createEventMovement auto-confirm logic. Personal/unit events keep
+            // the strict manager_user_id === userId check.
             $op = $operationService->getOperationById($operationId);
             $managerUserId = $op ? (int)($op->manager_user_id ?? 0) : 0;
-            if ($managerUserId === $userId) {
+            $managerRole = $op ? (string)($op->manager_role ?? '') : '';
+            $isUnclaimedBankerOp = ($managerRole === SystemRole::BANKER->value && $managerUserId === 0);
+            $isManager = ($managerUserId === $userId)
+                || ($isUnclaimedBankerOp && user_can(SystemRole::BANKER));
+            if ($isManager) {
                 $this->confirmEventAssetUse($operationId, $userId, $logId);
             }
 
@@ -1703,6 +1711,11 @@ class AssetService
 
             // Confirm the PENDING EVENT_USE_CREDIT row for this asset log
             $this->confirmPendingEventUseCredit($assetLogId);
+
+            // Persist manager_user_id for org EVENT operations if not already
+            // assigned — the first banker to confirm an asset use claims the
+            // manager role (mirrors the bank-side transaction approval flow).
+            $this->getOperationService()->assignManagerIfEmpty($operationId, $managerId);
 
             if ($ownTxn) {
                 $this->db->commit();

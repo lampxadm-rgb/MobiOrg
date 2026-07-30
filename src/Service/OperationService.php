@@ -1244,10 +1244,11 @@ class OperationService
 
                     // Persist manager_user_id for bank operations if not already assigned
                     // (manager_role is already set at creation time)
-                    $op = $this->getOperationById($operationId);
-                    if ($op && empty($op->manager_user_id)) {
-                        $this->updateOperationManagerInDb($operationId, $op->manager_role, $targetUserId);
-                    }
+                    $this->assignManagerIfEmpty($operationId, $targetUserId);
+                } elseif ($isEventTransaction) {
+                    // EVENT transactions keep the operation in PENDING state for banker review,
+                    // but the first banker to approve a movement claims the manager role.
+                    $this->assignManagerIfEmpty($operationId, $targetUserId);
                 }
             }
 
@@ -1615,10 +1616,7 @@ class OperationService
 
             // Persist manager_user_id for EVENT operations if not already assigned
             // (manager_role is already set at creation time)
-            $op = $this->getOperationById($operationId);
-            if ($op && empty($op->manager_user_id)) {
-                $this->updateOperationManagerInDb($operationId, $op->manager_role, $targetUserId);
-            }
+            $this->assignManagerIfEmpty($operationId, $targetUserId);
 
             $this->pdo->commit();
         } catch (\Throwable $e) {
@@ -2100,6 +2098,21 @@ class OperationService
     }
 
     /**
+     * Assign the given user as the operation manager if no manager_user_id is
+     * already set (i.e. the operation is unclaimed — typical for org EVENT
+     * operations created with manager_role='banker' and manager_user_id=NULL).
+     *
+     * The first banker to approve/confirm a movement on the operation claims
+     * the manager role. Subsequent calls are no-ops once manager_user_id is set.
+     */
+    public function assignManagerIfEmpty(int $operationId, int $userId): void {
+        $op = $this->getOperationById($operationId);
+        if ($op && empty($op->manager_user_id)) {
+            $this->updateOperationManagerInDb($operationId, $op->manager_role, $userId);
+        }
+    }
+
+    /**
      * Check whether an operation has any completed/finalized movements.
      *
      * A "completed movement" is either:
@@ -2161,6 +2174,217 @@ class OperationService
         }
 
         return false;
+    }
+
+    /**
+     * Check whether an operation has any PENDING movements across all three
+     * movement tables (bank_transactions, asset_logs, user_credits).
+     *
+     * A "pending movement" is a row whose status is 'PENDING' — meaning it
+     * still awaits an action (approval, confirmation, denial, etc.).
+     *
+     * @param int $operationId The operation to inspect.
+     * @return bool True if at least one PENDING movement exists.
+     */
+    public function hasPendingMovements(int $operationId): bool
+    {
+        // 1. bank_transactions — PENDING status
+        $stmtTx = $this->pdo->prepare(
+            "SELECT 1 FROM bank_transactions
+             WHERE operation_id = :op AND status = :pending
+             LIMIT 1"
+        );
+        $stmtTx->execute([
+            ':op'      => $operationId,
+            ':pending' => TransactionStatus::PENDING->value,
+        ]);
+        if ((bool)$stmtTx->fetchColumn()) {
+            return true;
+        }
+
+        // 2. asset_logs — PENDING status (intermediate workflow state)
+        $stmtAl = $this->pdo->prepare(
+            "SELECT 1 FROM asset_logs
+             WHERE operation_id = :op AND status = :pending
+             LIMIT 1"
+        );
+        $stmtAl->execute([
+            ':op'      => $operationId,
+            ':pending' => \App\Enum\AssetStatus::PENDING->value,
+        ]);
+        if ((bool)$stmtAl->fetchColumn()) {
+            return true;
+        }
+
+        // 3. user_credits — PENDING status
+        $stmtUc = $this->pdo->prepare(
+            "SELECT 1 FROM user_credits
+             WHERE operation_id = :op AND status = :pending
+             LIMIT 1"
+        );
+        $stmtUc->execute([
+            ':op'      => $operationId,
+            ':pending' => \App\Enum\CreditStatus::PENDING->value,
+        ]);
+        if ((bool)$stmtUc->fetchColumn()) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Check whether a PENDING EVENT_PAYMENT (or SALARY_PAYMENT) operation
+     * exists for the given source EVENT operation.
+     *
+     * If a payment operation is still PENDING, the source EVENT operation
+     * cannot be manually completed — the user must first confirm all payouts
+     * (which auto-completes both) or delete the payment operation.
+     *
+     * @param int $sourceOperationId The source EVENT operation id.
+     * @return bool True if a PENDING payment operation exists.
+     */
+    public function hasPendingEventPayment(int $sourceOperationId): bool
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT 1 FROM operations
+             WHERE source_operation_id = :src
+               AND type IN (:event_payment, :salary_payment)
+               AND status = :pending
+             LIMIT 1"
+        );
+        $stmt->execute([
+            ':src'           => $sourceOperationId,
+            ':event_payment' => OperationType::EVENT_PAYMENT->value,
+            ':salary_payment'=> OperationType::SALARY_PAYMENT->value,
+            ':pending'       => OperationStatus::PENDING->value,
+        ]);
+        return (bool)$stmt->fetchColumn();
+    }
+
+    /**
+     * Check whether an EVENT operation has completed/confirmed bank transactions
+     * (aUEC movements) that still need to be distributed via an EVENT_PAYMENT.
+     *
+     * If completed aUEC movements exist, the operation should NOT be manually
+     * completed — the user must first generate the EVENT_PAYMENT (via
+     * "Calculate Payments") and confirm all payouts, which auto-completes both
+     * the EVENT_PAYMENT and the source EVENT operation.
+     *
+     * This blocks the manual complete button when there is money to distribute,
+     * preventing the manager from skipping the payment workflow.
+     *
+     * @param int $operationId The operation to inspect.
+     * @return bool True if there are completed/confirmed bank transactions.
+     */
+    public function hasDistributableAuecMovements(int $operationId): bool
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT 1 FROM bank_transactions
+             WHERE operation_id = :op
+               AND status IN (:completed, :confirmed)
+             LIMIT 1"
+        );
+        $stmt->execute([
+            ':op'        => $operationId,
+            ':completed' => TransactionStatus::COMPLETED->value,
+            ':confirmed' => TransactionStatus::CONFIRMED->value,
+        ]);
+        return (bool)$stmt->fetchColumn();
+    }
+
+    /**
+     * Check whether an EVENT operation can be manually completed.
+     *
+     * Conditions:
+     *  - The operation exists and is type EVENT with status PENDING.
+     *  - There are NO pending movements (all movements are in a terminal state).
+     *  - There is NO PENDING EVENT_PAYMENT/SALARY_PAYMENT linked to it.
+     *
+     * @param int $operationId The operation to inspect.
+     * @return bool True if the operation can be manually completed.
+     */
+    public function canCompleteEventOperation(int $operationId): bool
+    {
+        $op = $this->getOperationById($operationId);
+        if ($op === null) {
+            return false;
+        }
+        if ($op->type !== OperationType::EVENT->value) {
+            return false;
+        }
+        if ($op->status !== OperationStatus::PENDING->value) {
+            return false;
+        }
+        if ($this->hasPendingMovements($operationId)) {
+            return false;
+        }
+        if ($this->hasPendingEventPayment($operationId)) {
+            return false;
+        }
+        // If there are completed/confirmed aUEC movements, the payment workflow
+        // (EVENT_PAYMENT) must be generated and completed instead of skipping
+        // it with a manual completion.
+        if ($this->hasDistributableAuecMovements($operationId)) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Manually complete an EVENT operation.
+     *
+     * This is used when an EVENT operation has no aUEC movements (and thus no
+     * EVENT_PAYMENT is created) or when all movements are already in a terminal
+     * state but the operation was never auto-completed. The operation is set
+     * to COMPLETED status.
+     *
+     * Re-validates all conditions (defense in depth) before completing.
+     *
+     * @param int $operationId The EVENT operation to complete.
+     * @throws \RuntimeException If the operation cannot be completed.
+     */
+    public function completeEventOperation(int $operationId): void
+    {
+        $op = $this->getOperationById($operationId);
+        if ($op === null) {
+            throw new \RuntimeException(trans('operations.errors.not_found'));
+        }
+        if ($op->type !== OperationType::EVENT->value) {
+            throw new \RuntimeException(trans('operations.change_manager_event_only'));
+        }
+        if ($op->status !== OperationStatus::PENDING->value) {
+            throw new \RuntimeException(trans('operations.errors.not_pending'));
+        }
+        if ($this->hasPendingEventPayment($operationId)) {
+            throw new \RuntimeException(trans('operations.errors.event_payment_pending'));
+        }
+        if ($this->hasDistributableAuecMovements($operationId)) {
+            throw new \RuntimeException(trans('operations.errors.has_distributable_auec'));
+        }
+        if ($this->hasPendingMovements($operationId)) {
+            throw new \RuntimeException(trans('operations.errors.has_pending_movements'));
+        }
+
+        $this->pdo->beginTransaction();
+        try {
+            $stmt = $this->pdo->prepare(
+                "UPDATE operations
+                 SET status = :status, updated_at = CURRENT_TIMESTAMP
+                 WHERE id = :id AND status = :pending_status"
+            );
+            $stmt->execute([
+                ':status'        => OperationStatus::COMPLETED->value,
+                ':id'            => $operationId,
+                ':pending_status'=> OperationStatus::PENDING->value,
+            ]);
+            $this->pdo->commit();
+        } catch (\Exception $e) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
     }
 
     /**
@@ -2447,6 +2671,12 @@ class OperationService
         $permissions['can_change_manager'] = false;
         if ($permissions['is_event_op'] && ($permissions['can_manage'] || $permissions['is_admin'])) {
             $permissions['can_change_manager'] = !$this->hasCompletedMovements($operationId);
+        }
+
+        // Manual complete-event permission (only the assigned manager, not admin)
+        $permissions['can_complete_event'] = false;
+        if ($permissions['is_event_op'] && $permissions['is_pending_op'] && $permissions['can_manage']) {
+            $permissions['can_complete_event'] = $this->canCompleteEventOperation($operationId);
         }
 
         return [

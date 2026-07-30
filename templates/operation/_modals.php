@@ -13,6 +13,7 @@
 
 $canDelete = $canDelete ?? false;
 $canManage = $canManage ?? false;
+$canCompleteEvent = $canCompleteEvent ?? false;
 $taxPercentage = (new \App\Service\TransactionService())->getTaxPercentage();
 ?>
 <?php if ($canDelete): ?>
@@ -36,6 +37,34 @@ $taxPercentage = (new \App\Service\TransactionService())->getTaxPercentage();
                     <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
                     <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
                     <button type="submit" class="btn btn-danger" id="btnConfirmDeleteOperation"><?= trans('operations.delete_operation') ?></button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
+
+<?php if ($canCompleteEvent): ?>
+<!-- Complete Event Operation Modal -->
+<div class="modal fade" id="completeEventModal" tabindex="-1" aria-labelledby="completeEventModalLabel" aria-hidden="true" data-bs-backdrop="static">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="completeEventModalLabel"><?= trans('operations.confirm_complete_event') ?></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= trans('common.close') ?>"></button>
+            </div>
+            <div class="modal-body">
+                <?= trans('operations.complete_event_warning') ?>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('common.cancel') ?></button>
+                <form method="post" action="/operation/manage" class="d-inline" id="completeEventForm">
+                    <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                    <input type="hidden" name="action" value="complete_event">
+                    <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                    <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                    <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                    <button type="submit" class="btn btn-success" id="btnConfirmCompleteEvent"><?= trans('operations.complete_event') ?></button>
                 </form>
             </div>
         </div>
@@ -217,6 +246,17 @@ document.addEventListener('DOMContentLoaded', function() {
             const btn = document.getElementById('btnConfirmDeleteOperation');
             if (btn) {
                 btn.innerHTML = '<span class="spinner-grow spinner-grow-sm" role="status" aria-hidden="true"></span> ' + <?= json_encode(trans('operations.deleting')) ?>;
+                btn.disabled = true;
+            }
+        });
+    }
+
+    const completeEventForm = document.getElementById('completeEventForm');
+    if (completeEventForm) {
+        completeEventForm.addEventListener('submit', function() {
+            const btn = document.getElementById('btnConfirmCompleteEvent');
+            if (btn) {
+                btn.innerHTML = '<span class="spinner-grow spinner-grow-sm" role="status" aria-hidden="true"></span> ' + <?= json_encode(trans('operations.completing')) ?>;
                 btn.disabled = true;
             }
         });

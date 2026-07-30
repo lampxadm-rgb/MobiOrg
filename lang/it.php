@@ -640,6 +640,10 @@ return [
     'change_manager_saving' => 'Salvataggio...',
     'change_manager_success' => 'Manager cambiato con successo.',
     'change_manager_blocked_completed' => 'Impossibile cambiare manager: l\'operazione ha movimenti completati.',
+    'complete_event' => 'Completa Evento',
+    'confirm_complete_event' => 'Conferma Completamento Evento',
+    'complete_event_warning' => 'Questo segnerà l\'operazione evento come completata. Assicurati che tutti i movimenti siano stati risolti e non ci siano pagamenti in sospeso.',
+    'completing' => 'Completamento...',
     'change_manager_no_completed' => 'Il manager può essere cambiato solo quando non ci sono movimenti completati.',
     'change_manager_event_only' => 'Il manager può essere cambiato solo per operazioni EVENTO.',
     'change_manager_no_target' => 'Devi selezionare un utente o un ruolo.',
@@ -713,6 +717,11 @@ return [
       'no_valid_transactions' => 'Nessuna transazione valida selezionata per l\'approvazione batch.',
       'no_pending_event_transactions' => 'Nessuna transazione EVENT in sospeso trovata per l\'approvazione batch.',
       'batch_same_initiator' => 'L\'approvazione batch richiede transazioni dallo stesso iniziatore.',
+      'event_payment_pending' => 'Impossibile completare: esiste un\'operazione di pagamento in sospeso. Confermala o eliminala prima.',
+      'has_distributable_auec' => 'Impossibile completare: ci sono movimenti aUEC completati da distribuire. Genera e completa il pagamento prima.',
+      'has_pending_movements' => 'Impossibile completare: ci sono movimenti in sospeso.',
+      'complete_event_not_allowed' => 'Non autorizzato a completare questa operazione evento.',
+      'not_pending' => 'L\'operazione non è in sospeso.',
     ],
     'messages' => 
     [
@@ -725,6 +734,7 @@ return [
       'event_unlinked' => 'Evento scollegato con successo.',
       'asset_log_deleted' => 'Log asset eliminato con successo.',
       'credit_deleted' => 'Movimento credito eliminato con successo.',
+      'event_completed' => 'Operazione evento completata con successo.',
     ],
   ],
   'assets' =>

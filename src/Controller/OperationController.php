@@ -720,6 +720,32 @@ class OperationController extends Controller
                 return $this->redirect($returnPath);
             }
 
+            if ($action === 'complete_event') {
+                // Only the assigned operation manager can manually complete an event.
+                // Unlike change_manager, admin-only (without can_manage) is NOT sufficient.
+                if (!$permissions['can_manage']) {
+                    throw new \RuntimeException(trans('operations.errors.complete_event_not_allowed'));
+                }
+
+                if (!$permissions['is_event_op']) {
+                    throw new \RuntimeException(trans('operations.change_manager_event_only'));
+                }
+
+                try {
+                    $this->operationService->completeEventOperation($operationId);
+
+                    $this->logger->info('ADMIN', 'Event operation completed manually', [
+                        'operation_id' => $operationId,
+                    ], $adminId ?: null);
+
+                    $this->addFlash('success', trans('operations.messages.event_completed'));
+                } catch (\Throwable $e) {
+                    $this->addFlash('error', $e->getMessage());
+                }
+
+                return $this->redirect($currentUrl);
+            }
+
             $this->logger->warning('ADMIN', 'Invalid operation manage action', [
                 'action' => $action,
                 'operation_id' => $operationId,

@@ -308,6 +308,7 @@ $routes = [
     'POST /assets/add'          => [\App\Controller\AssetController::class, 'add'],
     'GET /assets/transfer'      => [\App\Controller\AssetController::class, 'transfer'],
     'POST /assets/transfer'     => [\App\Controller\AssetController::class, 'transfer'],
+    'GET /assets/transfer-roles' => [\App\Controller\AssetController::class, 'transferRoles'],
     'POST /assets/share'        => [\App\Controller\AssetController::class, 'toggleShare'],
     'GET /assets/request'       => [\App\Controller\AssetController::class, 'request'],
     'POST /assets/request'      => [\App\Controller\AssetController::class, 'request'],

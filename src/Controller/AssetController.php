@@ -166,7 +166,8 @@ class AssetController extends Controller
             'include_empty' => $includeEmpty,
         ];
 
-        $pendingOperations = $this->assetService->getPendingOperationsForRoleContext($sysRole->value, $user->id);
+        $isRoleHolder = $sysRole !== null && user_can($sysRole);
+        $pendingOperations = $this->assetService->getPendingOperationsForRoleContext($sysRole->value, $user->id, $isRoleHolder);
         $pendingOperations = $this->populateOperationLocationNames($pendingOperations);
 
         // Banker view: fetch asset prices for the price column
@@ -373,7 +374,10 @@ class AssetController extends Controller
             }
 
             $users = $this->userService->findAll();
-            $roles = $this->roleService->getAllRoleConfigurations();
+
+            // The destination role dropdown is populated dynamically per target user
+            // via HTMX (GET /assets/transfer-roles). On modal open no user is selected,
+            // so the select starts with just the "Personal" option. See transferRoles().
 
             // Populate reference name for modal
             if ($asset->asset_type === AssetType::ITEM) {
@@ -386,14 +390,12 @@ class AssetController extends Controller
             $this->renderPartial('assets/_transfer_modal', [
                 'asset' => $asset,
                 'users' => $users,
-                'roles' => $roles,
                 'returnPath' => $this->deriveReturnPath('/assets'),
             ]);
             return;
         }
 
-        
-        
+        // --- POST branch ---
         $assetId = (int)($_POST['asset_id'] ?? 0);
         $targetUserId = (int)($_POST['target_user_id'] ?? 0);
         $targetRoleContext = $_POST['target_role_context'] ?? null;
@@ -437,6 +439,45 @@ class AssetController extends Controller
         }
 
         $this->redirect($this->resolveReturnPath('/assets'));
+    }
+
+    /**
+     * HTMX endpoint: returns the <option> elements for the transfer
+     * target-role <select>, filtered to the hangar roles the selected
+     * target user actually holds.
+     *
+     * GET /assets/transfer-roles?target_user_id=<id>
+     */
+    public function transferRoles()
+    {
+        $this->requireAuth();
+
+        // The target user <select> has name="target_user_id"; HTMX includes
+        // it as a query param on the GET request (via hx-include="this").
+        $userId = (int)($_GET['target_user_id'] ?? $_GET['user_id'] ?? 0);
+        if ($userId <= 0) {
+            // No/invalid user → just the "Personal" option
+            $this->renderPartial('assets/_transfer_role_options', ['targetUserRoles' => []]);
+            return;
+        }
+
+        $targetUser = $this->userService->find($userId);
+        if (!$targetUser) {
+            $this->renderPartial('assets/_transfer_role_options', ['targetUserRoles' => []]);
+            return;
+        }
+
+        // Only SystemRole hangar roles (BANKER, CAPTAIN, STOREKEEPER, MERCHANT) are
+        // eligible destination contexts — never ACCESS, ADMIN, UNIT_ROLE.
+        // "Personal" (no role context) is always available and rendered first by the partial.
+        $targetUserRoles = [];
+        foreach ([SystemRole::BANKER, SystemRole::CAPTAIN, SystemRole::STOREKEEPER, SystemRole::MERCHANT] as $role) {
+            if ($this->roleService->hasSystemRole($targetUser->getRolesArray(), $role)) {
+                $targetUserRoles[] = $role;
+            }
+        }
+
+        $this->renderPartial('assets/_transfer_role_options', ['targetUserRoles' => $targetUserRoles]);
     }
 
     public function toggleShare()

@@ -111,10 +111,12 @@ class OperationService
         if ($roleContext !== null) {
             $params[':role'] = $roleContext->value;
         }
+        $managerCondition = $roleContext !== null ? "o.manager_role = :role" : 'FALSE';
         return $this->getHistoryOperationsByMatch(
             'o.status = :status AND bt.status = :tx_status AND bt.target_user_id IS NULL AND bt.target_role_context IS NULL',
             $params,
-            $prioritizeOwnPendingEvent
+            $prioritizeOwnPendingEvent,
+            $managerCondition
         );
     }
 
@@ -229,16 +231,26 @@ class OperationService
                 // Also grant access via asset_logs (asset-only operations):
                 // creator, or any initiator/target across all log rows for this operation.
                 if (!$isManager && !$this->assetService->userHasLogsInOperation($operationId, $viewerUserId)) {
-                    // Also grant access via user_credits (credit-only operations, e.g. wipe
-                    // MANUAL_ADJUSTMENT opening rows): the user who owns the credit row can
-                    // view the operation even if they have no bank_transactions or asset_logs.
-                    if (!$this->creditService->userHasCreditsInOperation($operationId, $viewerUserId)) {
-                        // Final fallback: payment operations (EVENT_PAYMENT / SALARY_PAYMENT) are
-                        // linked to a parent EVENT operation via source_operation_id. A viewer who
-                        // can access the parent EVENT operation (e.g. they submitted transactions
-                        // to it) should also be able to view the generated payment operation.
-                        if (!$this->viewerCanAccessPaymentViaSourceOperation($operation, $viewerUserId, $viewerRoles)) {
-                            return null;
+                    // Also grant access to systemrole holders who are eligible to claim a
+                    // PENDING asset donation. A personal donation creates an operation with no
+                    // manager, no bank transactions, and a single PENDING DONATION log row whose
+                    // only participant is the donor — so the claimer has no log rows yet. Once
+                    // claimed, the claimer appears as target_id in a new CLAIM log row and is
+                    // covered by userHasLogsInOperation() above. This path only covers the
+                    // pre-claim PENDING state. Eligible roles match the donation claim UI
+                    // ($hasAnyOrgRole set in templates/operation/_asset_logs.php).
+                    if (!$this->viewerCanClaimPendingDonation($operation, $viewerRoles)) {
+                        // Also grant access via user_credits (credit-only operations, e.g. wipe
+                        // MANUAL_ADJUSTMENT opening rows): the user who owns the credit row can
+                        // view the operation even if they have no bank_transactions or asset_logs.
+                        if (!$this->creditService->userHasCreditsInOperation($operationId, $viewerUserId)) {
+                            // Final fallback: payment operations (EVENT_PAYMENT / SALARY_PAYMENT) are
+                            // linked to a parent EVENT operation via source_operation_id. A viewer who
+                            // can access the parent EVENT operation (e.g. they submitted transactions
+                            // to it) should also be able to view the generated payment operation.
+                            if (!$this->viewerCanAccessPaymentViaSourceOperation($operation, $viewerUserId, $viewerRoles)) {
+                                return null;
+                            }
                         }
                     }
                 }
@@ -328,6 +340,50 @@ class OperationService
         }
 
         return false;
+    }
+
+    /**
+     * Grant view access to a PENDING asset donation operation for systemrole holders who
+     * are eligible to claim it.
+     *
+     * A personal asset donation (manager_role = NULL) creates an operation whose only
+     * participant in asset_logs is the donor (initiator_id). BANKER already sees all
+     * operations via $canViewAll, but STOREKEEPER, CAPTAIN, and MERCHANT — who are meant to
+     * be able to claim pending donations (see the claim button in
+     * templates/operation/_asset_logs.php guarded by $hasAnyOrgRole) — have no other access
+     * path. Once a donation is claimed, the claimer appears as target_id in a new CLAIM log
+     * row and is covered by userHasLogsInOperation(); this helper only needs to cover the
+     * pre-claim PENDING state.
+     *
+     * Eligible roles: BANKER, STOREKEEPER, CAPTAIN, MERCHANT (matches the $hasAnyOrgRole
+     * set used by the donation claim UI). ADMIN is handled separately via $canViewAll.
+     *
+     * @param \App\Model\Operation $operation The operation being viewed
+     * @param array<int, string> $viewerRoles SystemRole values the viewer holds
+     * @return bool True if access should be granted for a claimable pending donation
+     */
+    private function viewerCanClaimPendingDonation(
+        \App\Model\Operation $operation,
+        array $viewerRoles
+    ): bool {
+        if ((string)$operation->type !== OperationType::ASSET_DONATION->value) {
+            return false;
+        }
+        if ((string)$operation->status !== OperationStatus::PENDING->value) {
+            return false;
+        }
+        if (empty($viewerRoles)) {
+            return false;
+        }
+
+        $eligibleClaimRoles = [
+            SystemRole::BANKER->value,
+            SystemRole::STOREKEEPER->value,
+            SystemRole::CAPTAIN->value,
+            SystemRole::MERCHANT->value,
+        ];
+
+        return !empty(array_intersect($viewerRoles, $eligibleClaimRoles));
     }
 
     // -------------------------------------------------------------------------
@@ -636,10 +692,17 @@ class OperationService
                                         ORDER BY $eventPendingPriorityOrder, $rolePriority btd.created_at ASC, btd.id ASC
                     LIMIT 1
                 ) dt ON TRUE
-                WHERE EXISTS (
-                    SELECT 1
-                    FROM bank_transactions bt0
-                    WHERE bt0.operation_id = o.id
+                WHERE (
+                    EXISTS (
+                        SELECT 1
+                        FROM bank_transactions bt0
+                        WHERE bt0.operation_id = o.id
+                    )
+                    OR EXISTS (
+                        SELECT 1
+                        FROM asset_logs al0
+                        WHERE al0.operation_id = o.id
+                    )
                 )
                 AND (
                     EXISTS (
@@ -1766,15 +1829,16 @@ class OperationService
             $this->pdo->beginTransaction();
         }
         try {
-            // Clean up any PENDING user_credits still linked to the operation
-            // (e.g. EVENT_USE_CREDIT rows — typically already handled by
-            // AssetService::rejectPendingEventUseCredit(), but this is a safety net).
-            $this->rejectPendingCreditsForOperation($operationId);
-
             // If no movements remain across all three movement tables,
             // delete the now-empty operation entirely.
+            // Clean up any PENDING user_credits still linked to the operation
+            // (safety net — e.g. legacy rows not tied to a specific asset_log).
+            // Only when the operation is genuinely empty, so we don't wipe
+            // PENDING EVENT_USE_CREDIT rows belonging to other asset uses
+            // that are still active in this operation.
             $operationDeleted = false;
             if ($this->operationHasNoMovements($operationId)) {
+                $this->rejectPendingCreditsForOperation($operationId);
                 $stmtDelOp = $this->pdo->prepare("DELETE FROM operations WHERE id = ?");
                 $stmtDelOp->execute([$operationId]);
                 $operationDeleted = true;
@@ -2347,6 +2411,16 @@ class OperationService
                     $permissions['can_manage_asset'] = true;
                 }
                 if (!$permissions['can_manage_asset'] && $permissions['can_manage']) {
+                    $permissions['can_manage_asset'] = true;
+                }
+                // Pending asset donations can be claimed by BANKER, STOREKEEPER, CAPTAIN,
+                // and MERCHANT holders (the $hasAnyOrgRole set in the claim UI). A personal
+                // donation has no manager and the donor is the only log participant, so the
+                // eligible claimer matches none of the paths above — grant here so the claim
+                // button renders. Once claimed, the claimer appears in asset_logs (target_id)
+                // and is covered by the loop above. ADMIN is handled by the $canViewAll branch.
+                if (!$permissions['can_manage_asset']
+                    && $this->viewerCanClaimPendingDonation($operation, $viewerRoles)) {
                     $permissions['can_manage_asset'] = true;
                 }
             }

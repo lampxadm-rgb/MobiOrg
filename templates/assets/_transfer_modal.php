@@ -2,7 +2,6 @@
 /**
  * @var App\Model\Asset $asset
  * @var array $users
- * @var array $roles
  */
 
 use App\Enum\SystemRole;
@@ -35,7 +34,12 @@ use App\Enum\SystemRole;
 
                     <div class="mb-3">
                         <label class="form-label fw-bold"><?= trans('assets.target_user') ?></label>
-                        <select class="form-select" name="target_user_id" required>
+                        <select class="form-select" name="target_user_id" required
+                                hx-get="/assets/transfer-roles"
+                                hx-trigger="change"
+                                hx-target="#target-role-select"
+                                hx-swap="innerHTML"
+                                hx-include="this">
                             <option value=""><?= trans('assets.select_user') ?></option>
                             <?php foreach ($users as $u): ?>
                                 <option value="<?= htmlspecialchars((string)$u->id) ?>"><?= htmlspecialchars($u->username) ?></option>
@@ -45,13 +49,8 @@ use App\Enum\SystemRole;
 
                     <div class="mb-3">
                         <label class="form-label fw-bold"><?= trans('assets.target_role_optional') ?></label>
-                        <select class="form-select" name="target_role_context">
+                        <select class="form-select" name="target_role_context" id="target-role-select">
                             <option value=""><?= trans('assets.personal_hangar_no_role') ?></option>
-                            <?php foreach ($roles as $r): ?>
-                                <?php if (!in_array($r['system_role'], [SystemRole::ADMIN->value, SystemRole::UNIT_ROLE->value, ''], true)): ?>
-                                    <option value="<?= htmlspecialchars($r['system_role']) ?>"><?= htmlspecialchars($r['discord_role_name'] ?? $r['system_role']) ?></option>
-                                <?php endif; ?>
-                            <?php endforeach; ?>
                         </select>
                         <div class="form-text"><?= trans('assets.target_role_hint') ?></div>
                     </div>

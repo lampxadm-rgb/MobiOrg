@@ -24,7 +24,7 @@
                             if ($currentUser) {
                                 foreach (\App\Enum\SystemRole::cases() as $role) {
                                     if (user_can($role) && in_array($role, [\App\Enum\SystemRole::BANKER, \App\Enum\SystemRole::STOREKEEPER, \App\Enum\SystemRole::CAPTAIN, \App\Enum\SystemRole::MERCHANT])) {
-                                        echo '<option value="' . htmlspecialchars($role->value) . '">' . htmlspecialchars($role->value) . '</option>';
+                                        echo '<option value="' . htmlspecialchars($role->value) . '">' . htmlspecialchars($role->label()) . '</option>';
                                     }
                                 }
                             }

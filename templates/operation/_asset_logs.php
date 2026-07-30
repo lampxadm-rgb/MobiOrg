@@ -813,8 +813,27 @@ $statusColors = [
                                 // ─────────────────────────────────────────────────────────
                                 elseif ($logRequestType === AssetRequestType::EVENT_USE->value && $logStatus === AssetStatus::PENDING->value
                                     && $logActionVal === AssetAction::USE->value):
-                                    // Requester: Cancel (only in personal context) — per-row check
-                                    if ($currentUserId === (int)$log->initiator_id && $viewContext === 'personal'):
+                                    // Requester: Cancel — per-row check.
+                                    // The cancel button appears only when the viewer's current
+                                    // role context (derived from the operation URL) matches the
+                                    // log's initiator_role_context. Personal assets (null/
+                                    // unit_role initiator context) show the cancel button only
+                                    // in the personal context (/assets/operation). System-role
+                                    // assets (storekeeper, banker, etc.) show it only in the
+                                    // matching role context (/assets/{role}/operation).
+                                    $logInitiatorRoleCtx = strtolower((string)($log->initiator_role_context ?? ''));
+                                    $logInitiatorIsPersonal = in_array($logInitiatorRoleCtx, ['', 'personal', SystemRole::UNIT_ROLE->value], true);
+                                    $opViewRoleForCancel = null;
+                                    if (preg_match('#^/bank/(admin|banker|captain|merchant)/operation#', $currentUri, $opRoleMatch)) {
+                                        $opViewRoleForCancel = strtolower($opRoleMatch[1]);
+                                    } elseif (preg_match('#^/assets/(admin|banker|captain|merchant|storekeeper)/#', $currentUri, $opRoleMatch)) {
+                                        $opViewRoleForCancel = strtolower($opRoleMatch[1]);
+                                    }
+                                    $showEventUseCancel = $currentUserId === (int)$log->initiator_id && (
+                                        ($opViewRoleForCancel === null && $logInitiatorIsPersonal)
+                                        || $opViewRoleForCancel === $logInitiatorRoleCtx
+                                    );
+                                    if ($showEventUseCancel):
                             ?>
                                     <form method="post" action="/operation/manage" class="d-inline">
                                         <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">

@@ -1549,12 +1549,22 @@ class AssetService
             $logId = (int)$this->db->lastInsertId();
 
             // Award event-use credits (PENDING) if the setting is configured.
-            // Per project rule: event-use credits are awarded ONLY for events whose
-            // category is NOT a UNIT_ROLE (personal/unit) category — mirroring
-            // CreditService::calculateTotalEventCredits() which skips unit-role
-            // categories. Personal/unit events never receive EVENT_USE_CREDIT rows.
+            // Two exclusion rules apply:
+            //  1. UNIT_ROLE category events — the linked event's category is a
+            //     personal/unit category (mirrors CreditService::calculateTotalEventCredits
+            //     which skips unit-role categories). Personal/unit events never
+            //     receive EVENT_USE_CREDIT rows.
+            //  2. Non-personal asset context — credits are awarded ONLY when the
+            //     used asset belongs to a Personal context (role_context is null
+            //     or unit_role). When the asset's role_context is a system-role
+            //     warehouse (storekeeper, banker, captain, merchant, admin), no
+            //     credits are generated — using org-warehouse assets in events is
+            //     a duty of that role, not a creditable personal activity.
             $isUnitRoleEvent = $this->isLinkedEventUnitRoleCategory($operationId, $eventId);
-            if (!$isUnitRoleEvent) {
+            $isPersonalAsset = $asset->role_context === null
+                || $asset->role_context === ''
+                || $asset->role_context === SystemRole::UNIT_ROLE->value;
+            if (!$isUnitRoleEvent && $isPersonalAsset) {
                 $eventAssetCreditValue = $this->creditService->getEventAssetCreditValue();
                 if ($eventAssetCreditValue > 0 && !$this->creditService->hasEventUseCreditForLog($logId)) {
                     $creditAmount = round($eventAssetCreditValue * $quantity, 2);
@@ -2190,13 +2200,21 @@ class AssetService
      * A user sees operations where:
      * - They are the manager for that role (manager_user_id = user AND manager_role = role)
      * - OR they appear in asset_logs as initiator/target with that role context
-     * - PLUS: PENDING DONATION operations with no specific role manager (claimable by any systemrole holder)
+     * - PLUS (when $includeClaimableDonations is true): PENDING DONATION operations with
+     *   no specific role manager (claimable by any system-role holder)
      *
+     * The donation clause is excluded for squad-view (UNIT_ROLE user viewing the
+     * Captain hangar) since those viewers cannot claim donations as that role.
+     *
+     * @param bool $includeClaimableDonations Whether to include the unscoped pending-donation branch.
      * @return array<int, array<string, mixed>>
      */
-    public function getPendingOperationsForRoleContext(string $roleContext, int $userId): array
+    public function getPendingOperationsForRoleContext(string $roleContext, int $userId, bool $includeClaimableDonations = true): array
     {
         $assetTypes = "'" . implode("','", OperationType::getAssetTypes()) . "'";
+        $donationClause = $includeClaimableDonations
+            ? "\n                    OR (o.type = '" . OperationType::ASSET_DONATION->value . "' AND (o.manager_role IS NULL OR o.manager_role = '" . SystemRole::UNIT_ROLE->value . "'))"
+            : '';
         $sql = "WITH latest_status AS (
                     SELECT DISTINCT ON (operation_id) *
                     FROM asset_logs
@@ -2229,10 +2247,9 @@ class AssetService
                   AND o.type IN (" . $assetTypes . ")
                   AND EXISTS (SELECT 1 FROM asset_logs al WHERE al.operation_id = o.id AND al.status != '" . AssetStatus::CANCELLED->value . "')
                   AND (
-                    o.manager_user_id = :user_id1 AND o.manager_role = :role
+                    (o.manager_role = :role AND (o.manager_user_id = :user_id1 OR o.manager_user_id IS NULL))
                     OR EXISTS (SELECT 1 FROM asset_logs al WHERE al.operation_id = o.id AND al.initiator_id = :user_id2 AND al.initiator_role_context = :role)
-                    OR EXISTS (SELECT 1 FROM asset_logs al WHERE al.operation_id = o.id AND al.target_id = :user_id3 AND al.target_role_context = :role)
-                    OR (o.type = '" . OperationType::ASSET_DONATION->value . "' AND (o.manager_role IS NULL OR o.manager_role = '" . SystemRole::UNIT_ROLE->value . "'))
+                    OR EXISTS (SELECT 1 FROM asset_logs al WHERE al.operation_id = o.id AND al.target_id = :user_id3 AND al.target_role_context = :role)" . $donationClause . "
                   )
                 ORDER BY ls.created_at DESC";
 

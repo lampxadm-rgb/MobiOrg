@@ -40,6 +40,15 @@ class OperationService
     }
 
     /**
+     * Personal history: operations where the user is initiator/target without a role
+     * context, or is the personal (UNIT_ROLE/NULL-role) manager.
+     *
+     * EVENT operations where the user is only the initiator (not the manager) are
+     * excluded once COMPLETED — their transactions have moved to a role account
+     * (e.g. CAPTAIN/BANKER) and no longer concern the user's personal balance.
+     * They remain visible while PENDING (the user still has skin in the game) or
+     * when the user is the manager (they need to see the total they manage).
+     *
      * @return array<int, \App\Model\Operation>
      */
     public function getPersonalHistoryOperations(int $userId): array
@@ -48,7 +57,22 @@ class OperationService
             '(bt.initiator_user_id = :user_id AND bt.initiator_role_context IS NULL) OR (bt.target_user_id = :user_id AND bt.target_role_context IS NULL)',
             [':user_id' => $userId, ':viewer_user_id' => $userId],
             true,
-            "o.manager_user_id = :user_id AND (o.manager_role = '" . SystemRole::UNIT_ROLE->value . "' OR o.manager_role IS NULL)"
+            "o.manager_user_id = :user_id AND (o.manager_role = '" . SystemRole::UNIT_ROLE->value . "' OR o.manager_role IS NULL)",
+            // Exclude EVENT operations that are COMPLETED and no longer concern the
+            // viewer's personal account. Once an event's transactions are completed on
+            // a role account (CAPTAIN/BANKER) or the event has no bank transactions at
+            // all, they no longer affect the viewer's personal balance. PENDING events
+            // remain visible (the viewer still has pending skin in the game), as do
+            // events where the viewer is the target of a completed personal transaction.
+            // See .github/domains/operations.md "Personal History Filtering".
+            "o.type = '" . OperationType::EVENT->value . "'"
+            . " AND o.status = '" . OperationStatus::COMPLETED->value . "'"
+            . " AND NOT EXISTS ("
+            . "     SELECT 1 FROM bank_transactions bt_ex"
+            . "     WHERE bt_ex.operation_id = o.id"
+            . "       AND bt_ex.target_user_id = :user_id"
+            . "       AND bt_ex.target_role_context IS NULL"
+            . " )"
         );
     }
 
@@ -111,7 +135,21 @@ class OperationService
         if ($roleContext !== null) {
             $params[':role'] = $roleContext->value;
         }
-        $managerCondition = $roleContext !== null ? "o.manager_role = :role" : 'FALSE';
+        // The managerCondition OR-branch surfaces PENDING operations whose manager
+        // role matches (including the unassigned-manager case where manager_user_id
+        // IS NULL) even when the EXISTS subquery does not match a transaction.
+        // The EXISTS subquery already constrains o.status = :status, but the
+        // managerCondition branch is OR'd at the top level — WITHOUT the status
+        // guard it would pull in COMPLETED/CONFIRMED operations managed by this
+        // role, causing them to appear in the pending list with display amount 0
+        // (the LATERAL JOIN finds no transaction matching the pending matchDisplay
+        // and falls through to COALESCE(dt.amount, 0) = 0). Re-asserting
+        // o.status = :status on the managerCondition branch ensures only genuinely
+        // PENDING operations are returned. See .github/domains/operations.md
+        // "Display Amount Logic" and .github/domains/bank.md.
+        $managerCondition = $roleContext !== null
+            ? "o.manager_role = :role AND o.status = :status"
+            : 'FALSE';
         return $this->getHistoryOperationsByMatch(
             'o.status = :status AND bt.status = :tx_status AND bt.target_user_id IS NULL AND bt.target_role_context IS NULL',
             $params,
@@ -386,125 +424,6 @@ class OperationService
         return !empty(array_intersect($viewerRoles, $eligibleClaimRoles));
     }
 
-    // -------------------------------------------------------------------------
-    // Asset-Operations History (mirrors bank history methods using asset_logs)
-    // -------------------------------------------------------------------------
-
-    /**
-     * Personal asset-operations visible to the given user (they appear as initiator without a role context).
-     *
-     * @return array<int, \App\Model\Operation>
-     */
-    public function getPersonalAssetOperations(int $userId): array
-    {
-        return $this->getAssetHistoryOperationsByMatch(
-            'al0.initiator_id = :user_id AND al0.initiator_role_context IS NULL',
-            [':user_id' => $userId]
-        );
-    }
-
-    /**
-     * Asset-operations visible for a specific role context, optionally scoped to a single user.
-     *
-     * @return array<int, \App\Model\Operation>
-     */
-    public function getRoleAssetOperations(string $role, ?int $userId = null): array
-    {
-        if ($userId !== null) {
-            return $this->getAssetHistoryOperationsByMatch(
-                '(al0.initiator_role_context = :role AND al0.initiator_id = :user_id)
-                 OR (al0.target_role_context = :role AND al0.target_id = :user_id)',
-                [':role' => $role, ':user_id' => $userId],
-                "o.manager_user_id = :user_id AND o.manager_role = :role"
-            );
-        }
-
-        return $this->getAssetHistoryOperationsByMatch(
-            'al0.initiator_role_context = :role OR al0.target_role_context = :role',
-            [':role' => $role],
-            "o.manager_role = :role"
-        );
-    }
-
-    /**
-     * All asset-operations (admin / storekeeper-all view).
-     *
-     * @return array<int, \App\Model\Operation>
-     */
-    public function getAllAssetOperations(): array
-    {
-        return $this->getAssetHistoryOperationsByMatch('1=1', []);
-    }
-
-    /**
-     * Core query for asset-operations history.  Mirrors getHistoryOperationsByMatch() but
-     * uses asset_logs instead of bank_transactions.
-     *
-     * @param array<string, mixed> $params
-     * @return array<int, \App\Model\Operation>
-     */
-    private function getAssetHistoryOperationsByMatch(
-        string $matchCondition,
-        array $params = [],
-        string $managerCondition = 'FALSE'
-    ): array {
-        // EXISTS alias (al0.*) and DISPLAY alias (ald.*) derived from caller condition
-        $matchExists  = str_replace('al.', 'al0.', $matchCondition);
-        $assetTypes   = "'" . implode("','", OperationType::getAssetTypes()) . "'";
-
-        $sql = "SELECT o.*, u.username AS created_by_username, mu.username AS manager_username,
-                       ald.id                      AS display_transaction_id,
-                       ald.action                  AS display_transaction_type,
-                       CAST(ald.quantity AS INT)   AS display_transaction_amount,
-                       '+'                         AS display_transaction_sign,
-                       COALESCE(al_latest.status, o.status) AS display_transaction_status,
-                       ald.initiator_id            AS display_initiator_user_id,
-                       ald.initiator_role_context  AS display_initiator_role_context,
-                       ui.username                 AS display_initiator_username,
-                       ald.target_id               AS display_target_user_id,
-                       ald.target_role_context     AS display_target_role_context,
-                       ut.username                 AS display_target_username,
-                       ald.notes                   AS display_transaction_notes
-                FROM operations o
-                LEFT JOIN users u  ON u.id  = o.created_by
-                LEFT JOIN users mu ON mu.id = o.manager_user_id
-                -- Display row: first asset_log for this operation
-                LEFT JOIN LATERAL (
-                    SELECT ald_inner.*
-                    FROM asset_logs ald_inner
-                    WHERE ald_inner.operation_id = o.id
-                    ORDER BY ald_inner.id ASC
-                    LIMIT 1
-                ) ald ON TRUE
-                LEFT JOIN users ui ON ui.id = ald.initiator_id
-                LEFT JOIN users ut ON ut.id = ald.target_id
-                -- Latest workflow status for list-view badge
-                LEFT JOIN LATERAL (
-                    SELECT al_last.status AS status
-                    FROM asset_logs al_last
-                    WHERE al_last.operation_id = o.id
-                      AND al_last.request_type IS NOT NULL
-                    ORDER BY al_last.id DESC
-                    LIMIT 1
-                ) al_latest ON TRUE
-                WHERE (
-                    EXISTS (
-                        SELECT 1
-                        FROM asset_logs al0
-                        WHERE al0.operation_id = o.id
-                          AND ($matchExists)
-                    )
-                    OR ($managerCondition)
-                )
-                AND o.type IN ($assetTypes)
-                ORDER BY o.created_at DESC, o.id DESC";
-
-        $stmt = $this->pdo->prepare($sql);
-        $stmt->execute($params);
-
-        return $stmt->fetchAll(\PDO::FETCH_CLASS, \App\Model\Operation::class);
-    }
-
     /**
      * @return array<int, \App\Model\Operation>
      */
@@ -512,43 +431,92 @@ class OperationService
         string $matchCondition,
         array $params = [],
         bool $prioritizeOwnPendingEvent = false,
-        string $managerCondition = 'FALSE'
+        string $managerCondition = 'FALSE',
+        string $excludeCondition = 'FALSE'
     ): array
     {
-        $matchExists = str_replace('bt.', 'bt0.', $matchCondition);
-        $matchDisplay = str_replace('bt.', 'btd.', $matchCondition);
-        if ($prioritizeOwnPendingEvent && !isset($params[':viewer_user_id'])) {
+        $params = $this->normalizeViewerParam($params, $prioritizeOwnPendingEvent);
+        $sql = $this->buildHistoryQuerySql($matchCondition, $params, $prioritizeOwnPendingEvent, $managerCondition, $excludeCondition);
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($params);
+        return $stmt->fetchAll(\PDO::FETCH_CLASS, \App\Model\Operation::class);
+    }
+
+    /**
+     * Ensure :viewer_user_id is bound when prioritizeOwnPendingEvent is true and
+     * absent otherwise. Pure: returns a new params array (no mutation of input).
+     */
+    private function normalizeViewerParam(array $params, bool $prioritize): array
+    {
+        if ($prioritize && !isset($params[':viewer_user_id'])) {
             $params[':viewer_user_id'] = 0;
         }
-        if (!$prioritizeOwnPendingEvent && isset($params[':viewer_user_id'])) {
+        if (!$prioritize && isset($params[':viewer_user_id'])) {
             unset($params[':viewer_user_id']);
         }
+        return $params;
+    }
 
-        $rolePriority = isset($params[':role'])
-            ? "CASE WHEN btd.target_role_context = :role THEN 0 ELSE 1 END,"
-            : "CASE 
+    /**
+     * LATERAL display-row ORDER BY priority: when a :role is bound, rank rows
+     * targeting that role first; otherwise rank by the banker/initiator/target
+     * hierarchy.
+     */
+    private function buildRolePriorityClause(array $params): string
+    {
+        if (isset($params[':role'])) {
+            return "CASE WHEN btd.target_role_context = :role THEN 0 ELSE 1 END,";
+        }
+        return "CASE 
                    WHEN btd.target_role_context = '" . SystemRole::BANKER->value . "' THEN 0 
                    WHEN btd.target_role_context = btd.initiator_role_context THEN 1
                    WHEN btd.target_role_context IS NOT NULL THEN 2 
                    ELSE 3 
                END,";
+    }
 
-        $eventPendingPriorityOrder = $prioritizeOwnPendingEvent
-            ? "CASE
+    /**
+     * LATERAL display-row ORDER BY: own pending EVENT transactions first when
+     * prioritizeOwnPendingEvent is true; otherwise a no-op constant.
+     */
+    private function buildEventPendingPriorityOrder(bool $prioritize): string
+    {
+        if (!$prioritize) {
+            return "CASE WHEN 1=1 THEN 0 END";
+        }
+        return "CASE
                    WHEN o.type = '" . OperationType::EVENT->value . "'
                         AND btd.status = '" . TransactionStatus::PENDING->value . "'
                         AND btd.initiator_user_id = :viewer_user_id
                    THEN 0
                    ELSE 1
-               END"
-            : "CASE WHEN 1=1 THEN 0 END";
-                $eventAmountExpression = $prioritizeOwnPendingEvent
-                        ? "CASE WHEN o.manager_user_id = :viewer_user_id THEN
+               END";
+    }
+
+    /**
+     * Amount sub-expression for the EVENT branch of the display-amount CASE.
+     *
+     * - prioritize=true (personal view): manager sees sum of COMPLETED/CONFIRMED;
+     *   non-manager sees sum of their own PENDING.
+     * - prioritize=false (role/admin view): sum of COMPLETED/CONFIRMED.
+     */
+    private function buildEventAmountExpression(bool $prioritize): string
+    {
+        $terminal = "'" . TransactionStatus::COMPLETED->value . "', '" . TransactionStatus::CONFIRMED->value . "'";
+        if (!$prioritize) {
+            return "ABS(COALESCE((
+                                     SELECT SUM(CASE WHEN bt_sum.sign = '+' THEN bt_sum.amount ELSE -bt_sum.amount END)
+                                     FROM bank_transactions bt_sum
+                                     WHERE bt_sum.operation_id = o.id
+                                         AND bt_sum.status IN ($terminal)
+                             ), 0))";
+        }
+        return "CASE WHEN o.manager_user_id = :viewer_user_id THEN
                                      ABS(COALESCE((
                                          SELECT SUM(CASE WHEN bt_sum.sign = '+' THEN bt_sum.amount ELSE -bt_sum.amount END)
                                          FROM bank_transactions bt_sum
                                          WHERE bt_sum.operation_id = o.id
-                                             AND bt_sum.status IN ('" . TransactionStatus::COMPLETED->value . "', '" . TransactionStatus::CONFIRMED->value . "')
+                                             AND bt_sum.status IN ($terminal)
                                      ), 0))
                                  ELSE
                                      ABS(COALESCE((
@@ -558,21 +526,35 @@ class OperationService
                                              AND bt_sum.status = '" . TransactionStatus::PENDING->value . "'
                                              AND bt_sum.initiator_user_id = :viewer_user_id
                                      ), 0))
-                             END"
-                        : "ABS(COALESCE((
-                                     SELECT SUM(CASE WHEN bt_sum.sign = '+' THEN bt_sum.amount ELSE -bt_sum.amount END)
-                                     FROM bank_transactions bt_sum
-                                     WHERE bt_sum.operation_id = o.id
-                                         AND bt_sum.status IN ('" . TransactionStatus::COMPLETED->value . "', '" . TransactionStatus::CONFIRMED->value . "')
-                             ), 0))";
-                $eventSignExpression = $prioritizeOwnPendingEvent
-                        ? "CASE WHEN o.manager_user_id = :viewer_user_id THEN
+                             END";
+    }
+
+    /**
+     * Sign sub-expression for the EVENT branch of the display-sign CASE.
+     * Mirrors buildEventAmountExpression(): derived from the same SUM, just
+     * projecting the sign of the net amount.
+     */
+    private function buildEventSignExpression(bool $prioritize): string
+    {
+        $terminal = "'" . TransactionStatus::COMPLETED->value . "', '" . TransactionStatus::CONFIRMED->value . "'";
+        if (!$prioritize) {
+            return "CASE
+                                     WHEN COALESCE((
+                                             SELECT SUM(CASE WHEN bt_sum.sign = '+' THEN bt_sum.amount ELSE -bt_sum.amount END)
+                                             FROM bank_transactions bt_sum
+                                             WHERE bt_sum.operation_id = o.id
+                                                 AND bt_sum.status IN ($terminal)
+                                     ), 0) < 0 THEN '-'
+                                     ELSE '+'
+                             END";
+        }
+        return "CASE WHEN o.manager_user_id = :viewer_user_id THEN
                                      CASE
                                          WHEN COALESCE((
                                                  SELECT SUM(CASE WHEN bt_sum.sign = '+' THEN bt_sum.amount ELSE -bt_sum.amount END)
                                                  FROM bank_transactions bt_sum
                                                  WHERE bt_sum.operation_id = o.id
-                                                     AND bt_sum.status IN ('" . TransactionStatus::COMPLETED->value . "', '" . TransactionStatus::CONFIRMED->value . "')
+                                                     AND bt_sum.status IN ($terminal)
                                          ), 0) < 0 THEN '-'
                                          ELSE '+'
                                      END
@@ -587,90 +569,202 @@ class OperationService
                                          ), 0) < 0 THEN '-'
                                          ELSE '+'
                                      END
-                             END"
-                        : "CASE
-                                     WHEN COALESCE((
-                                             SELECT SUM(CASE WHEN bt_sum.sign = '+' THEN bt_sum.amount ELSE -bt_sum.amount END)
-                                             FROM bank_transactions bt_sum
-                                             WHERE bt_sum.operation_id = o.id
-                                                 AND bt_sum.status IN ('" . TransactionStatus::COMPLETED->value . "', '" . TransactionStatus::CONFIRMED->value . "')
-                                     ), 0) < 0 THEN '-'
-                                     ELSE '+'
                              END";
+    }
 
-        // --- Payment operations (SALARY_PAYMENT, EVENT_PAYMENT) ---
-        // Filter for transactions concerning the manager's account:
-        // - When manager_role is NOT NULL → target_role_context = o.manager_role
-        // - When manager_role is NULL (UNIT_ROLE/Personal) → target_user_id = o.manager_user_id AND target_role_context IS NULL
-        $managerAccountFilter = "(o.manager_role IS NOT NULL AND bt_sum.target_role_context = o.manager_role) "
+    /**
+     * Account filter for the PAYMENT (SALARY_PAYMENT / EVENT_PAYMENT) branch:
+     * when a :role is bound, filter by that role's account; otherwise filter by
+     * the operation manager's account (role-based or personal).
+     */
+    private function buildPaymentAccountFilter(array $params): string
+    {
+        if (isset($params[':role'])) {
+            return "bt_sum.target_role_context = :role";
+        }
+        return "(o.manager_role IS NOT NULL AND bt_sum.target_role_context = o.manager_role) "
             . "OR (o.manager_role IS NULL AND bt_sum.target_user_id = o.manager_user_id AND bt_sum.target_role_context IS NULL)";
+    }
 
-        // When a role context is provided (e.g. banker viewing /bank/banker), filter by that
-        // role's account instead of the manager's account. This shows the banker only the
-        // transactions that concern the banker account (e.g. org withholding), not the
-        // manager's personal total.
-        $paymentAccountFilter = isset($params[':role'])
-            ? "bt_sum.target_role_context = :role"
-            : $managerAccountFilter;
-
-        // Personal view (prioritizeOwnPendingEvent = true): show SUM of the viewer's own
-        // COMPLETED/CONFIRMED incoming transactions (target_user_id = viewer, no role context).
-        // This avoids picking a PENDING banker-tax transaction from the LATERAL JOIN.
-        // Role views (prioritizeOwnPendingEvent = false): show SUM of COMPLETED/CONFIRMED
-        // transactions concerning the relevant account (no PENDING fallback).
-        $paymentAmountExpression = $prioritizeOwnPendingEvent
-            ? "ABS(COALESCE((
+    /**
+     * Amount sub-expression for the SALARY_PAYMENT / EVENT_PAYMENT branch.
+     *
+     * - prioritize=true (personal view): sum of viewer's own COMPLETED/CONFIRMED
+     *   incoming (no role context).
+     * - prioritize=false (role/admin view): sum of COMPLETED/CONFIRMED concerning
+     *   the relevant account (paymentAccountFilter).
+     */
+    private function buildPaymentAmountExpression(bool $prioritize, array $params): string
+    {
+        $terminal = "'" . TransactionStatus::COMPLETED->value . "', '" . TransactionStatus::CONFIRMED->value . "'";
+        if ($prioritize) {
+            return "ABS(COALESCE((
                     SELECT SUM(CASE WHEN bt_sum.sign = '+' THEN bt_sum.amount ELSE -bt_sum.amount END)
                      FROM bank_transactions bt_sum
                      WHERE bt_sum.operation_id = o.id
                        AND bt_sum.target_user_id = :viewer_user_id
                        AND bt_sum.target_role_context IS NULL
-                       AND bt_sum.status IN ('" . TransactionStatus::COMPLETED->value . "', '" . TransactionStatus::CONFIRMED->value . "')
-               ), 0))"
-            : "ABS(COALESCE((
+                       AND bt_sum.status IN ($terminal)
+               ), 0))";
+        }
+        $accountFilter = $this->buildPaymentAccountFilter($params);
+        return "ABS(COALESCE((
                     SELECT SUM(CASE WHEN bt_sum.sign = '+' THEN bt_sum.amount ELSE -bt_sum.amount END)
                      FROM bank_transactions bt_sum
                      WHERE bt_sum.operation_id = o.id
-                       AND ($paymentAccountFilter)
-                       AND bt_sum.status IN ('" . TransactionStatus::COMPLETED->value . "', '" . TransactionStatus::CONFIRMED->value . "')
+                       AND ($accountFilter)
+                       AND bt_sum.status IN ($terminal)
                ), 0))";
+    }
 
-        $paymentSignExpression = $prioritizeOwnPendingEvent
-            ? "CASE
+    /**
+     * Sign sub-expression for the SALARY_PAYMENT / EVENT_PAYMENT branch.
+     * Mirrors buildPaymentAmountExpression(): same SUM, projecting the sign.
+     */
+    private function buildPaymentSignExpression(bool $prioritize, array $params): string
+    {
+        $terminal = "'" . TransactionStatus::COMPLETED->value . "', '" . TransactionStatus::CONFIRMED->value . "'";
+        if ($prioritize) {
+            return "CASE
                     WHEN COALESCE((
                         SELECT SUM(CASE WHEN bt_sum.sign = '+' THEN bt_sum.amount ELSE -bt_sum.amount END)
                          FROM bank_transactions bt_sum
                          WHERE bt_sum.operation_id = o.id
                            AND bt_sum.target_user_id = :viewer_user_id
                            AND bt_sum.target_role_context IS NULL
-                           AND bt_sum.status IN ('" . TransactionStatus::COMPLETED->value . "', '" . TransactionStatus::CONFIRMED->value . "')
+                           AND bt_sum.status IN ($terminal)
                     ), 0) < 0 THEN '-'
                     ELSE '+'
-               END"
-            : "CASE
+               END";
+        }
+        $accountFilter = $this->buildPaymentAccountFilter($params);
+        return "CASE
                     WHEN COALESCE((
                         SELECT SUM(CASE WHEN bt_sum.sign = '+' THEN bt_sum.amount ELSE -bt_sum.amount END)
                          FROM bank_transactions bt_sum
                          WHERE bt_sum.operation_id = o.id
-                           AND ($paymentAccountFilter)
-                           AND bt_sum.status IN ('" . TransactionStatus::COMPLETED->value . "', '" . TransactionStatus::CONFIRMED->value . "')
+                           AND ($accountFilter)
+                           AND bt_sum.status IN ($terminal)
                     ), 0) < 0 THEN '-'
                     ELSE '+'
                END";
+    }
 
-        $sql = "SELECT o.*, u.username AS created_by_username, mu.username AS manager_username,
+    /**
+     * Role-aware amount sub-expression for non-EVENT / non-PAYMENT operations
+     * (used only when :role is bound): net flow on that role's account from all
+     * transactions of the operation.
+     *
+     * Constant string (no dynamic input) — the gating (:role IS NOT NULL AND
+     * o.manager_role = :role) is applied by the caller (buildAmountSignCaseExpressions).
+     */
+    private function buildRoleAwareAmountExpression(): string
+    {
+        $statuses = "'" . TransactionStatus::PENDING->value . "','" . TransactionStatus::CONFIRMED->value . "','" . TransactionStatus::COMPLETED->value . "'";
+        return "ABS(COALESCE((
+                    SELECT SUM(CASE
+                        WHEN bt_sum.target_role_context = :role THEN bt_sum.amount
+                        WHEN bt_sum.initiator_role_context = :role THEN -bt_sum.amount
+                        WHEN bt_sum.target_role_context IS NULL AND o.manager_role = :role THEN bt_sum.amount
+                        ELSE 0
+                    END)
+                    FROM bank_transactions bt_sum
+                    WHERE bt_sum.operation_id = o.id
+                      AND bt_sum.status IN ($statuses)
+               ), 0))";
+    }
+
+    /**
+     * Role-aware sign sub-expression for non-EVENT / non-PAYMENT operations.
+     * Mirrors buildRoleAwareAmountExpression(): same SUM, projecting the sign.
+     */
+    private function buildRoleAwareSignExpression(): string
+    {
+        $statuses = "'" . TransactionStatus::PENDING->value . "','" . TransactionStatus::CONFIRMED->value . "','" . TransactionStatus::COMPLETED->value . "'";
+        return "CASE
+                    WHEN COALESCE((
+                        SELECT SUM(CASE
+                            WHEN bt_sum.target_role_context = :role THEN bt_sum.amount
+                            WHEN bt_sum.initiator_role_context = :role THEN -bt_sum.amount
+                            WHEN bt_sum.target_role_context IS NULL AND o.manager_role = :role THEN bt_sum.amount
+                            ELSE 0
+                        END)
+                        FROM bank_transactions bt_sum
+                        WHERE bt_sum.operation_id = o.id
+                          AND bt_sum.status IN ($statuses)
+                    ), 0) < 0 THEN '-'
+                    ELSE '+'
+               END";
+    }
+
+    /**
+     * Assemble the display-amount and display-sign CASE expressions.
+     *
+     * Branches:
+     *   1. EVENT          → eventAmount/eventSign
+     *   2. *_PAYMENT      → paymentAmount/paymentSign
+     *   3. role-aware     → roleAmount/roleSign  (only when :role is bound; gated
+     *      at SQL level to operations managed by the bound role)
+     *   4. ELSE           → COALESCE(dt.amount, 0) / COALESCE(dt.sign, '+')
+     *
+     * @return array{amount:string, sign:string}
+     */
+    private function buildAmountSignCaseExpressions(array $params, bool $prioritize): array
+    {
+        $eventAmount = $this->buildEventAmountExpression($prioritize);
+        $eventSign   = $this->buildEventSignExpression($prioritize);
+        $paymentAmount = $this->buildPaymentAmountExpression($prioritize, $params);
+        $paymentSign   = $this->buildPaymentSignExpression($prioritize, $params);
+
+        $amountCase = "CASE
+                           WHEN o.type = '" . OperationType::EVENT->value . "' THEN $eventAmount
+                           WHEN o.type IN ('" . OperationType::SALARY_PAYMENT->value . "', '" . OperationType::EVENT_PAYMENT->value . "') THEN $paymentAmount";
+        $signCase = "CASE
+                           WHEN o.type = '" . OperationType::EVENT->value . "' THEN $eventSign
+                           WHEN o.type IN ('" . OperationType::SALARY_PAYMENT->value . "', '" . OperationType::EVENT_PAYMENT->value . "') THEN $paymentSign";
+
+        if (isset($params[':role'])) {
+            // Gate the role-aware branch to operations actually managed by the bound role.
+            $roleAmount = $this->buildRoleAwareAmountExpression();
+            $roleSign   = $this->buildRoleAwareSignExpression();
+            $amountCase .= " WHEN :role IS NOT NULL AND o.manager_role = :role THEN $roleAmount";
+            $signCase   .= " WHEN :role IS NOT NULL AND o.manager_role = :role THEN $roleSign";
+        }
+
+        $amountCase .= " ELSE COALESCE(dt.amount, 0) END AS display_transaction_amount";
+        $signCase   .= " ELSE COALESCE(dt.sign, '+') END AS display_transaction_sign";
+
+        return ['amount' => $amountCase, 'sign' => $signCase];
+    }
+
+    /**
+     * Build the full history-query SQL string.
+     *
+     * Orchestrates the fragment builders into the final query: LATERAL display
+     * row, amount/sign CASE expressions, WHERE (EXISTS match OR managerCondition),
+     * type filter and ORDER BY. Pure (no DB access, no params mutation).
+     */
+    private function buildHistoryQuerySql(
+        string $matchCondition,
+        array $params,
+        bool $prioritizeOwnPendingEvent,
+        string $managerCondition,
+        string $excludeCondition = 'FALSE'
+    ): string {
+        $matchExists  = str_replace('bt.', 'bt0.', $matchCondition);
+        $matchDisplay = str_replace('bt.', 'btd.', $matchCondition);
+
+        $rolePriority           = $this->buildRolePriorityClause($params);
+        $eventPendingPriority   = $this->buildEventPendingPriorityOrder($prioritizeOwnPendingEvent);
+        ['amount' => $amountCase, 'sign' => $signCase] = $this->buildAmountSignCaseExpressions($params, $prioritizeOwnPendingEvent);
+
+        $bankTypes = implode("','", array_merge(OperationType::getBankTypes(), [OperationType::ASSET_PURCHASE->value]));
+
+        return "SELECT o.*, u.username AS created_by_username, mu.username AS manager_username,
                        dt.id AS display_transaction_id,
                        dt.transaction_type AS display_transaction_type,
-                       CASE
-                           WHEN o.type = '" . OperationType::EVENT->value . "' THEN $eventAmountExpression
-                           WHEN o.type IN ('" . OperationType::SALARY_PAYMENT->value . "', '" . OperationType::EVENT_PAYMENT->value . "') THEN $paymentAmountExpression
-                           ELSE COALESCE(dt.amount, 0)
-                       END AS display_transaction_amount,
-                       CASE
-                           WHEN o.type = '" . OperationType::EVENT->value . "' THEN $eventSignExpression
-                           WHEN o.type IN ('" . OperationType::SALARY_PAYMENT->value . "', '" . OperationType::EVENT_PAYMENT->value . "') THEN $paymentSignExpression
-                           ELSE COALESCE(dt.sign, '+')
-                       END AS display_transaction_sign,
+                       $amountCase,
+                       $signCase,
                        o.status AS display_transaction_status,
                        dt.initiator_user_id AS display_initiator_user_id,
                        dt.initiator_role_context AS display_initiator_role_context,
@@ -689,7 +783,7 @@ class OperationService
                     LEFT JOIN users ut ON ut.id = btd.target_user_id
                     WHERE btd.operation_id = o.id
                       AND ($matchDisplay)
-                                        ORDER BY $eventPendingPriorityOrder, $rolePriority btd.created_at ASC, btd.id ASC
+                    ORDER BY $eventPendingPriority, $rolePriority btd.created_at ASC, btd.id ASC
                     LIMIT 1
                 ) dt ON TRUE
                 WHERE (
@@ -713,13 +807,9 @@ class OperationService
                     )
                     OR ($managerCondition)
                 )
-                AND o.type IN ('" . implode("','", array_merge(OperationType::getBankTypes(), [OperationType::ASSET_PURCHASE->value])) . "')
+                AND o.type IN ('" . $bankTypes . "')
+                AND NOT ($excludeCondition)
                 ORDER BY o.created_at DESC, o.id DESC";
-
-        $stmt = $this->pdo->prepare($sql);
-        $stmt->execute($params);
-
-        return $stmt->fetchAll(\PDO::FETCH_CLASS, \App\Model\Operation::class);
     }
 
     /**

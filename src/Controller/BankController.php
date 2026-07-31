@@ -89,22 +89,6 @@ class BankController extends Controller
         ]);
     }
 
-    /**
-     * @deprecated Legacy endpoint kept for backward compatibility.
-     *             History is now embedded in /bank/admin.
-     */
-    public function adminHistory()
-    {
-        $this->requireRole(SystemRole::ADMIN, '/bank');
-        $operations = $this->operationService->getAdminHistoryOperations();
-        $this->render('bank/history_view', [
-            'pageTitle' => trans('bank.admin_history_title'),
-            'cardTitle' => trans('bank.admin_history_card'),
-            'operations' => $operations,
-            'showRoles' => true
-        ]);
-    }
-
     public function adminAddFunds()
     {
         $this->requireRole(SystemRole::ADMIN, '/bank');
@@ -268,27 +252,6 @@ class BankController extends Controller
         return $eventService->getUnassignedEventsByCreatorOrParticipants($user->getId());
     }
 
-    /**
-     * @deprecated Legacy endpoint kept for backward compatibility.
-     *             Personal history is now embedded in /bank.
-     */
-    public function personalHistory()
-    {
-        if (!$this->authService->isAuthenticated()) {
-            return $this->redirect('/');
-        }
-        $user = $this->authService->getCurrentUser();
-
-        $operations = $this->operationService->getPersonalHistoryOperations($user->getId());
-
-        $this->render('bank/history_view', [
-            'pageTitle' => trans('bank.personal_history_title'),
-            'cardTitle' => trans('bank.personal_history_card'),
-            'operations' => $operations,
-            'showRoles' => false
-        ]);
-    }
-
     public function banker()
     {
         if (!$this->authService->isAuthenticated()) {
@@ -348,27 +311,6 @@ class BankController extends Controller
         return $this->redirect('/bank/banker');
     }
 
-    /**
-     * @deprecated Legacy endpoint kept for backward compatibility.
-     *             Banker history is now embedded in /bank/banker.
-     */
-    public function bankerHistory()
-    {
-        if (!$this->authService->isAuthenticated()) {
-            return $this->redirect('/');
-        }
-        $this->requireRoleOrFlash(SystemRole::BANKER, '/bank', trans('bank.errors.unauthorized'));
-
-        $operations = $this->operationService->getAllRoleContextOperations();
-
-        $this->render('bank/history_view', [
-            'pageTitle' => trans('bank.banker_history_title'),
-            'cardTitle' => trans('bank.banker_history_card'),
-            'operations' => $operations,
-            'showRoles' => true
-        ]);
-    }
-
     public function bankerExpense()
     {
         if (!$this->authService->isAuthenticated()) {
@@ -394,29 +336,6 @@ class BankController extends Controller
         $operations = $this->operationService->getRoleHistoryOperations(SystemRole::CAPTAIN->value, $user->id);
         $this->render('bank/captain', [
             'operations' => $operations,
-        ]);
-    }
-
-    /**
-     * @deprecated Legacy endpoint kept for backward compatibility.
-     *             Captain history is now embedded in /bank/captain.
-     */
-    public function captainHistory()
-    {
-        if (!$this->authService->isAuthenticated()) {
-            return $this->redirect('/');
-        }
-        $this->requireAnyRole([SystemRole::CAPTAIN, SystemRole::BANKER], '/bank', trans('bank.errors.unauthorized'));
-
-        $user = $this->authService->getCurrentUser();
-        
-        $operations = $this->operationService->getRoleHistoryOperations(SystemRole::CAPTAIN->value, $user->id);
-
-        $this->render('bank/history_view', [
-            'pageTitle' => trans('bank.captain_history_title'),
-            'cardTitle' => trans('bank.captain_history_card'),
-            'operations' => $operations,
-            'showRoles' => true
         ]);
     }
 
@@ -552,29 +471,6 @@ class BankController extends Controller
             ],
             'hasConvertButton' => true,
         ];
-    }
-
-    /**
-     * @deprecated Legacy endpoint kept for backward compatibility.
-     *             Merchant history is now embedded in /bank/merchant.
-     */
-    public function merchantHistory()
-    {
-        if (!$this->authService->isAuthenticated()) {
-            return $this->redirect('/');
-        }
-        $this->requireAnyRole([SystemRole::MERCHANT, SystemRole::BANKER], '/bank', trans('bank.errors.unauthorized'));
-
-        $user = $this->authService->getCurrentUser();
-
-        $operations = $this->operationService->getRoleHistoryOperations(SystemRole::MERCHANT->value, $user->id);
-
-        $this->render('bank/history_view', [
-            'pageTitle' => trans('bank.merchant_history_title'),
-            'cardTitle' => trans('bank.merchant_history_card'),
-            'operations' => $operations,
-            'showRoles' => true
-        ]);
     }
 
     public function createDonation()

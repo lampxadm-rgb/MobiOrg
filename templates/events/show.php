@@ -149,13 +149,35 @@
                 <?php if (!$collabAvailable): ?>
                     <p class="text-muted small mb-2"><?= trans('admin_collab.event_share_participants_unavailable') ?></p>
                 <?php else: ?>
+                    <?php
+                        // Star Comms relay info from event_data
+                        $scAvailable = !empty($collabShare['event_data']['starcomms_available']);
+                        $scHostName  = $collabShare['event_data']['starcomms_host_org_name'] ?? '';
+                        $scHostId    = $collabShare['event_data']['starcomms_host_org_id'] ?? null;
+                    ?>
+                    <?php if ($scAvailable): ?>
+                        <div class="alert alert-warning py-2 mb-2 d-flex align-items-center gap-2">
+                            <i class="bi bi-broadcast"></i>
+                            <strong><?= trans('admin_collab.event_share_starcomms_available') ?></strong>
+                            <?php if ($scHostName): ?>
+                                <span class="badge text-bg-warning"><?= trans('admin_collab.starcomms_host_badge') ?>: <?= htmlspecialchars($scHostName) ?></span>
+                            <?php else: ?>
+                                <span class="text-muted">(<?= trans('admin_collab.event_share_starcomms_host_none') ?>)</span>
+                            <?php endif; ?>
+                        </div>
+                    <?php endif; ?>
                     <?php if (!empty($collabParticipants)): ?>
                         <h6 class="text-muted small text-uppercase mb-2"><?= trans('admin_collab.event_share_participating_orgs') ?></h6>
                         <ul class="list-group list-group-flush mb-2">
                             <?php foreach ($collabParticipants as $p): ?>
                                 <li class="list-group-item px-0">
                                     <div class="d-flex justify-content-between align-items-center">
-                                        <span><i class="bi bi-people-fill text-primary"></i> <?= htmlspecialchars($p['org']['name'] ?? '') ?></span>
+                                        <span>
+                                            <i class="bi bi-people-fill text-primary"></i> <?= htmlspecialchars($p['org']['name'] ?? '') ?>
+                                            <?php if ($scHostId !== null && (int)($p['org']['id'] ?? 0) === (int)$scHostId): ?>
+                                                <span class="badge text-bg-warning ms-1" title="<?= trans('admin_collab.starcomms_host_badge') ?>"><i class="bi bi-broadcast"></i></span>
+                                            <?php endif; ?>
+                                        </span>
                                         <span class="badge bg-primary rounded-pill"><?= (int)($p['participant_count'] ?? 0) ?></span>
                                     </div>
                                     <?php if (!empty($p['vehicle_list'])): ?>

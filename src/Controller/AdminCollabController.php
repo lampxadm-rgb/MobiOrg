@@ -85,6 +85,12 @@ class AdminCollabController extends Controller
         $pendingShareCount = $eventCollab->countPendingEventShares();
         $acceptedShares = $eventCollab->listAcceptedIncomingShares();
 
+        // Star Comms Premium status for the settings checkbox gate
+        $starcommsPremium = false;
+        if (class_exists(\App\Service\StarCommsService::class)) {
+            $starcommsPremium = (new \App\Service\StarCommsService())->isNetGenerationActive();
+        }
+
         $this->render('admin/collaboration', [
             'pageTitle'    => trans('admin_collab.title'),
             'settings'     => $settings,
@@ -98,6 +104,7 @@ class AdminCollabController extends Controller
             'outgoingEventShares'  => $outgoingShares['shares'] ?? [],
             'pendingShareCount'    => $pendingShareCount,
             'acceptedEventShares'  => $acceptedShares['shares'] ?? [],
+            'starcommsPremium'      => $starcommsPremium,
         ]);
     }
 
@@ -115,6 +122,14 @@ class AdminCollabController extends Controller
         $shareWarehouses  = isset($_POST['share_warehouses']);
         $shareTrade       = isset($_POST['share_trade']);
         $shareEvents      = isset($_POST['share_events']);
+        // share_starcomms is gated by Premium on the UI (disabled checkbox).
+        // If Premium is not active, force it off so a stale POST value or a
+        // re-enabled checkbox (Premium dropped) cannot keep it true.
+        $starcommsPremium = false;
+        if (class_exists(\App\Service\StarCommsService::class)) {
+            $starcommsPremium = (new \App\Service\StarCommsService())->isNetGenerationActive();
+        }
+        $shareStarcomms   = $starcommsPremium && isset($_POST['share_starcomms']);
         $sharedWarehouses = $_POST['shared_warehouses'] ?? [];
         $description      = $this->getPostString('description', '');
 
@@ -128,6 +143,7 @@ class AdminCollabController extends Controller
             'share_warehouses'  => $shareWarehouses,
             'share_trade'       => $shareTrade,
             'share_events'      => $shareEvents,
+            'share_starcomms'   => $shareStarcomms,
             'shared_warehouses' => $sharedWarehouses,
         ]);
 
@@ -136,6 +152,7 @@ class AdminCollabController extends Controller
             'share_warehouses'  => $shareWarehouses,
             'share_trade'       => $shareTrade,
             'share_events'      => $shareEvents,
+            'share_starcomms'   => $shareStarcomms,
             'shared_warehouses' => $sharedWarehouses,
             'description'       => $description,
         ]);
@@ -373,18 +390,18 @@ class AdminCollabController extends Controller
         // Build event_data snapshot
         $eventData = $this->buildEventDataSnapshot($event, $eventService);
 
-        // Determine Star Comms availability
+        // Determine Star Comms availability. The sender does NOT auto-claim
+        // host — the relay host is chosen manually by any participating org
+        // (sender or recipient) that has Star Comms Premium + share_starcomms
+        // enabled, via the "Claim Host" button. starcommsAvailable just marks
+        // the share as "Star Comms relay is possible".
         $starcommsAvailable = false;
-        $starcommsHostOrgId = null;
+        $starcommsHostOrgId = null;   // stays null — no auto-host
         $starcommsHostOrgName = null;
         if (class_exists(\App\Service\StarCommsService::class)) {
             $sc = new \App\Service\StarCommsService();
             if ($sc->isNetGenerationActive()) {
                 $starcommsAvailable = true;
-                $orgId = $this->eventCollab()->getOrgIdForHost();
-                if ($orgId !== null) {
-                    $starcommsHostOrgId = $orgId;
-                }
             }
         }
 
@@ -652,6 +669,55 @@ class AdminCollabController extends Controller
 
         $this->addFlash('success', trans('admin_collab.event_share_synced'));
         $this->redirect('/events/show?id=' . $eventId);
+    }
+
+    /**
+     * POST /admin/collaboration/events/claim-host — claim Star Comms hosting
+     * for a shared event. Only available to orgs with Star Comms Premium
+     * (isNetGenerationActive) and share_starcomms enabled in collab settings.
+     * First-come-first-served on the portal side; if the current host has
+     * lost share_starcomms eligibility the claim overrides (defense-in-depth).
+     */
+    public function claimStarCommsHost(): void
+    {
+        $this->enforceAdmin();
+        if (!$this->isPost()) {
+            return;
+        }
+
+        $shareId = $this->getInt('share_id', 0);
+        if ($shareId <= 0) {
+            $this->addFlash('danger', trans('admin_collab.event_share_claim_failed'));
+            $this->redirect('/admin/collaboration');
+        }
+
+        // Gate: must have Star Comms Premium active locally
+        if (!class_exists(\App\Service\StarCommsService::class)) {
+            $this->addFlash('danger', trans('admin_collab.starcomms_not_premium'));
+            $this->redirect('/admin/collaboration');
+        }
+        $sc = new \App\Service\StarCommsService();
+        if (!$sc->isNetGenerationActive()) {
+            $this->addFlash('danger', trans('admin_collab.starcomms_not_premium'));
+            $this->redirect('/admin/collaboration');
+        }
+
+        // Gate: must have share_starcomms enabled in collab settings
+        $settings = $this->collab->getSettings();
+        if (empty($settings['share_starcomms'])) {
+            $this->addFlash('danger', trans('admin_collab.starcomms_share_disabled'));
+            $this->redirect('/admin/collaboration');
+        }
+
+        $result = $this->eventCollab()->claimStarCommsHost($shareId);
+        if ($result !== null && !isset($result['error'])) {
+            $this->addFlash('success', trans('admin_collab.starcomms_host_claimed'));
+        } else {
+            $msg = $result['error'] ?? trans('admin_collab.event_share_claim_failed');
+            $this->addFlash('danger', $msg);
+        }
+
+        $this->redirect('/admin/collaboration');
     }
 
     // -------------------------------------------------------------------------

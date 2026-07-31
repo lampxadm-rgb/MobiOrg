@@ -109,6 +109,32 @@ class AdminStarCommsController extends Controller
         $this->settingService->set('starcomms_net_safety_delay_hours', (string)$safetyDelay);
         $this->settingService->set('starcomms_leader_net_name', $leaderNetName !== '' ? $leaderNetName : null);
 
+        // Coupling: if Star Comms Premium is no longer active (disabled, or
+        // shard URL/API key removed), automatically disable share_starcomms
+        // in the collaboration settings so the portal knows this org is no
+        // longer a candidate host. This is Level 1 of the auto-revoke flow.
+        $premiumNow = $enabled === '1' && $shardUrl !== '' && $apiKey !== '';
+        if (!$premiumNow) {
+            try {
+                $collab = new \App\Service\CollabClientService();
+                $settings = $collab->getSettings();
+                if ($settings !== null && !empty($settings['share_starcomms'])) {
+                    $collab->updateSettings([
+                        'visibility'        => $settings['visibility'] ?? 'closed',
+                        'share_warehouses'  => $settings['share_warehouses'] ?? false,
+                        'share_trade'       => $settings['share_trade'] ?? false,
+                        'share_events'      => $settings['share_events'] ?? false,
+                        'share_starcomms'   => false,
+                        'shared_warehouses' => $settings['shared_warehouses'] ?? [],
+                        'description'       => $settings['description'] ?? '',
+                    ]);
+                }
+            } catch (\Throwable $e) {
+                // Best-effort — don't fail the save if collab API is unreachable
+                error_log('[StarComms] Auto-disable share_starcomms failed: ' . $e->getMessage());
+            }
+        }
+
         $this->addFlash('success', trans('admin_starcomms.saved_success'));
         $this->redirect('/admin/starcomms');
     }

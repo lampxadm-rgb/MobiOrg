@@ -322,9 +322,12 @@ class EventSquadService
 
         // ── Org-to-Org Relay ──────────────────────────────────────
         //
-        // If this event is a shared copy (partner org), push our squad structure
-        // to the portal so the host can create relay nets.
-        // If this org is the Star Comms host, sync relay nets for all partners.
+        // Every participating org (sender OR recipient) with a collab_share_id
+        // pushes its own squad structure to the portal so the host can create
+        // relay nets. Only the Star Comms host (whoever event_data points to,
+        // sender OR recipient) additionally syncs relay nets.
+        // Auto-revoke (Level 3): if this org IS the host but Premium is no
+        // longer active, archive relay nets + release host on the portal.
         $stmt = $this->db->prepare(
             'SELECT collab_share_id, is_shared_copy FROM discord_events WHERE id = ?'
         );
@@ -332,13 +335,26 @@ class EventSquadService
         $eventRow = $stmt->fetch(\PDO::FETCH_ASSOC);
         if ($eventRow && !empty($eventRow['collab_share_id'])) {
             $shareId = (int)$eventRow['collab_share_id'];
-            if ((int)$eventRow['is_shared_copy'] === 1) {
-                // Partner: push squad structure to portal
-                $this->pushSquadStructureToPortal($eventId, $shareId);
-            } else {
-                // Original (sender): check if we are the Star Comms host
-                if ($this->isStarCommsHost($eventId)) {
+
+            // Every participant pushes its own squad structure
+            $this->pushSquadStructureToPortal($eventId, $shareId);
+
+            // Only the host syncs relay nets (or auto-releases if Premium lost)
+            if ($this->isStarCommsHost($eventId)) {
+                if ($sc->isNetGenerationActive()) {
                     $this->syncRelayNets($eventId, $shareId);
+                } else {
+                    // Level 3 auto-revoke: host lost Premium — archive + release
+                    try {
+                        $this->archiveAllRelayNets($eventId);
+                    } catch (\Throwable $e) {
+                        error_log('[StarComms Relay] auto-revoke archiveAllRelayNets failed: ' . $e->getMessage());
+                    }
+                    try {
+                        (new EventCollabService())->releaseStarCommsHost($shareId);
+                    } catch (\Throwable $e) {
+                        error_log('[StarComms Relay] auto-revoke releaseStarCommsHost failed: ' . $e->getMessage());
+                    }
                 }
             }
         }
@@ -926,6 +942,8 @@ class EventSquadService
 
     /**
      * Check if this org is the Star Comms host for a shared event.
+     * Uses a direct share lookup by id (works for both sender/outgoing and
+     * recipient/incoming shares) rather than only listing outgoing shares.
      */
     public function isStarCommsHost(int $eventId): bool
     {
@@ -945,14 +963,16 @@ class EventSquadService
                 return false;
             }
 
-            // Check outgoing shares to find the event_data with host info
-            $outgoing = $eventCollab->listOutgoingEventShares();
-            foreach ($outgoing['shares'] ?? [] as $share) {
-                if ((int)$share['id'] === (int)$shareId) {
-                    $hostOrgId = $share['event_data']['starcomms_host_org_id'] ?? null;
-                    return $hostOrgId !== null && (int)$hostOrgId === $orgId;
-                }
+            // Direct lookup by share id — works for both outgoing (sender)
+            // and incoming (recipient) shares. event_data contains the host.
+            $detail = $eventCollab->getEventShareDetail((int)$shareId);
+            $share = $detail['share'] ?? null;
+            if ($share === null) {
+                return false;
             }
+            $eventData = $share['event_data'] ?? [];
+            $hostOrgId = $eventData['starcomms_host_org_id'] ?? null;
+            return $hostOrgId !== null && (int)$hostOrgId === $orgId;
         } catch (\Throwable $e) {
             error_log("[StarComms Relay] isStarCommsHost failed: " . $e->getMessage());
         }

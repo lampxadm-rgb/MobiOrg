@@ -79,6 +79,18 @@ use App\Enum\SystemRole;
                                     <?= !empty($settings['share_events']) ? 'checked' : '' ?>>
                                 <label class="form-check-label" for="share_ev"><?= trans('admin_collab.share_events') ?></label>
                             </div>
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" id="share_sc"
+                                    name="share_starcomms"
+                                    <?= !$starcommsPremium ? 'disabled' : '' ?>
+                                    <?= !empty($settings['share_starcomms']) ? 'checked' : '' ?>>
+                                <label class="form-check-label <?= !$starcommsPremium ? 'text-muted' : '' ?>" for="share_sc" <?= !$starcommsPremium ? 'title="' . trans('admin_collab.share_starcomms_requires_premium') . '"' : '' ?>>
+                                    <i class="bi bi-broadcast"></i> <?= trans('admin_collab.share_starcomms') ?>
+                                </label>
+                                <?php if (!$starcommsPremium): ?>
+                                    <div class="form-text"><?= trans('admin_collab.share_starcomms_requires_premium') ?></div>
+                                <?php endif; ?>
+                            </div>
                         </div>
 
                         <!-- Warehouse selection -->
@@ -252,6 +264,9 @@ use App\Enum\SystemRole;
                                                 <?php endif; ?>
                                                 <?php if (!empty($org['share_events'])): ?>
                                                     <span class="badge text-bg-success"><?= trans('admin_collab.share_events') ?></span>
+                                                <?php endif; ?>
+                                                <?php if (!empty($org['share_starcomms'])): ?>
+                                                    <span class="badge text-bg-warning" title="<?= trans('admin_collab.share_starcomms') ?>"><i class="bi bi-broadcast"></i></span>
                                                 <?php endif; ?>
                                             </div>
                                         </div>
@@ -480,7 +495,20 @@ use App\Enum\SystemRole;
                                                 <i class="bi bi-broadcast"></i>
                                                 <?= trans('admin_collab.event_share_starcomms_available') ?>
                                                 <?php if (!empty($ed['starcomms_host_org_name'])): ?>
-                                                    (<?= trans('admin_collab.event_share_starcomms_host_org') ?>: <?= htmlspecialchars($ed['starcomms_host_org_name']) ?>)
+                                                    <span class="badge text-bg-warning ms-1">
+                                                        <i class="bi bi-broadcast"></i>
+                                                        <?= trans('admin_collab.starcomms_host_badge') ?>: <?= htmlspecialchars($ed['starcomms_host_org_name']) ?>
+                                                    </span>
+                                                <?php elseif ($starcommsPremium && !empty($settings['share_starcomms'])): ?>
+                                                    <form method="post" action="/admin/collaboration/events/claim-host" class="d-inline-block ms-1">
+                                                        <?= csrf_field() ?>
+                                                        <input type="hidden" name="share_id" value="<?= (int)$share['id'] ?>">
+                                                        <button type="submit" class="btn btn-outline-warning btn-sm">
+                                                            <i class="bi bi-broadcast"></i> <?= trans('admin_collab.claim_starcomms_host') ?>
+                                                        </button>
+                                                    </form>
+                                                <?php else: ?>
+                                                    <span class="text-muted ms-1">(<?= trans('admin_collab.event_share_starcomms_host_none') ?>)</span>
                                                 <?php endif; ?>
                                             </div>
                                         <?php endif; ?>

@@ -140,8 +140,16 @@ class StarCommsService
             $scopes   = $response['scopes'] ?? ($response['keyScopes'] ?? null);
             $missing  = [];
             if (is_array($scopes)) {
+                // Core scopes required for event net generation + relay
                 $required = ['write:nets', 'write:assignments', 'write:archive'];
+                // Optional scopes for URI Links (guest connection shortcuts)
+                $optionalUri = ['write:uri', 'write:uri:org-link', 'read:uri', 'manage:uri'];
                 foreach ($required as $scope) {
+                    if (!in_array($scope, $scopes, true)) {
+                        $missing[] = $scope;
+                    }
+                }
+                foreach ($optionalUri as $scope) {
                     if (!in_array($scope, $scopes, true)) {
                         $missing[] = $scope;
                     }
@@ -721,6 +729,90 @@ class StarCommsService
             error_log('[StarComms] setRules() failed: ' . $e->getMessage());
             return false;
         }
+    }
+
+    // ── URI Links (launch shortcuts) ────────────────────────────────
+
+    /**
+     * List all URI launch links on the shard.
+     * Requires ``read:uri`` scope. Returns links without tokens.
+     *
+     * @return array|null  List of [{id, name, action, ...}] or null on failure.
+     */
+    public function listUriLinks(): ?array
+    {
+        try {
+            $data = $this->request('GET', '/api/v1/uri-links');
+            return $data['links'] ?? ($data['data'] ?? $data);
+        } catch (\Throwable $e) {
+            error_log('[StarComms] listUriLinks() failed: ' . $e->getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Create a URI launch link (shard-local shortcut that opens ``starcomms://``).
+     *
+     * The most useful action for cross-org relay guests is ``join:org-link``,
+     * which opens the desktop client and connects the user to the shard.
+     * The user still logs in / passes normal Discord checks on the shard.
+     *
+     * Requires ``write:uri`` scope (+ ``write:uri:org-link`` for org-link action).
+     *
+     * @param string $name    Display name for the link (shown in the launcher).
+     * @param string $action  Launch action, e.g. ``join:org-link``.
+     * @return array|null  {id, token, ...} or null on failure. Token is shown once.
+     */
+    public function createUriLink(string $name, string $action = 'join:org-link'): ?array
+    {
+        try {
+            $data = $this->request('POST', '/api/v1/uri-links', [
+                'name'   => $name,
+                'action' => $action,
+            ]);
+            // The API returns the created link with a one-time token.
+            return is_array($data) ? $data : null;
+        } catch (\Throwable $e) {
+            error_log('[StarComms] createUriLink() failed: ' . $e->getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Revoke (delete) a URI launch link by id.
+     * Requires ``manage:uri`` scope.
+     *
+     * @param string $linkId  The URI link id (e.g. ``uri_abc``).
+     * @return bool
+     */
+    public function revokeUriLink(string $linkId): bool
+    {
+        try {
+            $this->request('POST', '/api/v1/uri-links/revoke', ['id' => $linkId]);
+            return true;
+        } catch (\Throwable $e) {
+            error_log('[StarComms] revokeUriLink() failed: ' . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Build the public launcher URL for a URI link.
+     *
+     * The launcher tries to open the desktop client via the ``starcomms://``
+     * protocol and shows install help if the protocol isn't registered.
+     *
+     * @param string $linkId   The URI link id returned by createUriLink().
+     * @param string $token    The one-time token returned by createUriLink().
+     * @return string  The full launcher URL.
+     */
+    public function buildLauncherUrl(string $linkId, string $token): string
+    {
+        $shard = $this->getShardUrl();
+        return 'https://star-comms.org/launch'
+            . '?shard=' . urlencode($shard)
+            . '&id=' . urlencode($linkId)
+            . '&token=' . urlencode($token);
     }
 
     // ── Internal ─────────────────────────────────────────────────────

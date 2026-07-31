@@ -331,6 +331,22 @@ class EventCollabService
         ]);
     }
 
+    /**
+     * Release Star Comms hosting for an event share (internal — called by the
+     * host container when Premium is dropped, after archiving relay nets).
+     * Only succeeds if the caller is the current host.
+     */
+    public function releaseStarCommsHost(int $shareId): ?array
+    {
+        $orgId = $this->orgId();
+        if ($orgId === null) {
+            return null;
+        }
+        return $this->post('/collab/events/' . $shareId . '/release-starcomms-host', [
+            'org_id' => $orgId,
+        ]);
+    }
+
     // -------------------------------------------------------------------------
     // HTTP helpers (cURL — mirrors CollabClientService but with configurable timeout)
     // -------------------------------------------------------------------------

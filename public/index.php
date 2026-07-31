@@ -234,6 +234,7 @@ $routes = [
     'POST /admin/collaboration/events/accept'     => [\App\Controller\AdminCollabController::class, 'acceptEventShare'],
     'POST /admin/collaboration/events/decline'    => [\App\Controller\AdminCollabController::class, 'declineEventShare'],
     'POST /admin/collaboration/events/withdraw'   => [\App\Controller\AdminCollabController::class, 'withdrawEventShare'],
+    'POST /admin/collaboration/events/claim-host' => [\App\Controller\AdminCollabController::class, 'claimStarCommsHost'],
     'POST /admin/collaboration/events/sync'       => [\App\Controller\AdminCollabController::class, 'syncEventShareData'],
     'GET /admin/collaboration/events/incoming-widget' => [\App\Controller\AdminCollabController::class, 'eventSharesWidget'],
     'GET /admin/collaboration/events/participants'     => [\App\Controller\AdminCollabController::class, 'eventShareParticipants'],

@@ -9,7 +9,7 @@ use App\Enum\SystemRole;
     <div class="row g-4 justify-content-center mb-4">
         <!-- Donation Card -->
         <div class="col-6 col-md-4 col-lg-3">
-            <a href="/bank/donate" class="card h-100 text-decoration-none text-dark shadow-sm admin-card">
+            <button type="button" class="card h-100 text-decoration-none text-dark shadow-sm admin-card" hx-get="/bank/donate?from=<?= urlencode($_SERVER['REQUEST_URI']) ?>" hx-target="#modal-container">
                 <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
                     <div class="mb-lg-3 mb-sm-2 text-primary">
                         <i class="bi bi-plus-circle" style="font-size: 3rem;"></i>
@@ -17,12 +17,12 @@ use App\Enum\SystemRole;
                     <h5 class="card-title text-primary fw-bold mb-lg-2 mb-sm-1"><?= trans('bank.donation_card') ?></h5>
                     <p class="card-text small text-muted"><?= trans('bank.donation_card_desc', ['name' => config("app.name")]) ?></p>
                 </div>
-            </a>
+            </button>
         </div>
 
         <!-- Events Card -->
         <div class="col-6 col-md-4 col-lg-3">
-            <a href="/bank/events" class="card h-100 text-decoration-none text-dark shadow-sm admin-card">
+            <button type="button" class="card h-100 text-decoration-none text-dark shadow-sm admin-card" hx-get="/bank/events?from=<?= urlencode($_SERVER['REQUEST_URI']) ?>" hx-target="#modal-container">
                 <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
                     <div class="mb-lg-3 mb-sm-2 text-primary">
                         <i class="bi bi-calendar-event" style="font-size: 3rem;"></i>
@@ -30,7 +30,7 @@ use App\Enum\SystemRole;
                     <h5 class="card-title text-primary fw-bold mb-lg-2 mb-sm-1"><?= trans('bank.events_card') ?></h5>
                     <p class="card-text small text-muted"><?= trans('bank.events_card_desc') ?></p>
                 </div>
-            </a>
+            </button>
         </div>
 
         <?php if (user_can(SystemRole::ADMIN)): ?>
@@ -51,12 +51,12 @@ use App\Enum\SystemRole;
         <?php if (user_can(SystemRole::BANKER)): ?>
         <!-- Banker Tools Card -->
         <div class="col-6 col-md-4 col-lg-3">
-            <a href="/bank/banker" class="card h-100 text-decoration-none text-dark shadow-sm admin-card border-info">
+            <a href="/bank/banker" class="card h-100 text-decoration-none text-dark shadow-sm admin-card">
                 <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
-                    <div class="mb-lg-3 mb-sm-2 text-info">
+                    <div class="mb-lg-3 mb-sm-2 text-primary">
                         <i class="bi bi-briefcase-fill" style="font-size: 3rem;"></i>
                     </div>
-                    <h5 class="card-title text-info fw-bold mb-lg-2 mb-sm-1"><?= trans('bank.banker_tools') ?></h5>
+                    <h5 class="card-title text-primary fw-bold mb-lg-2 mb-sm-1"><?= trans('bank.banker_tools') ?></h5>
                     <p class="card-text small text-muted"><?= trans('bank.banker_tools_desc') ?></p>
                 </div>
             </a>
@@ -66,12 +66,12 @@ use App\Enum\SystemRole;
         <?php if (user_can(SystemRole::CAPTAIN)): ?>
         <!-- Captain Tools Card -->
         <div class="col-6 col-md-4 col-lg-3">
-            <a href="/bank/captain" class="card h-100 text-decoration-none text-dark shadow-sm admin-card border-warning">
+            <a href="/bank/captain" class="card h-100 text-decoration-none text-dark shadow-sm admin-card">
                 <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
-                    <div class="mb-lg-3 mb-sm-2 text-warning">
+                    <div class="mb-lg-3 mb-sm-2 text-primary">
                         <i class="bi bi-star-fill" style="font-size: 3rem;"></i>
                     </div>
-                    <h5 class="card-title text-warning fw-bold mb-lg-2 mb-sm-1"><?= trans('bank.captain_tools') ?></h5>
+                    <h5 class="card-title text-primary fw-bold mb-lg-2 mb-sm-1"><?= trans('bank.captain_tools') ?></h5>
                     <p class="card-text small text-muted"><?= trans('bank.captain_tools_desc') ?></p>
                 </div>
             </a>
@@ -81,18 +81,19 @@ use App\Enum\SystemRole;
         <?php if (user_can(SystemRole::MERCHANT)): ?>
         <!-- Merchant Tools Card -->
         <div class="col-6 col-md-4 col-lg-3">
-            <a href="/bank/merchant" class="card h-100 text-decoration-none text-dark shadow-sm admin-card border-success">
+            <a href="/bank/merchant" class="card h-100 text-decoration-none text-dark shadow-sm admin-card">
                 <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
-                    <div class="mb-lg-3 mb-sm-2 text-success">
+                    <div class="mb-lg-3 mb-sm-2 text-primary">
                         <i class="bi bi-cart-fill" style="font-size: 3rem;"></i>
                     </div>
-                    <h5 class="card-title text-success fw-bold mb-lg-2 mb-sm-1"><?= trans('bank.merchant_tools') ?></h5>
+                    <h5 class="card-title text-primary fw-bold mb-lg-2 mb-sm-1"><?= trans('bank.merchant_tools') ?></h5>
                     <p class="card-text small text-muted"><?= trans('bank.merchant_tools_desc') ?></p>
                 </div>
             </a>
         </div>
         <?php endif; ?>
     </div>
+    <div id="modal-container"></div>
 
     <!-- Personal Transaction History -->
     <div class="card shadow-sm border-0 border-secondary">

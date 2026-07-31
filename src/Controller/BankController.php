@@ -15,9 +15,11 @@ use App\Service\UserService;
 use App\Service\EventService;
 use App\Service\NotificationService;
 use App\Controller\OperationController;
+use App\Core\ReturnPathResolver;
 
 class BankController extends Controller
 {
+    use ReturnPathResolver;
     private AuthService $authService;
     private TransactionService $transactionService;
     private RoleService $roleService;
@@ -106,14 +108,26 @@ class BankController extends Controller
     public function adminAddFunds()
     {
         $this->requireRole(SystemRole::ADMIN, '/bank');
-        
+
+        $this->renderPartial('bank/_manage_funds_modal', [
+            'returnPath'    => $this->deriveReturnPath('/bank'),
+            'eligibleUsers' => $this->getEligibleFundsUsers(),
+        ]);
+    }
+
+    /**
+     * Build the list of users holding at least one eligible role account.
+     * Shared by adminAddFunds() (GET) and adminAddFundsSubmit() (error re-render).
+     */
+    private function getEligibleFundsUsers(): array
+    {
         $userService = new UserService();
         $users = $userService->findAll();
-        
+
         $roleService = new RoleService();
         $eligibleRoles = [SystemRole::BANKER, SystemRole::CAPTAIN, SystemRole::MERCHANT, SystemRole::STOREKEEPER];
         $eligibleUsers = [];
-        
+
         foreach ($users as $u) {
             $discordRoles = $u->getRolesArray();
             $userSystemRoles = [];
@@ -124,7 +138,7 @@ class BankController extends Controller
                     $userSystemRoles[] = $sr;
                 }
             }
-            
+
             $matches = [];
             foreach ($userSystemRoles as $usr) {
                 if (in_array($usr, $eligibleRoles, true)) {
@@ -132,25 +146,23 @@ class BankController extends Controller
                 }
             }
             $matches = array_unique($matches);
-            
+
             if (!empty($matches)) {
                 $eligibleUsers[] = [
                     'id' => $u->id,
                     'username' => $u->username,
-                    'roles' => array_values($matches)
+                    'roles' => array_values($matches),
                 ];
             }
         }
-        
-        $this->render('bank/admin_manage_funds', [
-            'eligibleUsers' => $eligibleUsers
-        ]);
+
+        return $eligibleUsers;
     }
 
     public function adminAddFundsSubmit()
     {
         $this->requireRole(SystemRole::ADMIN, '/bank');
-        
+
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $amount = floatval($_POST['amount'] ?? 0);
             if (empty($amount) && !empty($_POST['amount_visible'])) {
@@ -159,19 +171,26 @@ class BankController extends Controller
             $targetUserId = intval($_POST['target_user_id'] ?? 0);
             $targetRole = $_POST['target_role'] ?? '';
             $sign = strval($_POST['sign'] ?? '+');
-            
+
             if ($sign !== '+' && $sign !== '-') {
                 $sign = '+';
             }
-            
+
             if ($amount <= 0 || $targetUserId <= 0 || empty($targetRole)) {
-                $this->addFlash('error', trans('bank.errors.invalid_input'));
-                return $this->redirect('/bank/admin/manage-funds');
+                $this->renderPartial('bank/_manage_funds_modal', [
+                    'returnPath'    => $this->resolveReturnPath('/bank'),
+                    'eligibleUsers' => $this->getEligibleFundsUsers(),
+                    'error'         => trans('bank.errors.invalid_input'),
+                    'oldSign'       => $sign,
+                    'oldTargetUserId' => $targetUserId,
+                    'oldTargetRole' => $targetRole,
+                ]);
+                return;
             }
-            
+
             $currentUser = $this->authService->getCurrentUser();
             $this->operationService->executeAdminAdjustment($currentUser->id ?? $currentUser['id'], $targetUserId, SystemRole::tryFrom($targetRole), $amount, $sign);
-            
+
             $this->addFlash('success', $sign === '+' ? trans('bank.messages.funds_added') : trans('bank.messages.funds_deducted'));
             return $this->redirect('/bank/admin');
         }
@@ -211,10 +230,9 @@ class BankController extends Controller
         if (!$this->authService->isAuthenticated()) {
             return $this->redirect('/');
         }
-        $user = $this->authService->getCurrentUser();
 
-        $this->render('bank/donate', [
-            'user' => $user,
+        $this->renderPartial('bank/_donate_modal', [
+            'returnPath' => $this->deriveReturnPath('/bank'),
         ]);
     }
 
@@ -224,16 +242,30 @@ class BankController extends Controller
             return $this->redirect('/');
         }
 
-        $user = $this->authService->getCurrentUser();
-        $pendingEventOperations = $this->operationService->getPendingEventOperationsForUser($user->getId());
-        $eventService = new EventService();
-        $unassignedEvents = $eventService->getUnassignedEventsByCreatorOrParticipants($user->getId());
-
-        $this->render('bank/events', [
-            'user' => $user,
-            'pendingEventOperations' => $pendingEventOperations,
-            'unassignedEvents' => $unassignedEvents,
+        $this->renderPartial('bank/_events_modal', [
+            'returnPath'               => $this->deriveReturnPath('/bank'),
+            'pendingEventOperations'   => $this->getPendingEventOperationsForCurrentUser(),
+            'unassignedEvents'         => $this->getUnassignedEventsForCurrentUser(),
         ]);
+    }
+
+    /**
+     * Fetch pending EVENT operations for the current user (shared by GET + error re-render).
+     */
+    private function getPendingEventOperationsForCurrentUser(): array
+    {
+        $user = $this->authService->getCurrentUser();
+        return $this->operationService->getPendingEventOperationsForUser($user->getId());
+    }
+
+    /**
+     * Fetch unassigned events for the current user (shared by GET + error re-render).
+     */
+    private function getUnassignedEventsForCurrentUser(): array
+    {
+        $user = $this->authService->getCurrentUser();
+        $eventService = new EventService();
+        return $eventService->getUnassignedEventsByCreatorOrParticipants($user->getId());
     }
 
     /**
@@ -281,25 +313,33 @@ class BankController extends Controller
         }
         $this->requireRoleOrFlash(SystemRole::BANKER, '/bank', trans('bank.errors.unauthorized'));
 
+        $this->renderPartial('bank/_transfer_modal', $this->buildBankerTransferConfig());
+    }
+
+    /**
+     * Build the transfer modal config for the banker variant (shared by GET + error re-render).
+     */
+    private function buildBankerTransferConfig(): array
+    {
         $taxPercentage = $this->transactionService->getTaxPercentage();
         $captains = $this->roleService->getUsersByRole(SystemRole::CAPTAIN);
         $merchants = $this->roleService->getUsersByRole(SystemRole::MERCHANT);
 
-        $this->render('bank/transfer_form', [
-            'backUrl' => '/bank/banker',
-            'pageTitle' => trans('bank.transfer_funds_title'),
-            'cardTheme' => 'info',
+        return [
+            'returnPath'    => $this->deriveReturnPath('/bank'),
+            'cardTheme'     => 'info',
+            'pageTitle'     => trans('bank.transfer_funds_title'),
             'taxPercentage' => $taxPercentage,
             'transferOptions' => [
-                'banker_to_captain' => trans('bank.transfer.banker_to_captain'),
-                'banker_to_merchant' => trans('bank.transfer.banker_to_merchant')
+                'banker_to_captain'  => trans('bank.transfer.banker_to_captain'),
+                'banker_to_merchant' => trans('bank.transfer.banker_to_merchant'),
             ],
             'userLists' => [
-                'banker_to_captain' => $captains,
-                'banker_to_merchant' => $merchants
+                'banker_to_captain'  => $captains,
+                'banker_to_merchant' => $merchants,
             ],
-            'hasConvertButton' => false
-        ]);
+            'hasConvertButton' => false,
+        ];
     }
 
     public function bankerApprovals() //CONTROLLARE SE SI PUO' ELIMINARE O FUSIONARE CON bankerTransfer, visto che ora le pending sono tutte in /bank/banker
@@ -336,11 +376,10 @@ class BankController extends Controller
         }
         $this->requireRoleOrFlash(SystemRole::BANKER, '/bank', trans('bank.errors.unauthorized'));
 
-        $this->render('bank/expense_form', [
-            'backUrl' => '/bank/banker',
-            'submitUrl' => '/bank/expense',
+        $this->renderPartial('bank/_expense_modal', [
+            'returnPath'  => $this->deriveReturnPath('/bank'),
             'roleContext' => SystemRole::BANKER->value,
-            'roleLabel' => trans('roles.banker'),
+            'roleLabel'   => trans('roles.banker'),
         ]);
     }
 
@@ -388,11 +427,10 @@ class BankController extends Controller
         }
         $this->requireAnyRole([SystemRole::CAPTAIN, SystemRole::BANKER], '/bank', trans('bank.errors.unauthorized'));
 
-        $this->render('bank/expense_form', [
-            'backUrl' => '/bank/captain',
-            'submitUrl' => '/bank/expense',
+        $this->renderPartial('bank/_expense_modal', [
+            'returnPath'  => $this->deriveReturnPath('/bank'),
             'roleContext' => SystemRole::CAPTAIN->value,
-            'roleLabel' => trans('roles.captain'),
+            'roleLabel'   => trans('roles.captain'),
         ]);
     }
 
@@ -408,7 +446,7 @@ class BankController extends Controller
 
         $roleContext = strtolower(trim((string)($_POST['role_context'] ?? '')));
         $roleEnum = null;
-        $formRedirect = '/bank';
+        $roleLabel = '';
         $successRedirect = '/bank';
 
         if ($roleContext === SystemRole::BANKER->value) {
@@ -417,7 +455,7 @@ class BankController extends Controller
                 return $this->redirect('/bank');
             }
             $roleEnum = SystemRole::BANKER;
-            $formRedirect = '/bank/banker/expense';
+            $roleLabel = trans('roles.banker');
             $successRedirect = '/bank/banker';
         } elseif ($roleContext === SystemRole::CAPTAIN->value) {
             if (!user_can(SystemRole::CAPTAIN) && !user_can(SystemRole::BANKER)) {
@@ -425,7 +463,7 @@ class BankController extends Controller
                 return $this->redirect('/bank');
             }
             $roleEnum = SystemRole::CAPTAIN;
-            $formRedirect = '/bank/captain/expense';
+            $roleLabel = trans('roles.captain');
             $successRedirect = '/bank/captain';
         } else {
             $this->addFlash('error', trans('bank.errors.invalid_expense_context'));
@@ -439,18 +477,27 @@ class BankController extends Controller
         $notes = trim($_POST['notes'] ?? '');
 
         if ($amount <= 0) {
-            $this->addFlash('error', trans('bank.errors.invalid_amount'));
-            return $this->redirect($formRedirect);
+            $this->renderPartial('bank/_expense_modal', [
+                'returnPath'  => $this->resolveReturnPath('/bank'),
+                'roleContext' => $roleContext,
+                'roleLabel'   => $roleLabel,
+                'error'       => trans('bank.errors.invalid_amount'),
+                'oldNotes'    => $notes,
+            ]);
+            return;
         }
 
         $user = $this->authService->getCurrentUser();
         $currentFunds = $this->transactionService->getUserRoleFunds($user->getId(), $roleEnum);
         if ($amount > $currentFunds) {
-            $this->addFlash(
-                'error',
-                trans('bank.errors.insufficient_role_funds', ['available' => number_format($currentFunds, 0, ',', '.')])
-            );
-            return $this->redirect($formRedirect);
+            $this->renderPartial('bank/_expense_modal', [
+                'returnPath'  => $this->resolveReturnPath('/bank'),
+                'roleContext' => $roleContext,
+                'roleLabel'   => $roleLabel,
+                'error'       => trans('bank.errors.insufficient_role_funds', ['available' => number_format($currentFunds, 0, ',', '.')]),
+                'oldNotes'    => $notes,
+            ]);
+            return;
         }
 
         $this->operationService->createExpense($user->getId(), $roleContext, $amount, $notes);
@@ -480,23 +527,31 @@ class BankController extends Controller
             return $this->redirect('/');
         }
         $this->requireAnyRole([SystemRole::MERCHANT, SystemRole::BANKER], '/bank', trans('bank.errors.unauthorized'));
-        
+
+        $this->renderPartial('bank/_transfer_modal', $this->buildMerchantTransferConfig());
+    }
+
+    /**
+     * Build the transfer modal config for the merchant variant (shared by GET + error re-render).
+     */
+    private function buildMerchantTransferConfig(): array
+    {
         $taxPercentage = $this->transactionService->getTaxPercentage();
         $bankers = $this->roleService->getUsersByRole(SystemRole::BANKER);
 
-        $this->render('bank/transfer_form', [
-            'backUrl' => '/bank/merchant',
-            'pageTitle' => trans('bank.transfer_trade_funds_title'),
-            'cardTheme' => 'success',
+        return [
+            'returnPath'    => $this->deriveReturnPath('/bank'),
+            'cardTheme'     => 'success',
+            'pageTitle'     => trans('bank.transfer_trade_funds_title'),
             'taxPercentage' => $taxPercentage,
             'transferOptions' => [
-                'merchant_to_banker' => trans('bank.transfer.merchant_to_banker')
+                'merchant_to_banker' => trans('bank.transfer.merchant_to_banker'),
             ],
             'userLists' => [
-                'merchant_to_banker' => $bankers
+                'merchant_to_banker' => $bankers,
             ],
-            'hasConvertButton' => true
-        ]);
+            'hasConvertButton' => true,
+        ];
     }
 
     /**
@@ -538,44 +593,49 @@ class BankController extends Controller
             $typeVal = $_POST['type'] ?? TransactionType::DONATION->value;
             $type = TransactionType::tryFrom($typeVal) ?? TransactionType::DONATION;
             $notes = $_POST['notes'] ?? null;
-            
-            // Standard user donations are ALWAYS pending and negative for user? Actually donations add funds to org. 
-            // the legacy system had $segno = '+' for donations. 
+
+            // Standard user donations are ALWAYS pending and negative for user? Actually donations add funds to org.
+            // the legacy system had $segno = '+' for donations.
             $sign = '+';
-            
+
             if ($amount <= 0) {
-                $this->addFlash('error', trans('bank.errors.invalid_amount'));
-            } else {
-                $isBanker = user_can(SystemRole::BANKER);
-                if ($type === TransactionType::DONATION) {
-                    $operationId = $this->operationService->createUserIncome($user->getId(), $type, $amount, $notes, $isBanker);
-                    if ($isBanker) {
-                        $this->addFlash('success', trans('bank.messages.donation_auto_approved'));
-                    } else {
-                        $this->addFlash('success', trans('bank.messages.donation_pending'));
-                        // Notify all BANKER users (with push) that a donation is awaiting confirmation
-                        $displayName = $user->display_name ?: $user->username;
-                        $message = trans('bank.notifications.donation_received', [
-                            'user'   => $displayName,
-                            'amount' => number_format((float)$amount),
-                        ]);
-                        $link = '/bank/banker/operation?id=' . $operationId;
-                        try {
-                            $notificationService = new NotificationService();
-                            $notificationService->notifyRole(SystemRole::BANKER, $message, $link, true);
-                        } catch (\Throwable $ne) {
-                            error_log('Donation notification failed: ' . $ne->getMessage());
-                        }
-                    }
-                } else if ($type === TransactionType::EVENT_PROFIT) {
-                    $this->operationService->createUserIncome($user->getId(), $type, $amount, $notes);
-                    $this->addFlash('success', trans('bank.messages.event_profit_pending'));
-                }
-                // Later handle captain/banker internal transfers
+                $this->renderPartial('bank/_donate_modal', [
+                    'returnPath' => $this->resolveReturnPath('/bank'),
+                    'error'      => trans('bank.errors.invalid_amount'),
+                    'oldNotes'   => $notes,
+                ]);
+                return;
             }
+
+            $isBanker = user_can(SystemRole::BANKER);
+            if ($type === TransactionType::DONATION) {
+                $operationId = $this->operationService->createUserIncome($user->getId(), $type, $amount, $notes, $isBanker);
+                if ($isBanker) {
+                    $this->addFlash('success', trans('bank.messages.donation_auto_approved'));
+                } else {
+                    $this->addFlash('success', trans('bank.messages.donation_pending'));
+                    // Notify all BANKER users (with push) that a donation is awaiting confirmation
+                    $displayName = $user->display_name ?: $user->username;
+                    $message = trans('bank.notifications.donation_received', [
+                        'user'   => $displayName,
+                        'amount' => number_format((float)$amount),
+                    ]);
+                    $link = '/bank/banker/operation?id=' . $operationId;
+                    try {
+                        $notificationService = new NotificationService();
+                        $notificationService->notifyRole(SystemRole::BANKER, $message, $link, true);
+                    } catch (\Throwable $ne) {
+                        error_log('Donation notification failed: ' . $ne->getMessage());
+                    }
+                }
+            } else if ($type === TransactionType::EVENT_PROFIT) {
+                $this->operationService->createUserIncome($user->getId(), $type, $amount, $notes);
+                $this->addFlash('success', trans('bank.messages.event_profit_pending'));
+            }
+            // Later handle captain/banker internal transfers
         }
 
-        return $this->redirect('/bank');
+        return $this->redirect($this->resolveReturnPath('/bank'));
     }
 
     public function createEventMovement()
@@ -585,7 +645,7 @@ class BankController extends Controller
         }
 
         if (!$this->isPost()) {
-            return $this->redirect('/bank/events');
+            return $this->redirect('/bank');
         }
 
         $user = $this->authService->getCurrentUser();
@@ -598,8 +658,13 @@ class BankController extends Controller
         if ($operationSelection !== '' && $operationSelection !== 'new') {
             $operationId = (int)$operationSelection;
             if ($operationId <= 0) {
-                $this->addFlash('error', trans('bank.errors.invalid_operation'));
-                return $this->redirect('/bank/events');
+                $this->renderPartial('bank/_events_modal', [
+                    'returnPath'             => $this->resolveReturnPath('/bank'),
+                    'pendingEventOperations' => $this->getPendingEventOperationsForCurrentUser(),
+                    'unassignedEvents'       => $this->getUnassignedEventsForCurrentUser(),
+                    'error'                  => trans('bank.errors.invalid_operation'),
+                ]);
+                return;
             }
         }
 
@@ -615,8 +680,13 @@ class BankController extends Controller
             : TransactionType::EVENT_PROFIT;
 
         if ($amount <= 0) {
-            $this->addFlash('error', trans('bank.errors.invalid_amount'));
-            return $this->redirect('/bank/events');
+            $this->renderPartial('bank/_events_modal', [
+                'returnPath'             => $this->resolveReturnPath('/bank'),
+                'pendingEventOperations' => $this->getPendingEventOperationsForCurrentUser(),
+                'unassignedEvents'       => $this->getUnassignedEventsForCurrentUser(),
+                'error'                  => trans('bank.errors.invalid_amount'),
+            ]);
+            return;
         }
 
         $eventId = !empty($_POST['event_id']) ? (int)$_POST['event_id'] : null;
@@ -627,20 +697,35 @@ class BankController extends Controller
             if ($operationId !== null && $operationId > 0) {
                 // Adding to an existing operation — check participation
                 if (!$eventService->canUserAddToEventOperation($user->getId(), $operationId)) {
-                    $this->addFlash('error', trans('bank.errors.event_not_participant'));
-                    return $this->redirect('/bank/events');
+                    $this->renderPartial('bank/_events_modal', [
+                        'returnPath'             => $this->resolveReturnPath('/bank'),
+                        'pendingEventOperations' => $this->getPendingEventOperationsForCurrentUser(),
+                        'unassignedEvents'       => $this->getUnassignedEventsForCurrentUser(),
+                        'error'                  => trans('bank.errors.event_not_participant'),
+                    ]);
+                    return;
                 }
             } elseif ($eventId !== null && $eventId > 0) {
                 // Creating new operation with a specific event — check participation in that event
                 if (!$eventService->isUserEventParticipant($eventId, $user->getId())) {
-                    $this->addFlash('error', trans('bank.errors.event_not_participant'));
-                    return $this->redirect('/bank/events');
+                    $this->renderPartial('bank/_events_modal', [
+                        'returnPath'             => $this->resolveReturnPath('/bank'),
+                        'pendingEventOperations' => $this->getPendingEventOperationsForCurrentUser(),
+                        'unassignedEvents'       => $this->getUnassignedEventsForCurrentUser(),
+                        'error'                  => trans('bank.errors.event_not_participant'),
+                    ]);
+                    return;
                 }
             } else {
                 // Creating new operation without a specific event — check sell_group participation
                 if (!$eventService->canUserAddToEventOperation($user->getId(), null)) {
-                    $this->addFlash('error', trans('bank.errors.event_not_participant'));
-                    return $this->redirect('/bank/events');
+                    $this->renderPartial('bank/_events_modal', [
+                        'returnPath'             => $this->resolveReturnPath('/bank'),
+                        'pendingEventOperations' => $this->getPendingEventOperationsForCurrentUser(),
+                        'unassignedEvents'       => $this->getUnassignedEventsForCurrentUser(),
+                        'error'                  => trans('bank.errors.event_not_participant'),
+                    ]);
+                    return;
                 }
             }
         }
@@ -667,10 +752,16 @@ class BankController extends Controller
 
             $this->addFlash('success', trans('bank.messages.event_movement_success'));
         } catch (\Throwable $e) {
-            $this->addFlash('error', trans('bank.errors.event_movement_failed') . ' ' . $e->getMessage());
+            $this->renderPartial('bank/_events_modal', [
+                'returnPath'             => $this->resolveReturnPath('/bank'),
+                'pendingEventOperations' => $this->getPendingEventOperationsForCurrentUser(),
+                'unassignedEvents'       => $this->getUnassignedEventsForCurrentUser(),
+                'error'                  => trans('bank.errors.event_movement_failed') . ' ' . $e->getMessage(),
+            ]);
+            return;
         }
 
-        return $this->redirect('/bank/events');
+        return $this->redirect($this->resolveReturnPath('/bank'));
     }
 
     public function manageTransaction()
@@ -736,14 +827,14 @@ class BankController extends Controller
         if (!$this->authService->isAuthenticated()) {
             return $this->redirect('/');
         }
-        
+
         if (!$this->isPost()) {
             return $this->redirect('/bank');
         }
 
         $userModel = $this->authService->getCurrentUser();
         $initiatorId = $userModel->id;
-        
+
         $type = $_POST['transfer_type'] ?? '';
         $amount = (int)($_POST['amount'] ?? 0);
         if (empty($amount) && !empty($_POST['amount_visible'])) {
@@ -752,41 +843,39 @@ class BankController extends Controller
         $notes = $_POST['notes'] ?? '';
         $targetUserId = isset($_POST['target_user_id']) ? (int)$_POST['target_user_id'] : null;
         $actionType = $_POST['action_type'] ?? 'transfer';
-        $successUrl = trim((string)($_POST['backUrl'] ?? ''));
-        if ($successUrl === '') {
+
+        // Determine which transfer variant to re-render on error, based on transfer_type prefix
+        $isMerchantVariant = str_starts_with($type, 'merchant_to_');
+        $transferConfig = $isMerchantVariant
+            ? $this->buildMerchantTransferConfig()
+            : $this->buildBankerTransferConfig();
+        $transferConfig['returnPath'] = $this->resolveReturnPath('/bank');
+
+        if ($amount <= 0) {
+            $transferConfig['error'] = trans('bank.errors.invalid_transfer_amount');
+            $transferConfig['oldNotes'] = $notes;
+            $transferConfig['oldTransferType'] = $type;
+            $transferConfig['oldTargetUserId'] = $targetUserId;
+            $this->renderPartial('bank/_transfer_modal', $transferConfig);
+            return;
+        }
+
+        if (!$targetUserId) {
+            $transferConfig['error'] = trans('bank.errors.no_target_user');
+            $transferConfig['oldNotes'] = $notes;
+            $transferConfig['oldTransferType'] = $type;
+            $this->renderPartial('bank/_transfer_modal', $transferConfig);
+            return;
+        }
+
+        $successUrl = $this->resolveReturnPath('/bank');
+        if ($successUrl === '/bank') {
+            // Fallback when return_path is the default — prefer role dashboard
             if (user_can(SystemRole::BANKER)) {
                 $successUrl = '/bank/banker';
             } elseif (user_can(SystemRole::MERCHANT)) {
                 $successUrl = '/bank/merchant';
-            } else {
-                $successUrl = '/bank';
             }
-        }
-
-        $errorUrl = '';
-        if (!empty($_SERVER['HTTP_REFERER'])) {
-            $errorUrl = (string)parse_url((string)$_SERVER['HTTP_REFERER'], PHP_URL_PATH);
-        }
-        
-        $allowedTransferPages = ['/bank/banker/transfer', '/bank/merchant/transfer'];
-        if (!in_array($errorUrl, $allowedTransferPages, true)) {
-            if (user_can(SystemRole::MERCHANT) && !user_can(SystemRole::BANKER)) {
-                $errorUrl = '/bank/merchant/transfer';
-            } elseif (user_can(SystemRole::BANKER)) {
-                $errorUrl = '/bank/banker/transfer';
-            } else {
-                $errorUrl = '/bank';
-            }
-        }
-        
-        if ($amount <= 0) {
-            $this->addFlash('error', trans('bank.errors.invalid_transfer_amount'));
-            return $this->redirect($errorUrl);
-        }
-        
-        if (!$targetUserId) {
-            $this->addFlash('error', trans('bank.errors.no_target_user'));
-            return $this->redirect($errorUrl);
         }
 
         try {
@@ -800,10 +889,14 @@ class BankController extends Controller
             );
             $this->addFlash('success', trans('bank.messages.transfer_completed'));
             return $this->redirect($successUrl);
-            
+
         } catch (\Exception $e) {
-            $this->addFlash('error', trans('bank.errors.transfer_failed', ['message' => $e->getMessage()]));
-            return $this->redirect($errorUrl);
+            $transferConfig['error'] = trans('bank.errors.transfer_failed', ['message' => $e->getMessage()]);
+            $transferConfig['oldNotes'] = $notes;
+            $transferConfig['oldTransferType'] = $type;
+            $transferConfig['oldTargetUserId'] = $targetUserId;
+            $this->renderPartial('bank/_transfer_modal', $transferConfig);
+            return;
         }
     }
 

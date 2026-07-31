@@ -16,7 +16,7 @@ $asset_add_url  = '/assets/add?from=' . urlencode($_currentPath);
 
         <!-- Shared Assets (Current) -->
         <div class="col-6 col-md-4 col-lg-2">
-            <a href="/assets/shared" class="card h-100 text-decoration-none text-dark shadow-sm admin-card border-primary">
+            <a href="/assets/shared" class="card h-100 text-decoration-none text-dark shadow-sm admin-card">
                 <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
                     <div class="mb-lg-3 mb-sm-2 text-primary">
                         <i class="bi bi-people-fill" style="font-size: 2.5rem;"></i>
@@ -28,7 +28,7 @@ $asset_add_url  = '/assets/add?from=' . urlencode($_currentPath);
 
         <!-- Org Warehouse (All authenticated users) -->
         <div class="col-6 col-md-4 col-lg-2">
-            <a href="/assets/org" class="card h-100 text-decoration-none text-dark shadow-sm admin-card border-primary">
+            <a href="/assets/org" class="card h-100 text-decoration-none text-dark shadow-sm admin-card">
                 <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
                     <div class="mb-lg-3 mb-sm-2 text-primary">
                         <i class="bi bi-shop" style="font-size: 2.5rem;"></i>
@@ -40,7 +40,7 @@ $asset_add_url  = '/assets/add?from=' . urlencode($_currentPath);
 
         <?php if (user_can(SystemRole::ADMIN)): ?>
         <div class="col-6 col-md-4 col-lg-2">
-            <a href="/assets/admin" class="card h-100 text-decoration-none text-dark shadow-sm admin-card border-primary">
+            <a href="/assets/admin" class="card h-100 text-decoration-none text-dark shadow-sm admin-card">
                 <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
                     <div class="mb-lg-3 mb-sm-2 text-primary">
                         <i class="bi bi-globe-americas" style="font-size: 2.5rem;"></i>
@@ -55,10 +55,10 @@ $asset_add_url  = '/assets/add?from=' . urlencode($_currentPath);
         <div class="col-6 col-md-4 col-lg-2">
             <a href="/assets/storekeeper" class="card h-100 text-decoration-none text-dark shadow-sm admin-card">
                 <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
-                    <div class="mb-lg-3 mb-sm-2 text-danger">
+                    <div class="mb-lg-3 mb-sm-2 text-primary">
                         <i class="bi bi-box2-fill" style="font-size: 2.5rem;"></i>
                     </div>
-                    <h6 class="card-title text-danger fw-bold mb-lg-2 mb-sm-1"><?= trans('roles.storekeeper') ?></h6>
+                    <h6 class="card-title text-primary fw-bold mb-lg-2 mb-sm-1"><?= trans('roles.storekeeper') ?></h6>
                 </div>
             </a>
         </div>
@@ -68,10 +68,10 @@ $asset_add_url  = '/assets/add?from=' . urlencode($_currentPath);
         <div class="col-6 col-md-4 col-lg-2">
             <a href="/assets/banker" class="card h-100 text-decoration-none text-dark shadow-sm admin-card">
                 <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
-                    <div class="mb-lg-3 mb-sm-2 text-info">
+                    <div class="mb-lg-3 mb-sm-2 text-primary">
                         <i class="bi bi-briefcase-fill" style="font-size: 2.5rem;"></i>
                     </div>
-                    <h6 class="card-title text-info fw-bold mb-lg-2 mb-sm-1"><?= trans('roles.banker') ?></h6>
+                    <h6 class="card-title text-primary fw-bold mb-lg-2 mb-sm-1"><?= trans('roles.banker') ?></h6>
                 </div>
             </a>
         </div>
@@ -81,10 +81,10 @@ $asset_add_url  = '/assets/add?from=' . urlencode($_currentPath);
         <div class="col-6 col-md-4 col-lg-2">
             <a href="/assets/captain" class="card h-100 text-decoration-none text-dark shadow-sm admin-card">
                 <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
-                    <div class="mb-lg-3 mb-sm-2 text-warning">
+                    <div class="mb-lg-3 mb-sm-2 text-primary">
                         <i class="bi bi-star-fill" style="font-size: 2.5rem;"></i>
                     </div>
-                    <h6 class="card-title text-warning fw-bold mb-lg-2 mb-sm-1"><?= trans('roles.captain') ?></h6>
+                    <h6 class="card-title text-primary fw-bold mb-lg-2 mb-sm-1"><?= trans('roles.captain') ?></h6>
                 </div>
             </a>
         </div>
@@ -97,10 +97,10 @@ $asset_add_url  = '/assets/add?from=' . urlencode($_currentPath);
         <div class="col-6 col-md-4 col-lg-2">
             <a href="/assets/captain" class="card h-100 text-decoration-none text-dark shadow-sm admin-card">
                 <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
-                    <div class="mb-lg-3 mb-sm-2 text-warning">
+                    <div class="mb-lg-3 mb-sm-2 text-primary">
                         <i class="bi bi-shield-fill" style="font-size: 2.5rem;"></i>
                     </div>
-                    <h6 class="card-title text-warning fw-bold mb-lg-2 mb-sm-1"><?= trans('assets.squad_hangar') ?></h6>
+                    <h6 class="card-title text-primary fw-bold mb-lg-2 mb-sm-1"><?= trans('assets.squad_hangar') ?></h6>
                 </div>
             </a>
         </div>
@@ -111,10 +111,10 @@ $asset_add_url  = '/assets/add?from=' . urlencode($_currentPath);
         <div class="col-6 col-md-4 col-lg-2">
             <a href="/assets/merchant" class="card h-100 text-decoration-none text-dark shadow-sm admin-card">
                 <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
-                    <div class="mb-lg-3 mb-sm-2 text-success">
+                    <div class="mb-lg-3 mb-sm-2 text-primary">
                         <i class="bi bi-cart-fill" style="font-size: 2.5rem;"></i>
                     </div>
-                    <h6 class="card-title text-success fw-bold mb-lg-2 mb-sm-1"><?= trans('roles.merchant') ?></h6>
+                    <h6 class="card-title text-primary fw-bold mb-lg-2 mb-sm-1"><?= trans('roles.merchant') ?></h6>
                 </div>
             </a>
         </div>

@@ -13,28 +13,28 @@ use App\Enum\SystemRole;
     <div class="row g-4 justify-content-center mb-4">
         <!-- Register Expense Card -->
         <div class="col-6 col-md-4 col-lg-3">
-            <a href="/bank/banker/expense" class="card h-100 text-decoration-none text-dark shadow-sm admin-card border-danger">
+            <button type="button" class="card h-100 text-decoration-none text-dark shadow-sm admin-card border-danger" hx-get="/bank/banker/expense?from=<?= urlencode($_SERVER['REQUEST_URI']) ?>" hx-target="#modal-container">
                 <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
                     <div class="mb-lg-3 mb-sm-2 text-danger">
                         <i class="bi bi-cash-stack" style="font-size: 3rem;"></i>
                     </div>
-                    <h5 class="card-title text-danger fw-bold mb-lg-2 mb-sm-1">Register Expense</h5>
-                    <p class="card-text small text-muted">Log OUTGO operations</p>
+                    <h5 class="card-title text-danger fw-bold mb-lg-2 mb-sm-1"><?= trans('bank.register_expense') ?></h5>
+                    <p class="card-text small text-muted"><?= trans('bank.outgo_hint') ?></p>
                 </div>
-            </a>
+            </button>
         </div>
 
         <!-- Transfer Funds Card -->
         <div class="col-6 col-md-4 col-lg-3">
-            <a href="/bank/banker/transfer" class="card h-100 text-decoration-none text-dark shadow-sm admin-card border-info">
+            <button type="button" class="card h-100 text-decoration-none text-dark shadow-sm admin-card border-info" hx-get="/bank/banker/transfer?from=<?= urlencode($_SERVER['REQUEST_URI']) ?>" hx-target="#modal-container">
                 <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
                     <div class="mb-lg-3 mb-sm-2 text-info">
                         <i class="bi bi-arrow-left-right" style="font-size: 3rem;"></i>
                     </div>
-                    <h5 class="card-title text-info fw-bold mb-lg-2 mb-sm-1">Transfer Funds</h5>
-                    <p class="card-text small text-muted">Role & Org Transfers</p>
+                    <h5 class="card-title text-info fw-bold mb-lg-2 mb-sm-1"><?= trans('bank.transfer_funds') ?></h5>
+                    <p class="card-text small text-muted"><?= trans('bank.banker_tools_desc') ?></p>
                 </div>
-            </a>
+            </button>
         </div>
 
         <!-- Salary Payment Card -->
@@ -51,6 +51,7 @@ use App\Enum\SystemRole;
         </div>
 
     </div>
+    <div id="modal-container"></div>
 
     <!-- Banker Role Operations History -->
     <div class="card shadow-sm border-0 border-info">

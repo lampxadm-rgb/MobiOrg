@@ -1742,18 +1742,65 @@ class OperationService
     }
 
     /**
-     * Delete the whole operation and all linked bank transactions.
+     * Delete the whole operation and ALL movements linked to it.
+     *
+     * This is the admin-level destructive "delete entire operation" action.
+     * It performs a FULL wipe of every movement inside the operation before
+     * removing the operation row itself:
+     *
+     *   1. user_credits rows (BOTH PENDING and CONFIRMED, all source_types)
+     *      linked via operation_id — CONFIRMED rows MUST be removed too,
+     *      otherwise the user's balance stays inflated with stale credits from
+     *      the deleted operation (DONATION_CREDIT, EVENT_USE_CREDIT,
+     *      ASSET_PURCHASE, MANUAL_ADJUSTMENT).
+     *   2. user_credits rows for legacy DONATION_CREDIT rows that reference the
+     *      operation only via bank_transactions.source_id (operation_id NULL).
+     *      These MUST be deleted BEFORE the bank_transactions are removed, since
+     *      they JOIN through bank_transactions.
+     *   3. bank_transactions (via TransactionService::deleteTransactionsByOperationId).
+     *   4. asset_logs linked to the operation.
+     *   5. The operation row itself.
+     *
+     * Unlike rejectPendingCreditsForOperation() (which only rejects PENDING
+     * rows), this deletes ALL statuses because the admin is destroying the
+     * whole operation — confirmed credits no longer belong to anything.
+     *
+     * Admin-only action; caller is responsible for permission checks.
      */
     public function deleteOperationWithTransactions(int $operationId): void
     {
         $this->pdo->beginTransaction();
         try {
-            // Reject any PENDING donation credit rows for transactions in this
-            // operation before deleting the transactions themselves.
-            $this->rejectPendingCreditsForOperation($operationId);
+            // 1. Delete ALL user_credits rows linked via operation_id (every
+            //    status, every source_type). Covers ASSET_PURCHASE,
+            //    EVENT_USE_CREDIT, MANUAL_ADJUSTMENT and newer DONATION_CREDIT
+            //    rows that have operation_id populated.
+            $stmtCredits = $this->pdo->prepare("DELETE FROM user_credits WHERE operation_id = ?");
+            $stmtCredits->execute([$operationId]);
 
+            // 2. Delete legacy DONATION_CREDIT rows that reference the operation
+            //    only through bank_transactions.source_id (operation_id NULL).
+            //    Must run BEFORE bank_transactions are deleted (step 3).
+            $stmtLegacyCredits = $this->pdo->prepare("
+                DELETE FROM user_credits
+                WHERE source_type = :type
+                  AND source_id IN (SELECT id FROM bank_transactions WHERE operation_id = :opId)
+            ");
+            $stmtLegacyCredits->execute([
+                ':type' => CreditSourceType::DONATION_CREDIT->value,
+                ':opId' => $operationId,
+            ]);
+
+            // 3. Delete all bank_transactions linked to the operation.
             $this->transactionService->deleteTransactionsByOperationId($operationId);
 
+            // 4. Delete all asset_logs linked to the operation. The per-asset
+            //    EVENT_USE_CREDIT rows were already removed in step 1 (they
+            //    carry operation_id), so a direct bulk delete is safe here.
+            $stmtLogs = $this->pdo->prepare("DELETE FROM asset_logs WHERE operation_id = ?");
+            $stmtLogs->execute([$operationId]);
+
+            // 5. Finally delete the operation itself.
             $stmtOp = $this->pdo->prepare("DELETE FROM operations WHERE id = ?");
             $stmtOp->execute([$operationId]);
 

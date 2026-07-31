@@ -36,17 +36,18 @@ use App\Enum\SystemRole;
 
         <!-- Transfer Funds Card -->
         <div class="col-6 col-md-4 col-lg-3">
-            <a href="/bank/merchant/transfer" class="card h-100 text-decoration-none text-dark shadow-sm admin-card border-info">
+            <button type="button" class="card h-100 text-decoration-none text-dark shadow-sm admin-card border-info" hx-get="/bank/merchant/transfer?from=<?= urlencode($_SERVER['REQUEST_URI']) ?>" hx-target="#modal-container">
                 <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
                     <div class="mb-lg-3 mb-sm-2 text-info">
                         <i class="bi bi-arrow-left-right" style="font-size: 3rem;"></i>
                     </div>
-                    <h5 class="card-title text-info fw-bold mb-lg-2 mb-sm-1">Transfer</h5>
-                    <p class="card-text small text-muted">Merchant to Banker</p>
+                    <h5 class="card-title text-info fw-bold mb-lg-2 mb-sm-1"><?= trans('bank.transfer_btn') ?></h5>
+                    <p class="card-text small text-muted"><?= trans('bank.transfer.merchant_to_banker') ?></p>
                 </div>
-            </a>
+            </button>
         </div>
     </div>
+    <div id="modal-container"></div>
 
     <!-- Merchant Role Operations History -->
     <div class="card shadow-sm border-0 border-success">

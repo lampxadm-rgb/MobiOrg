@@ -10,17 +10,18 @@ use App\Enum\SystemRole;
     <div class="row g-4 justify-content-center mb-4">
         <!-- Register Expense Card -->
         <div class="col-6 col-md-4 col-lg-3">
-            <a href="/bank/captain/expense" class="card h-100 text-decoration-none text-dark shadow-sm admin-card border-danger">
+            <button type="button" class="card h-100 text-decoration-none text-dark shadow-sm admin-card border-danger" hx-get="/bank/captain/expense?from=<?= urlencode($_SERVER['REQUEST_URI']) ?>" hx-target="#modal-container">
                 <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
                     <div class="mb-lg-3 mb-sm-2 text-danger">
                         <i class="bi bi-cash-stack" style="font-size: 3rem;"></i>
                     </div>
-                    <h5 class="card-title text-danger fw-bold mb-lg-2 mb-sm-1">Register Expense</h5>
-                    <p class="card-text small text-muted">Log OUTGO operations</p>
+                    <h5 class="card-title text-danger fw-bold mb-lg-2 mb-sm-1"><?= trans('bank.register_expense') ?></h5>
+                    <p class="card-text small text-muted"><?= trans('bank.outgo_hint') ?></p>
                 </div>
-            </a>
+            </button>
         </div>
     </div>
+    <div id="modal-container"></div>
 
     <!-- Captain Role Operations History -->
     <div class="card shadow-sm border-0 border-warning">

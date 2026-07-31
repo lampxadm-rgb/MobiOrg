@@ -8,15 +8,15 @@
     <div class="row g-4 justify-content-center mb-4">
         <!-- Manage Funds Card -->
         <div class="col-6 col-md-4 col-lg-3">
-            <a href="/bank/admin/manage-funds" class="card h-100 text-decoration-none text-dark shadow-sm admin-card border-success">
+            <button type="button" class="card h-100 text-decoration-none text-dark shadow-sm admin-card border-success" hx-get="/bank/admin/manage-funds?from=<?= urlencode($_SERVER['REQUEST_URI']) ?>" hx-target="#modal-container">
                 <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
                     <div class="mb-lg-3 mb-sm-2 text-success">
                         <i class="bi bi-cash-stack" style="font-size: 3rem;"></i>
                     </div>
-                    <h5 class="card-title text-success fw-bold mb-lg-2 mb-sm-1">Manage Funds</h5>
-                    <p class="card-text small text-muted">Inject or remove cash</p>
+                    <h5 class="card-title text-success fw-bold mb-lg-2 mb-sm-1"><?= trans('bank.manage_funds') ?></h5>
+                    <p class="card-text small text-muted"><?= trans('bank.manage_funds_desc') ?></p>
                 </div>
-            </a>
+            </button>
         </div>
 
         <!-- Bank Settings Card -->
@@ -32,6 +32,7 @@
             </a>
         </div>
     </div>
+    <div id="modal-container"></div>
 
     <!-- Global Operation History -->
     <div class="card shadow-sm border-0 border-secondary">

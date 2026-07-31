@@ -1,6 +1,7 @@
 # Ignore html files
 .env
 
+public/favicon.ico
 public/tmp/
 public/test*
 public/uploads/org/*

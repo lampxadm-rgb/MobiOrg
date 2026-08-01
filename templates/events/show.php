@@ -37,12 +37,12 @@
                     <?php endif; ?>
                 </div>
             <?php endif; ?>
-            <?php if (isset($eventShareable) && $eventShareable): ?>
+            <?php if (isset($eventShareable) && $eventShareable && isset($canManageEvent) && $canManageEvent): ?>
                 <button class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#shareEventModal" title="<?= trans('admin_collab.event_share_btn') ?>">
                     <i class="bi bi-share"></i> <?= trans('admin_collab.event_share_btn') ?>
                 </button>
             <?php endif; ?>
-            <?php if ((int)($event['is_shared_copy'] ?? 0) === 1): ?>
+            <?php if ((int)($event['is_shared_copy'] ?? 0) === 1 && isset($canManageEvent) && $canManageEvent): ?>
                 <button class="btn btn-outline-warning" data-bs-toggle="modal" data-bs-target="#withdrawEventModal" title="<?= trans('admin_collab.event_share_withdraw') ?>">
                     <i class="bi bi-box-arrow-right"></i> <?= trans('admin_collab.event_share_withdraw') ?>
                 </button>
@@ -204,10 +204,15 @@
                                 <i class="bi bi-arrow-repeat"></i> <?= trans('admin_collab.event_share_sync_now') ?>
                             </button>
                         </form>
-                    <?php elseif (isset($eventShareable) && $eventShareable || (!empty($existingShares) && !$isSharedCopy)): ?>
-                        <button class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#shareEventModal">
-                            <i class="bi bi-share"></i> <?= trans('admin_collab.event_share_manage') ?>
-                        </button>
+                    <?php else: ?>
+                        <form action="/admin/collaboration/events/sync" method="POST" class="d-inline">
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="share_id" value="<?= (int)$event['collab_share_id'] ?>">
+                            <input type="hidden" name="event_id" value="<?= (int)$event['id'] ?>">
+                            <button type="submit" class="btn btn-outline-info btn-sm">
+                                <i class="bi bi-arrow-repeat"></i> <?= trans('admin_collab.event_share_sync_now') ?>
+                            </button>
+                        </form>
                     <?php endif; ?>
                 <?php endif; ?>
             </div>
@@ -478,7 +483,7 @@ document.addEventListener('DOMContentLoaded', function() {
 </script>
 
 <!-- ===================== SHARE EVENT MODAL ===================== -->
-<?php if (isset($eventShareable) && $eventShareable): ?>
+<?php if (isset($eventShareable) && $eventShareable && isset($canManageEvent) && $canManageEvent): ?>
 <?php
 // Data is prepared by EventController::show():
 // - $discoveryOrgs: available orgs to share with
@@ -692,7 +697,7 @@ if (!empty($discoveryOrgs)) {
 <?php endif; ?>
 
 <!-- ===================== WITHDRAW EVENT MODAL ===================== -->
-<?php if ((int)($event['is_shared_copy'] ?? 0) === 1 && !empty($event['collab_share_id'])): ?>
+<?php if ((int)($event['is_shared_copy'] ?? 0) === 1 && !empty($event['collab_share_id']) && isset($canManageEvent) && $canManageEvent): ?>
 <div class="modal fade" id="withdrawEventModal" tabindex="-1" aria-labelledby="withdrawEventModalLabel" aria-hidden="true">
   <div class="modal-dialog">
     <div class="modal-content">

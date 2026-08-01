@@ -991,7 +991,8 @@ class AdminCollabController extends Controller
                  location_type = :loc_type,
                  location_id = :loc_id,
                  image = COALESCE(:image, image),
-                 collab_last_sync = NOW()
+                 collab_last_sync = NOW(),
+                 needs_sync = CASE WHEN discord_event_id IS NOT NULL THEN 1 ELSE needs_sync END
              WHERE id = :id'
         );
         $stmt->execute([

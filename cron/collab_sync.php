@@ -138,7 +138,8 @@ try {
                          location_type = :loc_type,
                          location_id = :loc_id,
                          image = COALESCE(:image, image),
-                         collab_last_sync = NOW()
+                         collab_last_sync = NOW(),
+                         needs_sync = CASE WHEN discord_event_id IS NOT NULL THEN 1 ELSE needs_sync END
                      WHERE id = :id'
                 );
                 $stmtUpdate->execute([
@@ -153,6 +154,19 @@ try {
                 ]);
 
                 echo "[" . date('Y-m-d H:i:s') . "] Synced event_data for share {$shareId} → local event {$copy['id']}.\n";
+
+                // If this shared copy is already published on Discord, re-sync
+                // the Discord event so the recipient's Discord event gets the
+                // updated metadata (date/time, description, location, image).
+                $updatedEvent = $eventService->getEventById((int)$copy['id']);
+                if ($updatedEvent !== null && !empty($updatedEvent['discord_event_id'])) {
+                    try {
+                        $eventService->publishEventToDiscord((int)$copy['id']);
+                        echo "[" . date('Y-m-d H:i:s') . "] Re-synced Discord event for shared copy {$copy['id']}.\n";
+                    } catch (\Throwable $publishErr) {
+                        echo "[" . date('Y-m-d H:i:s') . "] WARNING: Failed to re-sync Discord event for shared copy {$copy['id']}: " . $publishErr->getMessage() . "\n";
+                    }
+                }
             }
         }
     }

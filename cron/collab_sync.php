@@ -61,25 +61,17 @@ try {
     if (empty($sharedCopies)) {
         echo "[" . date('Y-m-d H:i:s') . "] No shared event copies to sync.\n";
     } else {
-        // Fetch outgoing shares to get event_data (for sender's perspective)
-        // Actually we need incoming shares — the recipient sees the share in incoming
-        $incoming = $eventCollab->listIncomingEventShares(false);
-        $incomingShares = $incoming['shares'] ?? [];
-
-        // Also check outgoing (in case this org accepted a broadcast share it can see in incoming)
-        // The portal keeps share status as 'pending' for broadcast shares even after acceptance
-        // So we find the share by id in the incoming list
-        $shareMap = [];
-        foreach ($incomingShares as $share) {
-            $shareMap[(int)$share['id']] = $share;
-        }
-
+        // For each accepted shared copy, fetch the share detail directly by id.
+        // We can't use listIncomingEventShares() because it only returns 'pending'
+        // shares — accepted shares have status='accepted' and won't appear.
         foreach ($sharedCopies as $copy) {
             $shareId = (int)$copy['collab_share_id'];
-            $share = $shareMap[$shareId] ?? null;
+
+            $detail = $eventCollab->getEventShareDetail($shareId);
+            $share = $detail['share'] ?? null;
 
             if ($share === null) {
-                // Share not in incoming (might be cancelled or expired) — skip
+                // Share not found (might be cancelled or expired) — skip
                 continue;
             }
 

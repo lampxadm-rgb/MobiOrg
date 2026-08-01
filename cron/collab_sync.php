@@ -93,9 +93,6 @@ try {
             // Sync local event with updated event_data
             $eventData = $share['event_data'] ?? [];
             if (!empty($eventData)) {
-                $controller = new \App\Controller\AdminCollabController();
-                // Use reflection to call the private syncLocalEventFromEventData via a public method
-                // Actually, let's just update directly here
                 $event = $eventService->getEventById((int)$copy['id']);
                 if ($event === null) {
                     continue;

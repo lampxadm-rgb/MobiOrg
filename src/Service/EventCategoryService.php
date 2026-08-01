@@ -62,8 +62,8 @@ class EventCategoryService
     {
         $stmt = $this->db->prepare("
             INSERT INTO discord_events_category 
-            (category, roles, channel_id, credits, sell_group, percentage, allow_join, allow_maybe, allow_decline, allow_remove) 
-            VALUES (:category, :roles, :channel_id, :credits, :sell_group, :percentage, :allow_join, :allow_maybe, :allow_decline, :allow_remove)
+            (category, roles, channel_id, credits, sell_group, percentage, allow_join, allow_maybe, allow_decline, allow_remove, shareable) 
+            VALUES (:category, :roles, :channel_id, :credits, :sell_group, :percentage, :allow_join, :allow_maybe, :allow_decline, :allow_remove, :shareable)
         ");
         
         return $stmt->execute([
@@ -76,7 +76,8 @@ class EventCategoryService
             ':allow_join' => $data['allow_join'] ?? true,
             ':allow_maybe' => $data['allow_maybe'] ?? false,
             ':allow_decline' => $data['allow_decline'] ?? true,
-            ':allow_remove' => $data['allow_remove'] ?? true
+            ':allow_remove' => $data['allow_remove'] ?? true,
+            ':shareable' => $data['shareable'] ?? false
         ]);
     }
 
@@ -93,7 +94,8 @@ class EventCategoryService
                 allow_join = :allow_join,
                 allow_maybe = :allow_maybe,
                 allow_decline = :allow_decline,
-                allow_remove = :allow_remove
+                allow_remove = :allow_remove,
+                shareable = :shareable
             WHERE id = :id
         ");
         
@@ -103,8 +105,24 @@ class EventCategoryService
         $data['allow_maybe'] = $data['allow_maybe'] ?? false;
         $data['allow_decline'] = $data['allow_decline'] ?? false;
         $data['allow_remove'] = $data['allow_remove'] ?? false;
+        $data['shareable'] = $data['shareable'] ?? false;
 
         return $stmt->execute($data);
+    }
+
+    /**
+     * Check if a category is marked as shareable for cross-org event sharing.
+     *
+     * @param int $categoryId
+     * @return bool  True if events in this category can be shared via the collaboration system.
+     */
+    public function isShareable(int $categoryId): bool
+    {
+        $category = $this->getById($categoryId);
+        if (!$category) {
+            return false;
+        }
+        return $category->shareable;
     }
 
     public function delete(int $id): bool

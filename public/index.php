@@ -231,6 +231,7 @@ $routes = [
     // Event sharing
     'POST /admin/collaboration/events/share'     => [\App\Controller\AdminCollabController::class, 'createEventShare'],
     'POST /admin/collaboration/events/cancel'     => [\App\Controller\AdminCollabController::class, 'cancelEventShare'],
+    'POST /admin/collaboration/events/cancel-org' => [\App\Controller\AdminCollabController::class, 'cancelEventShareForOrg'],
     'POST /admin/collaboration/events/accept'     => [\App\Controller\AdminCollabController::class, 'acceptEventShare'],
     'POST /admin/collaboration/events/decline'    => [\App\Controller\AdminCollabController::class, 'declineEventShare'],
     'POST /admin/collaboration/events/withdraw'   => [\App\Controller\AdminCollabController::class, 'withdrawEventShare'],

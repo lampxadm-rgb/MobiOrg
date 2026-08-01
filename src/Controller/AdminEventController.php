@@ -144,7 +144,8 @@ class AdminEventController extends Controller
                 'allow_join' => isset($_POST['allow_join']) ? 1 : 0,
                 'allow_maybe' => isset($_POST['allow_maybe']) ? 1 : 0,
                 'allow_decline' => isset($_POST['allow_decline']) ? 1 : 0,
-                'allow_remove' => isset($_POST['allow_remove']) ? 1 : 0
+                'allow_remove' => isset($_POST['allow_remove']) ? 1 : 0,
+                'shareable' => isset($_POST['shareable']) ? 1 : 0
             ];
 
             try {

@@ -1263,14 +1263,29 @@ class EventService
     /**
      * Push participant count to the portal for a shared event.
      * Called from signupUser() and from the cron job.
+     * Pushes to ALL active share rows for the event (broadcast + targeted).
      */
-    public function pushCollabParticipantCount(int $eventId, int $shareId): void
+    public function pushCollabParticipantCount(int $eventId, ?int $shareId = null): void
     {
         try {
             $count = $this->countAcceptedParticipants($eventId);
             $vehicleList = $this->buildVehicleList($eventId);
             $eventCollab = new EventCollabService();
-            $eventCollab->updateParticipants($shareId, $count, $vehicleList);
+
+            if ($shareId !== null && $shareId > 0) {
+                // Push to the specific share_id (legacy path from signupUser)
+                $eventCollab->updateParticipants($shareId, $count, $vehicleList);
+            }
+
+            // Also push to ALL active shares for this event (multi-row support)
+            $sharesResult = $eventCollab->getEventSharesForEvent((string)$eventId);
+            $shares = $sharesResult['shares'] ?? [];
+            foreach ($shares as $share) {
+                $sid = (int)($share['id'] ?? 0);
+                if ($sid > 0 && $sid !== $shareId) {
+                    $eventCollab->updateParticipants($sid, $count, $vehicleList);
+                }
+            }
         } catch (\Throwable $e) {
             error_log("pushCollabParticipantCount failed: " . $e->getMessage());
         }
@@ -1368,6 +1383,7 @@ class EventService
 
     /**
      * Push event_data update to portal when sender edits a shared event.
+     * Pushes to ALL active share rows for the event (broadcast + targeted).
      */
     public function pushCollabEventDataUpdate(int $eventId): void
     {
@@ -1379,7 +1395,21 @@ class EventService
         try {
             $eventData = $this->buildEventDataSnapshot($eventId);
             $eventCollab = new EventCollabService();
-            $eventCollab->updateEventShareData((int)$event['collab_share_id'], $eventData);
+
+            // Push to ALL active shares for this event (multi-row support)
+            $sharesResult = $eventCollab->getEventSharesForEvent((string)$eventId);
+            $shares = $sharesResult['shares'] ?? [];
+            if (!empty($shares)) {
+                foreach ($shares as $share) {
+                    $sid = (int)($share['id'] ?? 0);
+                    if ($sid > 0) {
+                        $eventCollab->updateEventShareData($sid, $eventData);
+                    }
+                }
+            } else {
+                // Fallback: push to the stored collab_share_id only
+                $eventCollab->updateEventShareData((int)$event['collab_share_id'], $eventData);
+            }
         } catch (\Throwable $e) {
             error_log("pushCollabEventDataUpdate failed: " . $e->getMessage());
         }
@@ -1401,8 +1431,23 @@ class EventService
                 // Recipient deleting their copy → withdraw
                 $eventCollab->withdrawEventShare((int)$event['collab_share_id']);
             } else {
-                // Sender deleting original → cancel
-                $eventCollab->cancelEventShare((int)$event['collab_share_id']);
+                // Sender deleting original → cancel ALL shares for this event.
+                // An event may have multiple share rows (broadcast + targeted),
+                // so we fetch all active shares by original_event_ref and cancel
+                // each one individually.
+                $sharesResult = $eventCollab->getEventSharesForEvent((string)$eventId);
+                $shares = $sharesResult['shares'] ?? [];
+                if (!empty($shares)) {
+                    foreach ($shares as $share) {
+                        $sid = (int)($share['id'] ?? 0);
+                        if ($sid > 0) {
+                            $eventCollab->cancelEventShare($sid);
+                        }
+                    }
+                } else {
+                    // Fallback: cancel by the stored collab_share_id only
+                    $eventCollab->cancelEventShare((int)$event['collab_share_id']);
+                }
             }
         } catch (\Throwable $e) {
             error_log("handleCollabEventDeletion failed: " . $e->getMessage());

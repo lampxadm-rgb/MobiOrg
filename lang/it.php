@@ -216,6 +216,8 @@ return [
   'events' => 
   [
     'title' => 'Lista Eventi',
+    'category_shareable' => 'Condivisibile (cross-org)',
+    'category_shareable_help' => 'Permetti di condividere eventi di questa categoria con altre organizzazioni tramite il sistema di collaborazione.',
     'create_btn' => 'Crea Nuovo Evento',
     'create_event' => 'Crea Evento',
     'edit_btn' => 'Modifica',
@@ -1730,5 +1732,14 @@ return [
     'event_share_accepted_title' => 'Inviti evento accettati',
     'event_share_accepted_empty' => 'Nessun invito evento accettato.',
     'event_share_accepted_view' => 'Vedi evento',
+    'event_share_already_broadcast' => 'Questo evento è già stato condiviso con tutte le organizzazioni disponibili.',
+    'event_share_already_shared_orgs' => 'Già condiviso con:',
+    'event_share_share_additional' => 'Condividi con altre organizzazioni',
+    'event_share_no_additional_orgs' => 'Tutte le organizzazioni disponibili sono già state invitate.',
+    'event_share_remaining_orgs' => 'Organizzazioni disponibili',
+    'event_share_cancel_org_confirm' => 'Annullare la condivisione con questa organizzazione?',
+    'event_share_cancel_org_success' => 'Condivisione annullata per questa organizzazione.',
+    'event_share_cancel_org_failed' => 'Impossibile annullare la condivisione.',
+    'event_share_manage' => 'Gestisci Condivisione',
   ],
 ];

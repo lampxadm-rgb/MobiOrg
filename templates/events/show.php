@@ -37,7 +37,7 @@
                     <?php endif; ?>
                 </div>
             <?php endif; ?>
-            <?php if (isset($canManageEvent) && $canManageEvent && (int)($event['is_shared_copy'] ?? 0) === 0): ?>
+            <?php if (isset($eventShareable) && $eventShareable): ?>
                 <button class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#shareEventModal" title="<?= trans('admin_collab.event_share_btn') ?>">
                     <i class="bi bi-share"></i> <?= trans('admin_collab.event_share_btn') ?>
                 </button>
@@ -204,6 +204,10 @@
                                 <i class="bi bi-arrow-repeat"></i> <?= trans('admin_collab.event_share_sync_now') ?>
                             </button>
                         </form>
+                    <?php elseif (isset($eventShareable) && $eventShareable || (!empty($existingShares) && !$isSharedCopy)): ?>
+                        <button class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#shareEventModal">
+                            <i class="bi bi-share"></i> <?= trans('admin_collab.event_share_manage') ?>
+                        </button>
                     <?php endif; ?>
                 <?php endif; ?>
             </div>
@@ -474,12 +478,37 @@ document.addEventListener('DOMContentLoaded', function() {
 </script>
 
 <!-- ===================== SHARE EVENT MODAL ===================== -->
-<?php if (isset($canManageEvent) && $canManageEvent && (int)($event['is_shared_copy'] ?? 0) === 0): ?>
+<?php if (isset($eventShareable) && $eventShareable): ?>
 <?php
-$collab = new \App\Service\CollabClientService();
-$discovery = $collab->discovery();
-$discoveryOrgs = $discovery['orgs'] ?? [];
-$portalReachable = $discovery !== null;
+// Data is prepared by EventController::show():
+// - $discoveryOrgs: available orgs to share with
+// - $existingShares: active shares for this event (from portal)
+$portalReachable = $discoveryOrgs !== null;
+// Detect existing broadcast share
+$hasExistingBroadcast = false;
+$invitedOrgIds = [];
+$invitedOrgs = []; // [org_id => ['share' => shareRow, 'response' => responseRow|null]]
+if (!empty($existingShares)) {
+    foreach ($existingShares as $share) {
+        if ($share['is_broadcast'] ?? false) {
+            $hasExistingBroadcast = true;
+        } elseif ($share['to_org'] !== null) {
+            $oid = (int)$share['to_org']['id'];
+            $invitedOrgIds[] = $oid;
+            $invitedOrgs[$oid] = $share;
+        }
+    }
+}
+// Remaining orgs (discovery minus already-invited)
+$remainingOrgs = [];
+if (!empty($discoveryOrgs)) {
+    foreach ($discoveryOrgs as $org) {
+        $oid = (int)$org['org']['id'];
+        if (!in_array($oid, $invitedOrgIds, true)) {
+            $remainingOrgs[] = $org;
+        }
+    }
+}
 ?>
 <div class="modal fade" id="shareEventModal" tabindex="-1" aria-labelledby="shareEventModalLabel" aria-hidden="true">
   <div class="modal-dialog modal-lg">
@@ -494,60 +523,143 @@ $portalReachable = $discovery !== null;
         <?php elseif (empty($discoveryOrgs)): ?>
           <div class="alert alert-info"><?= trans('admin_collab.no_discovery') ?></div>
         <?php else: ?>
-          <form action="/admin/collaboration/events/share" method="POST" id="shareEventForm">
-            <?= csrf_field() ?>
-            <input type="hidden" name="event_id" value="<?= (int)$event['id'] ?>">
 
-            <div class="mb-3">
-              <div class="form-check">
-                <input class="form-check-input" type="checkbox" name="is_broadcast" id="share_broadcast" checked>
-                <label class="form-check-label" for="share_broadcast">
-                  <strong><?= trans('admin_collab.event_share_broadcast') ?></strong>
-                  <div class="small text-muted"><?= trans('admin_collab.event_share_broadcast_desc') ?></div>
-                </label>
-              </div>
+          <?php if ($hasExistingBroadcast): ?>
+            <!-- Already shared with all — no re-broadcast possible -->
+            <div class="alert alert-success">
+              <i class="bi bi-check-circle"></i> <?= trans('admin_collab.event_share_already_broadcast') ?>
             </div>
+            <?php if (!empty($existingShares[0]['responses'])): ?>
+              <h6 class="text-muted small text-uppercase mb-2"><?= trans('admin_collab.event_share_shared_with') ?></h6>
+              <ul class="list-group mb-3">
+                <?php foreach ($existingShares[0]['responses'] as $resp): ?>
+                  <li class="list-group-item d-flex justify-content-between align-items-center px-2">
+                    <span><i class="bi bi-people text-primary"></i> <?= htmlspecialchars($resp['org']['name'] ?? '') ?></span>
+                    <?php
+                      $respBadge = match($resp['response'] ?? '') {
+                        'accepted' => '<span class="badge bg-success">' . trans('admin_collab.event_share_status_accepted') . '</span>',
+                        'declined' => '<span class="badge bg-danger">' . trans('admin_collab.event_share_status_declined') . '</span>',
+                        'withdrawn' => '<span class="badge bg-secondary">' . trans('admin_collab.event_share_status_withdrawn') . '</span>',
+                        default => '<span class="badge bg-warning">' . trans('admin_collab.event_share_status_pending') . '</span>',
+                      };
+                      echo $respBadge;
+                    ?>
+                  </li>
+                <?php endforeach; ?>
+              </ul>
+            <?php endif; ?>
+            <!-- Cancel broadcast button -->
+            <form action="/admin/collaboration/events/cancel" method="POST" class="mt-3" id="cancelBroadcastForm">
+              <?= csrf_field() ?>
+              <input type="hidden" name="share_id" value="<?= (int)($existingShares[0]['id'] ?? 0) ?>">
+              <input type="hidden" name="event_id" value="<?= (int)$event['id'] ?>">
+              <button type="submit" class="btn btn-outline-danger btn-sm" data-confirm="<?= trans('admin_collab.event_share_cancel_confirm') ?>">
+                <i class="bi bi-x-circle"></i> <?= trans('admin_collab.event_share_cancel') ?>
+              </button>
+            </form>
 
-            <div class="mb-3" id="shareOrgsList" style="display:none;">
-              <label class="form-label fw-bold"><?= trans('admin_collab.event_share_select_orgs') ?>:</label>
-              <div class="row">
-                <?php foreach ($discoveryOrgs as $org): ?>
-                  <div class="col-md-6 mb-1">
+          <?php else: ?>
+            <!-- Targeted shares (if any) + option to share with more -->
+            <?php if (!empty($invitedOrgs)): ?>
+              <h6 class="text-muted small text-uppercase mb-2"><?= trans('admin_collab.event_share_already_shared_orgs') ?></h6>
+              <ul class="list-group mb-3">
+                <?php foreach ($invitedOrgs as $oid => $share): ?>
+                  <li class="list-group-item d-flex justify-content-between align-items-center px-2">
+                    <span><i class="bi bi-people text-primary"></i> <?= htmlspecialchars($share['to_org']['name'] ?? '') ?></span>
+                    <div class="d-flex align-items-center gap-2">
+                      <?php
+                        // Determine status from share row status (targeted share status IS the response)
+                        $shareStatus = $share['status'] ?? 'pending';
+                        $statusBadge = match($shareStatus) {
+                          'accepted' => '<span class="badge bg-success">' . trans('admin_collab.event_share_status_accepted') . '</span>',
+                          'declined' => '<span class="badge bg-danger">' . trans('admin_collab.event_share_status_declined') . '</span>',
+                          'cancelled' => '<span class="badge bg-secondary">' . trans('admin_collab.event_share_status_cancelled') . '</span>',
+                          default => '<span class="badge bg-warning">' . trans('admin_collab.event_share_status_pending') . '</span>',
+                        };
+                        echo $statusBadge;
+                      ?>
+                      <?php if ($shareStatus === 'pending' || $shareStatus === 'accepted'): ?>
+                        <form action="/admin/collaboration/events/cancel-org" method="POST" class="d-inline" id="cancelOrgForm_<?= $oid ?>">
+                          <?= csrf_field() ?>
+                          <input type="hidden" name="share_id" value="<?= (int)$share['id'] ?>">
+                          <input type="hidden" name="to_org_id" value="<?= $oid ?>">
+                          <input type="hidden" name="event_id" value="<?= (int)$event['id'] ?>">
+                          <button type="submit" class="btn btn-outline-danger btn-sm" data-confirm="<?= trans('admin_collab.event_share_cancel_org_confirm') ?>">
+                            <i class="bi bi-x-circle"></i>
+                          </button>
+                        </form>
+                      <?php endif; ?>
+                    </div>
+                  </li>
+                <?php endforeach; ?>
+              </ul>
+            <?php endif; ?>
+
+            <?php if (empty($remainingOrgs)): ?>
+              <div class="alert alert-info"><?= trans('admin_collab.event_share_no_additional_orgs') ?></div>
+            <?php else: ?>
+              <form action="/admin/collaboration/events/share" method="POST" id="shareEventForm">
+                <?= csrf_field() ?>
+                <input type="hidden" name="event_id" value="<?= (int)$event['id'] ?>">
+
+                <?php if (empty($invitedOrgs)): ?>
+                  <!-- First share: show broadcast option -->
+                  <div class="mb-3">
                     <div class="form-check">
-                      <input class="form-check-input" type="checkbox" name="to_org_ids[]" value="<?= (int)$org['org']['id'] ?>" id="org_<?= (int)$org['org']['id'] ?>">
-                      <label class="form-check-label" for="org_<?= (int)$org['org']['id'] ?>">
-                        <?= htmlspecialchars($org['org']['name']) ?>
-                        <small class="text-muted">(<?= htmlspecialchars($org['org']['slug']) ?>)</small>
+                      <input class="form-check-input" type="checkbox" name="is_broadcast" id="share_broadcast" checked>
+                      <label class="form-check-label" for="share_broadcast">
+                        <strong><?= trans('admin_collab.event_share_broadcast') ?></strong>
+                        <div class="small text-muted"><?= trans('admin_collab.event_share_broadcast_desc') ?></div>
                       </label>
                     </div>
                   </div>
-                <?php endforeach; ?>
-              </div>
-            </div>
+                <?php endif; ?>
 
-            <div class="mb-3">
-              <label class="form-label"><?= trans('admin_collab.event_share_message') ?></label>
-              <textarea name="message" class="form-control" rows="2"
-                placeholder="<?= trans('admin_collab.event_share_message_placeholder') ?>"></textarea>
-            </div>
+                <div class="mb-3" id="shareOrgsList" <?= empty($invitedOrgs) ? 'style="display:none;"' : '' ?>>
+                  <label class="form-label fw-bold">
+                    <?= !empty($invitedOrgs) ? trans('admin_collab.event_share_remaining_orgs') : trans('admin_collab.event_share_select_orgs') ?>:
+                  </label>
+                  <div class="row">
+                    <?php foreach ($remainingOrgs as $org): ?>
+                      <div class="col-md-6 mb-1">
+                        <div class="form-check">
+                          <input class="form-check-input" type="checkbox" name="to_org_ids[]" value="<?= (int)$org['org']['id'] ?>" id="org_<?= (int)$org['org']['id'] ?>">
+                          <label class="form-check-label" for="org_<?= (int)$org['org']['id'] ?>">
+                            <?= htmlspecialchars($org['org']['name']) ?>
+                            <small class="text-muted">(<?= htmlspecialchars($org['org']['slug']) ?>)</small>
+                          </label>
+                        </div>
+                      </div>
+                    <?php endforeach; ?>
+                  </div>
+                </div>
 
-            <?php
-            $sc = new \App\Service\StarCommsService();
-            if ($sc->isNetGenerationActive()):
-            ?>
-              <div class="alert alert-info">
-                <i class="bi bi-broadcast"></i> <strong><?= trans('admin_collab.event_share_starcomms_host') ?></strong>
-                <div class="small"><?= trans('admin_collab.event_share_starcomms_host_desc') ?></div>
-              </div>
+                <div class="mb-3">
+                  <label class="form-label"><?= trans('admin_collab.event_share_message') ?></label>
+                  <textarea name="message" class="form-control" rows="2"
+                    placeholder="<?= trans('admin_collab.event_share_message_placeholder') ?>"></textarea>
+                </div>
+
+                <?php
+                $sc = new \App\Service\StarCommsService();
+                if ($sc->isNetGenerationActive()):
+                ?>
+                  <div class="alert alert-info">
+                    <i class="bi bi-broadcast"></i> <strong><?= trans('admin_collab.event_share_starcomms_host') ?></strong>
+                    <div class="small"><?= trans('admin_collab.event_share_starcomms_host_desc') ?></div>
+                  </div>
+                <?php endif; ?>
+              </form>
             <?php endif; ?>
-          </form>
+          <?php endif; ?>
         <?php endif; ?>
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('events.show.cancel_btn') ?></button>
-        <?php if ($portalReachable && !empty($discoveryOrgs)): ?>
+        <?php if ($portalReachable && !empty($discoveryOrgs) && !$hasExistingBroadcast && !empty($remainingOrgs)): ?>
           <button type="submit" form="shareEventForm" class="btn btn-primary" id="btnConfirmShare">
-            <i class="bi bi-share"></i> <?= trans('admin_collab.event_share_btn') ?>
+            <i class="bi bi-share"></i>
+            <?= !empty($invitedOrgs) ? trans('admin_collab.event_share_share_additional') : trans('admin_collab.event_share_btn') ?>
           </button>
         <?php endif; ?>
       </div>
@@ -558,18 +670,21 @@ $portalReachable = $discovery !== null;
 (function() {
     var broadcast = document.getElementById('share_broadcast');
     var orgsList = document.getElementById('shareOrgsList');
-    if (!broadcast || !orgsList) return;
-    function update() {
-        orgsList.style.display = broadcast.checked ? 'none' : '';
+    if (broadcast && orgsList) {
+        function update() {
+            orgsList.style.display = broadcast.checked ? 'none' : '';
+        }
+        broadcast.addEventListener('change', update);
+        update();
     }
-    broadcast.addEventListener('change', update);
-    update();
     var form = document.getElementById('shareEventForm');
     if (form) {
         form.addEventListener('submit', function() {
             var btn = document.getElementById('btnConfirmShare');
-            btn.innerHTML = '<span class="spinner-grow spinner-grow-sm" role="status" aria-hidden="true"></span> <?= trans('admin_collab.event_share_btn') ?>';
-            btn.disabled = true;
+            if (btn) {
+                btn.innerHTML = '<span class="spinner-grow spinner-grow-sm" role="status" aria-hidden="true"></span>';
+                btn.disabled = true;
+            }
         });
     }
 })();

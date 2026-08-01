@@ -157,12 +157,14 @@ class EventController extends Controller
         // template shows a muted "unavailable" fallback.
         $collabShare       = null;
         $collabParticipants = [];
+        $collabShareResponses = [];
         if (!empty($event['collab_share_id'])) {
             $ownOrgId = $this->collabClient()->getOrgId();
             $detail   = $this->eventCollab()->getEventShareDetail((int)$event['collab_share_id']);
             if ($detail !== null) {
                 $collabShare        = $detail['share'] ?? null;
                 $collabParticipants = $detail['participants'] ?? [];
+                $collabShareResponses = $detail['responses'] ?? [];
                 // Filter out the current org from the participant list — the
                 // user sees the OTHER participating orgs, never their own.
                 if ($ownOrgId !== null) {
@@ -171,6 +173,42 @@ class EventController extends Controller
                         fn($p) => (int)($p['org']['id'] ?? 0) !== $ownOrgId
                     ));
                 }
+            }
+        }
+
+        // Event sharing gate: the Share Event button is shown only when:
+        // 1. The org has event sharing enabled in collaboration settings
+        // 2. The event's category is marked as shareable
+        // 3. The event is not a shared copy (only originals can be shared)
+        // 4. The event has not yet ended (end_time is null or in the future)
+        $collabSettings  = $this->collabClient()->getSettings() ?? [];
+        $eventCategory   = $this->eventCategoryService->getById((int)$event['category']);
+        $isSharedCopy    = (int)($event['is_shared_copy'] ?? 0) === 1;
+        $eventEnded      = $event['end_time'] !== null
+            && strtotime((string)$event['end_time']) <= time();
+        $eventShareable  = !$isSharedCopy
+            && !$eventEnded
+            && ($collabSettings['share_events'] ?? false) === true
+            && ($eventCategory?->shareable ?? false) === true;
+
+        // Existing shares for this event (for the share modal). Only loaded
+        // for original events that are shareable. Returns all active share
+        // rows (broadcast + targeted) with responses attached.
+        $existingShares = [];
+        if ($eventShareable || (!empty($event['collab_share_id']) && !$isSharedCopy)) {
+            $sharesResult = $this->eventCollab()->getEventSharesForEvent((string)$eventId);
+            if ($sharesResult !== null) {
+                $existingShares = $sharesResult['shares'] ?? [];
+            }
+        }
+
+        // Discovery orgs for the share modal (available orgs to share with).
+        // Portal returns {orgs: [{org: {id, slug, name}, ...}]}, extract the list.
+        $discoveryOrgs = [];
+        if ($eventShareable) {
+            $discoveryResult = $this->collabClient()->discovery();
+            if (is_array($discoveryResult) && isset($discoveryResult['orgs'])) {
+                $discoveryOrgs = $discoveryResult['orgs'];
             }
         }
 
@@ -187,6 +225,12 @@ class EventController extends Controller
             'assignments' => $assignments,
             'collabShare' => $collabShare,
             'collabParticipants' => $collabParticipants,
+            'collabShareResponses' => $collabShareResponses,
+            'eventShareable' => $eventShareable,
+            'eventCategory' => $eventCategory,
+            'existingShares' => $existingShares,
+            'discoveryOrgs' => $discoveryOrgs,
+            'eventId' => $eventId,
         ]);
     }
 

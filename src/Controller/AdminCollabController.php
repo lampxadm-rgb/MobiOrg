@@ -405,7 +405,7 @@ class AdminCollabController extends Controller
             }
         }
 
-        $originalEventRef = 'event:' . $eventId . ':' . ($event['name'] ?? '');
+        $originalEventRef = (string)$eventId;
 
         $result = $this->eventCollab()->createEventShare(
             $toOrgIds,
@@ -433,11 +433,11 @@ class AdminCollabController extends Controller
             $this->addFlash('danger', $msg);
         }
 
-        $this->redirect('/admin/collaboration');
+        $this->redirect('/events/show?id=' . $eventId);
     }
 
     /**
-     * POST /admin/collaboration/events/{share_id}/cancel — cancel outgoing share.
+     * POST /admin/collaboration/events/cancel — cancel outgoing share.
      */
     public function cancelEventShare(): void
     {
@@ -459,6 +459,50 @@ class AdminCollabController extends Controller
             $this->addFlash('danger', trans('admin_collab.event_share_cancel_failed'));
         }
 
+        // Redirect back to the event show page if event_id is provided,
+        // otherwise to the collaboration page.
+        $eventId = $this->getInt('event_id', 0);
+        if ($eventId > 0) {
+            $this->redirect('/events/show?id=' . $eventId);
+        }
+        $this->redirect('/admin/collaboration');
+    }
+
+    /**
+     * POST /admin/collaboration/events/cancel-org — cancel a single targeted
+     * share for a specific recipient org (granular cancel from the event page).
+     *
+     * Body: share_id, to_org_id, event_id
+     */
+    public function cancelEventShareForOrg(): void
+    {
+        $this->enforceAdmin();
+        if (!$this->isPost()) {
+            return;
+        }
+
+        $shareId = $this->getInt('share_id', 0);
+        $toOrgId = $this->getInt('to_org_id', 0);
+        $eventId = $this->getInt('event_id', 0);
+
+        if ($shareId <= 0 || $toOrgId <= 0) {
+            $this->addFlash('danger', trans('admin_collab.event_share_cancel_org_failed'));
+            if ($eventId > 0) {
+                $this->redirect('/events/show?id=' . $eventId);
+            }
+            $this->redirect('/admin/collaboration');
+        }
+
+        $result = $this->eventCollab()->cancelEventShareForOrg($shareId, $toOrgId);
+        if ($result !== null && !isset($result['error'])) {
+            $this->addFlash('success', trans('admin_collab.event_share_cancel_org_success'));
+        } else {
+            $this->addFlash('danger', $result['error'] ?? trans('admin_collab.event_share_cancel_org_failed'));
+        }
+
+        if ($eventId > 0) {
+            $this->redirect('/events/show?id=' . $eventId);
+        }
         $this->redirect('/admin/collaboration');
     }
 

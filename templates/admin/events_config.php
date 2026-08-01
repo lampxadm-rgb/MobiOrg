@@ -70,6 +70,13 @@
                             </div>
                         </div>
                         <div class="mb-3">
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" role="switch" id="shareableSwitch" name="shareable" value="1">
+                                <label class="form-check-label fw-bold" for="shareableSwitch"><i class="bi bi-share"></i> <?= trans('events.category_shareable'); ?></label>
+                            </div>
+                            <div class="form-text"><?= trans('events.category_shareable_help'); ?></div>
+                        </div>
+                        <div class="mb-3">
                             <label class="form-label fw-bold mb-2"><?= trans('admin_events.enabled_roles'); ?></label>
                             <div class="roles-grid border rounded p-3" style="max-height: 200px; overflow-y: auto;">
                                 <div class="row g-2">
@@ -151,6 +158,10 @@
                                         echo '<span class="badge bg-secondary me-1 mb-1"><i class="bi bi-trash me-1"></i>' . trans('admin_events.cancel') . '</span>';
                                         $hasBtn = true;
                                     }
+                                    if (!empty($cat->shareable)) {
+                                        echo '<span class="badge bg-primary me-1 mb-1"><i class="bi bi-share me-1"></i>' . trans('events.category_shareable') . '</span>';
+                                        $hasBtn = true;
+                                    }
                                     if (!$hasBtn) {
                                         echo '<span class="badge bg-secondary">' . trans('admin_events.none') . '</span>';
                                     }
@@ -189,6 +200,7 @@
                                         data-allow-maybe="<?= $cat->allow_maybe ? '1' : '0' ?>"
                                         data-allow-decline="<?= $cat->allow_decline ? '1' : '0' ?>"
                                         data-allow-remove="<?= $cat->allow_remove ? '1' : '0' ?>"
+                                        data-shareable="<?= !empty($cat->shareable) ? '1' : '0' ?>"
                                         data-bs-toggle="collapse" data-bs-target="#collapseCategoriaForm"
                                     ><?= trans('app.edit'); ?></button>
                                     <form method="post" action="/admin/events/delete" class="d-inline">
@@ -456,6 +468,8 @@ document.addEventListener('DOMContentLoaded', function() {
         formTitle.textContent = '<?= trans('admin_events.add_category'); ?>';
         roleRadios.forEach(rb => rb.checked = false);
         lastCheckedRole = null;
+        // Reset shareable switch
+        document.getElementById('shareableSwitch').checked = false;
         // Reset channel dropdown
         if (channelsLoaded) {
             channelSelect.selectedIndex = 0;
@@ -490,6 +504,7 @@ document.addEventListener('DOMContentLoaded', function() {
             document.getElementById('allowMaybeSwitch').checked = (String(this.dataset.allowMaybe) === '1');
             document.getElementById('allowDeclineSwitch').checked = (String(this.dataset.allowDecline) === '1');
             document.getElementById('allowRemoveSwitch').checked = (String(this.dataset.allowRemove) === '1');
+            document.getElementById('shareableSwitch').checked = (String(this.dataset.shareable) === '1');
 
             roleRadios.forEach(rb => rb.checked = false);
             lastCheckedRole = null;

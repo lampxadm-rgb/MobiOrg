@@ -15,6 +15,7 @@ class EventCategory
     public bool $allow_maybe = false;
     public bool $allow_decline = true;
     public bool $allow_remove = true;
+    public bool $shareable = false;
 
     // Helper method to get decoded roles
     public function getRolesArray(): array

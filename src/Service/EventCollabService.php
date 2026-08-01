@@ -119,6 +119,42 @@ class EventCollabService
         ]);
     }
 
+    /**
+     * Cancel a specific targeted share for a single recipient org (granular).
+     *
+     * @param int $shareId The share row to cancel
+     * @param int $toOrgId The recipient org id
+     */
+    public function cancelEventShareForOrg(int $shareId, int $toOrgId): ?array
+    {
+        $orgId = $this->orgId();
+        if ($orgId === null) {
+            return null;
+        }
+        return $this->post('/collab/events/' . $shareId . '/cancel-org', [
+            'from_org_id' => $orgId,
+            'to_org_id'   => $toOrgId,
+        ]);
+    }
+
+    /**
+     * Get all active shares for an event (by original_event_ref).
+     *
+     * Returns {shares: [...]} with responses attached, or null on failure.
+     * Used by the share modal to show the current sharing state.
+     *
+     * @param string $originalEventRef The event reference (e.g. "event:42")
+     */
+    public function getEventSharesForEvent(string $originalEventRef): ?array
+    {
+        $orgId = $this->orgId();
+        if ($orgId === null) {
+            return null;
+        }
+        $query = '?original_event_ref=' . urlencode($originalEventRef);
+        return $this->get('/collab/events/by-event/' . $orgId . $query);
+    }
+
     // -------------------------------------------------------------------------
     // Event Shares — Incoming (recipient)
     // -------------------------------------------------------------------------
@@ -409,6 +445,14 @@ class EventCollabService
         curl_close($ch);
 
         if ($response === false || $httpCode < 200 || $httpCode >= 300) {
+            // For 4xx client errors, return the decoded error body so callers
+            // can display specific error messages (e.g. "already broadcast").
+            if ($httpCode >= 400 && $httpCode < 500 && $response !== false) {
+                $decoded = json_decode((string)$response, true);
+                if (is_array($decoded)) {
+                    return $decoded;
+                }
+            }
             return null;
         }
 

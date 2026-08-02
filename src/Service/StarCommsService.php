@@ -172,6 +172,26 @@ class StarCommsService
     }
 
     /**
+     * Enable the "Org Link" feature on the shard (required before creating
+     * URI launch links with action ``join:org-link`` for cross-org relay).
+     *
+     * Calls ``POST /api/v1/features`` with ``{"features":{"orgLink":{"enabled":true}}}``.
+     * Requires the ``manage:features`` scope. Returns true on success.
+     */
+    public function enableOrgLink(): bool
+    {
+        try {
+            $this->request('POST', '/api/v1/features', [
+                'features' => ['orgLink' => ['enabled' => true]],
+            ]);
+            return true;
+        } catch (\Throwable $e) {
+            error_log('[StarComms] enableOrgLink() failed: ' . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
      * Create a net (channel) and return its durable ``netUid``.
      *
      * @param string $name  Channel display name (e.g. squad name).
@@ -838,17 +858,22 @@ class StarCommsService
             if ($link === null) {
                 return null;
             }
-            // The API returns the created link with a one-time token.
-            // Field names: try common variants.
-            $linkId = $link['id'] ?? ($link['linkId'] ?? ($link['uid'] ?? null));
-            $token  = $link['token'] ?? ($link['secret'] ?? null);
+            // API response: {ok, link: {id, ...}, token, launchUrl, directUri}
+            $linkId = $link['link']['id'] ?? ($link['id'] ?? null);
+            $token  = $link['token'] ?? null;
+            // Prefer the API-provided launchUrl (already correctly formatted)
+            $launcherUrl = $link['launchUrl'] ?? null;
             if ($linkId === null || $token === null) {
                 error_log('[StarComms] createRelayLauncherLink: missing id/token in response for "' . $netName . '"');
                 return null;
             }
+            // Fall back to building the URL ourselves if the API didn't provide it
+            if ($launcherUrl === null) {
+                $launcherUrl = $this->buildLauncherUrl(strval($linkId), strval($token));
+            }
             return [
                 'link_id'      => strval($linkId),
-                'launcher_url' => $this->buildLauncherUrl(strval($linkId), strval($token)),
+                'launcher_url' => $launcherUrl,
             ];
         } catch (\Throwable $e) {
             error_log('[StarComms] createRelayLauncherLink() failed for "' . $netName . '": ' . $e->getMessage());

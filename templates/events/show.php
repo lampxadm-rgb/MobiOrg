@@ -218,25 +218,11 @@
                         <p class="text-muted small mb-2"><?= trans('admin_collab.event_share_no_participants') ?></p>
                     <?php endif; ?>
 
-                    <?php if ($isSharedCopy): ?>
-                        <form action="/admin/collaboration/events/sync" method="POST" class="d-inline">
-                            <?= csrf_field() ?>
-                            <input type="hidden" name="share_id" value="<?= (int)$event['collab_share_id'] ?>">
-                            <input type="hidden" name="event_id" value="<?= (int)$event['id'] ?>">
-                            <button type="submit" class="btn btn-outline-info btn-sm">
-                                <i class="bi bi-arrow-repeat"></i> <?= trans('admin_collab.event_share_sync_now') ?>
-                            </button>
-                        </form>
-                    <?php else: ?>
-                        <form action="/admin/collaboration/events/sync" method="POST" class="d-inline">
-                            <?= csrf_field() ?>
-                            <input type="hidden" name="share_id" value="<?= (int)$event['collab_share_id'] ?>">
-                            <input type="hidden" name="event_id" value="<?= (int)$event['id'] ?>">
-                            <button type="submit" class="btn btn-outline-info btn-sm">
-                                <i class="bi bi-arrow-repeat"></i> <?= trans('admin_collab.event_share_sync_now') ?>
-                            </button>
-                        </form>
-                    <?php endif; ?>
+                    <?php
+                    // Metadata sync is handled automatically by cron/collab_sync.php
+                    // (every 5 min). The manual "Sync Now" button has been removed
+                    // — it was redundant with the cron job.
+                    ?>
                 <?php endif; ?>
             </div>
         </div>

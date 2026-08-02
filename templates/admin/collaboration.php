@@ -606,6 +606,43 @@ use App\Enum\SystemRole;
                                                 <i class="bi bi-geo-alt"></i> <?= htmlspecialchars($ed['location_name']) ?>
                                             </div>
                                         <?php endif; ?>
+                                        <?php
+                                        // Star Comms relay block — the Claim Host button is shown
+                                        // whenever the local org has Premium + share_starcomms,
+                                        // regardless of the starcomms_available flag (which was
+                                        // set at share creation based on the SENDER's Premium).
+                                        // A recipient with Premium can claim host even if the
+                                        // sender had none. The portal claimStarCommsHost()
+                                        // sets starcomms_available=true as part of the claim.
+                                        $scHost = $ed['starcomms_host_org_name'] ?? '';
+                                        $canClaimSc = $starcommsPremium && !empty($settings['share_starcomms']);
+                                        ?>
+                                        <?php if (!empty($ed['starcomms_available']) || $canClaimSc): ?>
+                                            <div class="small mt-1">
+                                                <i class="bi bi-broadcast"></i>
+                                                <?php if (!empty($ed['starcomms_available'])): ?>
+                                                    <?= trans('admin_collab.event_share_starcomms_available') ?>
+                                                <?php else: ?>
+                                                    <?= trans('admin_collab.event_share_starcomms_can_host') ?>
+                                                <?php endif; ?>
+                                                <?php if ($scHost): ?>
+                                                    <span class="badge text-bg-warning ms-1">
+                                                        <i class="bi bi-broadcast"></i>
+                                                        <?= trans('admin_collab.starcomms_host_badge') ?>: <?= htmlspecialchars($scHost) ?>
+                                                    </span>
+                                                <?php elseif ($canClaimSc): ?>
+                                                    <form method="post" action="/admin/collaboration/events/claim-host" class="d-inline-block ms-1">
+                                                        <?= csrf_field() ?>
+                                                        <input type="hidden" name="share_id" value="<?= (int)$share['id'] ?>">
+                                                        <button type="submit" class="btn btn-outline-warning btn-sm">
+                                                            <i class="bi bi-broadcast"></i> <?= trans('admin_collab.claim_starcomms_host') ?>
+                                                        </button>
+                                                    </form>
+                                                <?php else: ?>
+                                                    <span class="text-muted ms-1">(<?= trans('admin_collab.event_share_starcomms_host_none') ?>)</span>
+                                                <?php endif; ?>
+                                            </div>
+                                        <?php endif; ?>
                                     </div>
                                     <div class="d-flex flex-wrap gap-2">
                                         <?php

@@ -212,6 +212,21 @@ class EventController extends Controller
             }
         }
 
+        // Star Comms relay launcher URLs — if this org is NOT the host (i.e.
+        // it's a partner), fetch the launcher links that the host minted for
+        // this org so the show page can display "Join Star Comms" buttons.
+        $starcommsLaunchers = [];
+        if (!empty($event['collab_share_id'])) {
+            try {
+                $launcherResp = $this->eventCollab()->getStarCommsLaunchers((int)$event['collab_share_id']);
+                if (is_array($launcherResp) && isset($launcherResp['launchers'])) {
+                    $starcommsLaunchers = $launcherResp['launchers'];
+                }
+            } catch (\Throwable $e) {
+                // Non-fatal — launcher URLs are optional (degraded mode)
+            }
+        }
+
         $this->render('events/show', [
             'event' => $event,
             'user' => $user,
@@ -230,6 +245,7 @@ class EventController extends Controller
             'eventCategory' => $eventCategory,
             'existingShares' => $existingShares,
             'discoveryOrgs' => $discoveryOrgs,
+            'starcommsLaunchers' => $starcommsLaunchers,
             'eventId' => $eventId,
         ]);
     }

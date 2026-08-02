@@ -154,15 +154,38 @@
                         $scAvailable = !empty($collabShare['event_data']['starcomms_available']);
                         $scHostName  = $collabShare['event_data']['starcomms_host_org_name'] ?? '';
                         $scHostId    = $collabShare['event_data']['starcomms_host_org_id'] ?? null;
+                        // Launcher URLs minted by the host for this org (partner view)
+                        $scLaunchers = $starcommsLaunchers ?? [];
                     ?>
                     <?php if ($scAvailable): ?>
-                        <div class="alert alert-warning py-2 mb-2 d-flex align-items-center gap-2">
-                            <i class="bi bi-broadcast"></i>
-                            <strong><?= trans('admin_collab.event_share_starcomms_available') ?></strong>
-                            <?php if ($scHostName): ?>
-                                <span class="badge text-bg-warning"><?= trans('admin_collab.starcomms_host_badge') ?>: <?= htmlspecialchars($scHostName) ?></span>
-                            <?php else: ?>
-                                <span class="text-muted">(<?= trans('admin_collab.event_share_starcomms_host_none') ?>)</span>
+                        <div class="alert alert-warning py-2 mb-2">
+                            <div class="d-flex align-items-center gap-2 mb-1">
+                                <i class="bi bi-broadcast"></i>
+                                <strong><?= trans('admin_collab.event_share_starcomms_available') ?></strong>
+                                <?php if ($scHostName): ?>
+                                    <span class="badge text-bg-warning"><?= trans('admin_collab.starcomms_host_badge') ?>: <?= htmlspecialchars($scHostName) ?></span>
+                                <?php else: ?>
+                                    <span class="text-muted">(<?= trans('admin_collab.event_share_starcomms_host_none') ?>)</span>
+                                <?php endif; ?>
+                            </div>
+                            <?php if (!empty($scLaunchers)): ?>
+                                <div class="mt-2">
+                                    <div class="small text-muted mb-1"><?= trans('admin_collab.starcomms_join_links') ?>:</div>
+                                    <?php foreach ($scLaunchers as $lnk): ?>
+                                        <?php
+                                        $lnkLabel = ($lnk['squad_name'] ?? '') === '__leaders__'
+                                            ? trans('admin_collab.starcomms_leader_net')
+                                            : htmlspecialchars($lnk['squad_name'] ?? ($lnk['net_name'] ?? 'Star Comms'));
+                                        ?>
+                                        <a href="<?= htmlspecialchars($lnk['launcher_url'] ?? '') ?>"
+                                           target="_blank" rel="noopener noreferrer"
+                                           class="btn btn-warning btn-sm me-1 mb-1">
+                                            <i class="bi bi-broadcast-pin"></i>
+                                            <?= trans('admin_collab.starcomms_join') ?>: <?= $lnkLabel ?>
+                                        </a>
+                                    <?php endforeach; ?>
+                                    <div class="small text-muted mt-1"><?= trans('admin_collab.starcomms_join_help') ?></div>
+                                </div>
                             <?php endif; ?>
                         </div>
                     <?php endif; ?>

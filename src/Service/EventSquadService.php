@@ -812,17 +812,23 @@ class EventSquadService
             return;
         }
 
-        // Load existing relay net tracking rows
+        // Load existing relay net tracking rows (including launcher columns)
         $stmt = $this->db->prepare(
-            'SELECT partner_org_id, partner_squad_name, starcomms_net_uid
+            'SELECT partner_org_id, partner_squad_name, starcomms_net_uid,
+                    uri_link_id, launcher_url
              FROM collab_relay_nets WHERE event_id = ?'
         );
         $stmt->execute([$eventId]);
         $existingRows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
         $existing = [];
+        $existingLaunchers = []; // key => [uri_link_id, launcher_url]
         foreach ($existingRows as $row) {
             $key = (int)$row['partner_org_id'] . ':' . $row['partner_squad_name'];
             $existing[$key] = $row['starcomms_net_uid'];
+            $existingLaunchers[$key] = [
+                'uri_link_id'  => $row['uri_link_id'] ?? null,
+                'launcher_url' => $row['launcher_url'] ?? null,
+            ];
         }
 
         // Build set of desired keys from portal data
@@ -843,16 +849,32 @@ class EventSquadService
                 $netUid = $existing[$key] ?? null;
 
                 if ($netUid === null) {
-                    // New partner squad → create net
+                    // New partner squad → create net + mint launcher link
                     $netName = "[{$partnerSlug}] {$squadName}";
                     $netUid = $sc->createNet($netName);
+                    $launcher = null;
+                    if ($netUid !== null) {
+                        // Mint a launcher URL so partner members can reach this shard
+                        $launcher = $sc->createRelayLauncherLink($netName);
+                    }
                     if ($netUid !== null) {
                         $stmt = $this->db->prepare(
-                            'INSERT INTO collab_relay_nets (event_id, partner_org_id, partner_squad_name, starcomms_net_uid)
-                             VALUES (?, ?, ?, ?)
-                             ON CONFLICT (event_id, partner_org_id, partner_squad_name) DO UPDATE SET starcomms_net_uid = EXCLUDED.starcomms_net_uid'
+                            'INSERT INTO collab_relay_nets
+                                (event_id, partner_org_id, partner_squad_name, starcomms_net_uid, uri_link_id, launcher_url)
+                             VALUES (?, ?, ?, ?, ?, ?)
+                             ON CONFLICT (event_id, partner_org_id, partner_squad_name) DO UPDATE SET
+                                starcomms_net_uid = EXCLUDED.starcomms_net_uid,
+                                uri_link_id = EXCLUDED.uri_link_id,
+                                launcher_url = EXCLUDED.launcher_url'
                         );
-                        $stmt->execute([$eventId, $partnerOrgId, $squadName, $netUid]);
+                        $stmt->execute([
+                            $eventId, $partnerOrgId, $squadName, $netUid,
+                            $launcher['link_id'] ?? null,
+                            $launcher['launcher_url'] ?? null,
+                        ]);
+                        if ($launcher !== null) {
+                            $existingLaunchers[$key] = $launcher;
+                        }
                     }
                 }
 
@@ -878,16 +900,31 @@ class EventSquadService
                 $desiredKeys[$leaderKey] = true;
 
                 if ($leaderNetUid === null) {
-                    // Create partner leader net
+                    // Create partner leader net + mint launcher link
                     $leaderNetName = "[{$partnerSlug}] " . $sc->getLeaderNetName();
                     $leaderNetUid = $sc->createNet($leaderNetName);
+                    $leaderLauncher = null;
+                    if ($leaderNetUid !== null) {
+                        $leaderLauncher = $sc->createRelayLauncherLink($leaderNetName);
+                    }
                     if ($leaderNetUid !== null) {
                         $stmt = $this->db->prepare(
-                            'INSERT INTO collab_relay_nets (event_id, partner_org_id, partner_squad_name, starcomms_net_uid)
-                             VALUES (?, ?, ?, ?)
-                             ON CONFLICT (event_id, partner_org_id, partner_squad_name) DO UPDATE SET starcomms_net_uid = EXCLUDED.starcomms_net_uid'
+                            'INSERT INTO collab_relay_nets
+                                (event_id, partner_org_id, partner_squad_name, starcomms_net_uid, uri_link_id, launcher_url)
+                             VALUES (?, ?, ?, ?, ?, ?)
+                             ON CONFLICT (event_id, partner_org_id, partner_squad_name) DO UPDATE SET
+                                starcomms_net_uid = EXCLUDED.starcomms_net_uid,
+                                uri_link_id = EXCLUDED.uri_link_id,
+                                launcher_url = EXCLUDED.launcher_url'
                         );
-                        $stmt->execute([$eventId, $partnerOrgId, self::RELAY_LEADER_SENTINEL, $leaderNetUid]);
+                        $stmt->execute([
+                            $eventId, $partnerOrgId, self::RELAY_LEADER_SENTINEL, $leaderNetUid,
+                            $leaderLauncher['link_id'] ?? null,
+                            $leaderLauncher['launcher_url'] ?? null,
+                        ]);
+                        if ($leaderLauncher !== null) {
+                            $existingLaunchers[$leaderKey] = $leaderLauncher;
+                        }
                     }
                 }
 
@@ -902,12 +939,57 @@ class EventSquadService
         foreach ($existing as $key => $netUid) {
             if (!isset($desiredKeys[$key]) && $netUid !== null) {
                 $sc->archiveNet($netUid);
+                // Revoke the launcher link if one was minted
+                $launcher = $existingLaunchers[$key] ?? [];
+                if (!empty($launcher['uri_link_id'])) {
+                    $sc->revokeUriLink($launcher['uri_link_id']);
+                }
                 [$partnerOrgId, $squadName] = explode(':', $key, 2);
                 $stmt = $this->db->prepare(
                     'DELETE FROM collab_relay_nets
                      WHERE event_id = ? AND partner_org_id = ? AND partner_squad_name = ?'
                 );
                 $stmt->execute([$eventId, (int)$partnerOrgId, $squadName]);
+                unset($existingLaunchers[$key]);
+            }
+        }
+
+        // Push launcher URLs to the portal so partner orgs can fetch them.
+        // Group by partner org id → array of {squad_name, launcher_url, net_name}.
+        $launchersByOrg = [];
+        $netNameCache = [];
+        // Rebuild net names from portal data for the launcher push
+        foreach ($partnerOrgs as $partner) {
+            $pOrgId = (int)$partner['org']['id'];
+            $pSlug  = $partner['org']['slug'] ?? 'org-' . $pOrgId;
+            foreach ($partner['squads'] ?? [] as $squad) {
+                $sName = $squad['squad_name'] ?? 'Unknown';
+                $key = $pOrgId . ':' . $sName;
+                $launcher = $existingLaunchers[$key] ?? [];
+                if (!empty($launcher['launcher_url'])) {
+                    $launchersByOrg[$pOrgId][] = [
+                        'squad_name'   => $sName,
+                        'launcher_url' => $launcher['launcher_url'],
+                        'net_name'     => "[{$pSlug}] {$sName}",
+                    ];
+                }
+            }
+            // Leader net launcher
+            $leaderKey = $pOrgId . ':' . self::RELAY_LEADER_SENTINEL;
+            $leaderLauncher = $existingLaunchers[$leaderKey] ?? [];
+            if (!empty($leaderLauncher['launcher_url'])) {
+                $launchersByOrg[$pOrgId][] = [
+                    'squad_name'   => self::RELAY_LEADER_SENTINEL,
+                    'launcher_url' => $leaderLauncher['launcher_url'],
+                    'net_name'     => "[{$pSlug}] " . $sc->getLeaderNetName(),
+                ];
+            }
+        }
+        foreach ($launchersByOrg as $pOrgId => $urls) {
+            try {
+                $eventCollab->pushStarCommsLaunchers($shareId, $pOrgId, $urls);
+            } catch (\Throwable $e) {
+                error_log("[StarComms Relay] pushStarCommsLaunchers failed for org {$pOrgId}: " . $e->getMessage());
             }
         }
     }
@@ -923,7 +1005,8 @@ class EventSquadService
         }
 
         $stmt = $this->db->prepare(
-            'SELECT partner_org_id, partner_squad_name, starcomms_net_uid
+            'SELECT partner_org_id, partner_squad_name, starcomms_net_uid,
+                    uri_link_id
              FROM collab_relay_nets WHERE event_id = ?'
         );
         $stmt->execute([$eventId]);
@@ -931,6 +1014,11 @@ class EventSquadService
             $netUid = $row['starcomms_net_uid'];
             if ($netUid !== null && $netUid !== '') {
                 $sc->archiveNet($netUid);
+            }
+            // Revoke the launcher link if one was minted
+            $linkId = $row['uri_link_id'] ?? null;
+            if ($linkId !== null && $linkId !== '') {
+                $sc->revokeUriLink($linkId);
             }
         }
 

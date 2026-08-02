@@ -354,6 +354,44 @@ class EventCollabService
     }
 
     /**
+     * Push launcher URLs for a partner org to the portal (host-side).
+     *
+     * The host mints Star Comms URI launch links per partner net and pushes
+     * them here so the partner can fetch and display "Join Star Comms" links.
+     *
+     * @param int   $partnerOrgId  The partner org receiving the links.
+     * @param array $urls          [{squad_name, launcher_url, net_name}]
+     */
+    public function pushStarCommsLaunchers(int $shareId, int $partnerOrgId, array $urls): ?array
+    {
+        $orgId = $this->orgId();
+        if ($orgId === null) {
+            return null;
+        }
+        return $this->post('/collab/events/' . $shareId . '/starcomms-launchers', [
+            'org_id'        => $orgId,        // the host pushing
+            'partner_org_id' => $partnerOrgId, // the partner receiving
+            'launchers'     => array_values($urls),
+        ], 10);
+    }
+
+    /**
+     * Get launcher URLs for this org from the portal (partner-side).
+     *
+     * Returns the launcher URLs that the host minted for this org's relay nets.
+     *
+     * @return array|null Response with 'launchers' array
+     */
+    public function getStarCommsLaunchers(int $shareId): ?array
+    {
+        $orgId = $this->orgId();
+        if ($orgId === null) {
+            return null;
+        }
+        return $this->get('/collab/events/' . $shareId . '/starcomms-launchers?org_id=' . $orgId);
+    }
+
+    /**
      * Claim Star Comms hosting for an event share.
      */
     public function claimStarCommsHost(int $shareId): ?array

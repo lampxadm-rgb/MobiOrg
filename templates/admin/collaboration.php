@@ -490,16 +490,31 @@ use App\Enum\SystemRole;
                                                 <?php endforeach; ?>
                                             </div>
                                         <?php endif; ?>
-                                        <?php if (!empty($ed['starcomms_available'])): ?>
+                                        <?php
+                                        // Star Comms relay block — the Claim Host button is shown
+                                        // whenever the local org has Premium + share_starcomms,
+                                        // regardless of the starcomms_available flag (which was
+                                        // set at share creation based on the SENDER's Premium).
+                                        // A recipient with Premium can claim host even if the
+                                        // sender had none. The portal claimStarCommsHost()
+                                        // sets starcomms_available=true as part of the claim.
+                                        $scHost = $ed['starcomms_host_org_name'] ?? '';
+                                        $canClaimSc = $starcommsPremium && !empty($settings['share_starcomms']);
+                                        ?>
+                                        <?php if (!empty($ed['starcomms_available']) || $canClaimSc): ?>
                                             <div class="small">
                                                 <i class="bi bi-broadcast"></i>
-                                                <?= trans('admin_collab.event_share_starcomms_available') ?>
-                                                <?php if (!empty($ed['starcomms_host_org_name'])): ?>
+                                                <?php if (!empty($ed['starcomms_available'])): ?>
+                                                    <?= trans('admin_collab.event_share_starcomms_available') ?>
+                                                <?php else: ?>
+                                                    <?= trans('admin_collab.event_share_starcomms_can_host') ?>
+                                                <?php endif; ?>
+                                                <?php if ($scHost): ?>
                                                     <span class="badge text-bg-warning ms-1">
                                                         <i class="bi bi-broadcast"></i>
-                                                        <?= trans('admin_collab.starcomms_host_badge') ?>: <?= htmlspecialchars($ed['starcomms_host_org_name']) ?>
+                                                        <?= trans('admin_collab.starcomms_host_badge') ?>: <?= htmlspecialchars($scHost) ?>
                                                     </span>
-                                                <?php elseif ($starcommsPremium && !empty($settings['share_starcomms'])): ?>
+                                                <?php elseif ($canClaimSc): ?>
                                                     <form method="post" action="/admin/collaboration/events/claim-host" class="d-inline-block ms-1">
                                                         <?= csrf_field() ?>
                                                         <input type="hidden" name="share_id" value="<?= (int)$share['id'] ?>">
@@ -681,6 +696,24 @@ use App\Enum\SystemRole;
                                                     <?= htmlspecialchars($p['org']['name'] ?? '?') ?>: <?= (int)$p['participant_count'] ?>
                                                 </span>
                                             <?php endforeach; ?>
+                                        </div>
+                                    <?php endif; ?>
+                                    <?php
+                                    // Show Star Comms host info on outgoing shares (sender view)
+                                    $outScHost = $ed['starcomms_host_org_name'] ?? '';
+                                    $outScAvail = !empty($ed['starcomms_available']);
+                                    ?>
+                                    <?php if ($outScAvail): ?>
+                                        <div class="small mt-1">
+                                            <i class="bi bi-broadcast"></i>
+                                            <?php if ($outScHost): ?>
+                                                <span class="badge text-bg-warning ms-1">
+                                                    <i class="bi bi-broadcast"></i>
+                                                    <?= trans('admin_collab.starcomms_host_badge') ?>: <?= htmlspecialchars($outScHost) ?>
+                                                </span>
+                                            <?php else: ?>
+                                                <span class="text-muted ms-1">(<?= trans('admin_collab.event_share_starcomms_host_none') ?>)</span>
+                                            <?php endif; ?>
                                         </div>
                                     <?php endif; ?>
                                     <?php if ($share['status'] === 'pending'): ?>

@@ -815,6 +815,47 @@ class StarCommsService
             . '&token=' . urlencode($token);
     }
 
+    /**
+     * Mint a launcher URL for a relay net (cross-org guest access).
+     *
+     * Creates a URI link with ``join:org-link`` action and builds the public
+     * launcher URL. The link allows partner-org members to open the Star Comms
+     * desktop client pointed at this org's shard — the user still logs in via
+     * Discord on the shard.
+     *
+     * Returns ``null`` if the API key lacks the required URI scopes
+     * (``write:uri`` + ``write:uri:org-link``) or on any failure — the relay
+     * continues to work via Discord-snowflake assignment, just without a
+     * convenient launcher link.
+     *
+     * @param string $netName  Display name for the link (e.g. ``[org-slug] SquadName``).
+     * @return array|null  ``['link_id' => string, 'launcher_url' => string]`` or null.
+     */
+    public function createRelayLauncherLink(string $netName): ?array
+    {
+        try {
+            $link = $this->createUriLink($netName, 'join:org-link');
+            if ($link === null) {
+                return null;
+            }
+            // The API returns the created link with a one-time token.
+            // Field names: try common variants.
+            $linkId = $link['id'] ?? ($link['linkId'] ?? ($link['uid'] ?? null));
+            $token  = $link['token'] ?? ($link['secret'] ?? null);
+            if ($linkId === null || $token === null) {
+                error_log('[StarComms] createRelayLauncherLink: missing id/token in response for "' . $netName . '"');
+                return null;
+            }
+            return [
+                'link_id'      => strval($linkId),
+                'launcher_url' => $this->buildLauncherUrl(strval($linkId), strval($token)),
+            ];
+        } catch (\Throwable $e) {
+            error_log('[StarComms] createRelayLauncherLink() failed for "' . $netName . '": ' . $e->getMessage());
+            return null;
+        }
+    }
+
     // ── Internal ─────────────────────────────────────────────────────
 
     /**

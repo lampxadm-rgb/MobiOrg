@@ -244,6 +244,54 @@ class EventSquadService
     public function generateStarCommsNets(int $eventId): array
     {
         $sc = $this->starComms();
+
+        // ── Org-to-Org Relay ──────────────────────────────────────
+        //
+        // Every participating org (sender OR recipient) with a collab_share_id
+        // pushes its own squad structure to the portal so the host can create
+        // relay nets. This must run EVEN IF this org has no Star Comms Premium
+        // (a non-Premium sender still needs to push its squad structure so the
+        // Premium host can create relay nets for it). Only the Star Comms host
+        // additionally syncs relay nets (requires Premium).
+        // Auto-revoke (Level 3): if this org IS the host but Premium is no
+        // longer active, archive relay nets + release host on the portal.
+        $stmt = $this->db->prepare(
+            'SELECT collab_share_id, is_shared_copy FROM discord_events WHERE id = ?'
+        );
+        $stmt->execute([$eventId]);
+        $eventRow = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if ($eventRow && !empty($eventRow['collab_share_id'])) {
+            $shareId = (int)$eventRow['collab_share_id'];
+
+            // Every participant pushes its own squad structure (no Premium needed)
+            $this->pushSquadStructureToPortal($eventId, $shareId);
+
+            // Only the host syncs relay nets (or auto-releases if Premium lost)
+            if ($this->isStarCommsHost($eventId)) {
+                if ($sc->isNetGenerationActive()) {
+                    $this->syncRelayNets($eventId, $shareId);
+                } else {
+                    // Level 3 auto-revoke: host lost Premium — archive + release
+                    try {
+                        $this->archiveAllRelayNets($eventId);
+                    } catch (\Throwable $e) {
+                        error_log('[StarComms Relay] auto-revoke archiveAllRelayNets failed: ' . $e->getMessage());
+                    }
+                    try {
+                        (new EventCollabService())->releaseStarCommsHost($shareId);
+                    } catch (\Throwable $e) {
+                        error_log('[StarComms Relay] auto-revoke releaseStarCommsHost failed: ' . $e->getMessage());
+                    }
+                }
+            }
+        }
+
+        // ── Local nets (requires Premium) ────────────────────────
+        //
+        // Create/manage this org's own Star Comms nets for its squads + leader
+        // net. This only runs if the org has Premium; a non-Premium org skips
+        // local net creation but still participates in the relay above (push
+        // only, or host sync if it's the host with Premium).
         if (!$sc->isNetGenerationActive()) {
             return [];
         }
@@ -319,45 +367,6 @@ class EventSquadService
         // from all squads in this event. Created once, never archived — members
         // are updated (assign new / unassign stale) on every publish.
         $this->syncLeaderNet($eventId);
-
-        // ── Org-to-Org Relay ──────────────────────────────────────
-        //
-        // Every participating org (sender OR recipient) with a collab_share_id
-        // pushes its own squad structure to the portal so the host can create
-        // relay nets. Only the Star Comms host (whoever event_data points to,
-        // sender OR recipient) additionally syncs relay nets.
-        // Auto-revoke (Level 3): if this org IS the host but Premium is no
-        // longer active, archive relay nets + release host on the portal.
-        $stmt = $this->db->prepare(
-            'SELECT collab_share_id, is_shared_copy FROM discord_events WHERE id = ?'
-        );
-        $stmt->execute([$eventId]);
-        $eventRow = $stmt->fetch(\PDO::FETCH_ASSOC);
-        if ($eventRow && !empty($eventRow['collab_share_id'])) {
-            $shareId = (int)$eventRow['collab_share_id'];
-
-            // Every participant pushes its own squad structure
-            $this->pushSquadStructureToPortal($eventId, $shareId);
-
-            // Only the host syncs relay nets (or auto-releases if Premium lost)
-            if ($this->isStarCommsHost($eventId)) {
-                if ($sc->isNetGenerationActive()) {
-                    $this->syncRelayNets($eventId, $shareId);
-                } else {
-                    // Level 3 auto-revoke: host lost Premium — archive + release
-                    try {
-                        $this->archiveAllRelayNets($eventId);
-                    } catch (\Throwable $e) {
-                        error_log('[StarComms Relay] auto-revoke archiveAllRelayNets failed: ' . $e->getMessage());
-                    }
-                    try {
-                        (new EventCollabService())->releaseStarCommsHost($shareId);
-                    } catch (\Throwable $e) {
-                        error_log('[StarComms Relay] auto-revoke releaseStarCommsHost failed: ' . $e->getMessage());
-                    }
-                }
-            }
-        }
 
         return $results;
     }

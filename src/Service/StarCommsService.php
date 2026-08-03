@@ -836,6 +836,57 @@ class StarCommsService
     }
 
     /**
+     * Build the direct ``starcomms://`` protocol URI for a URI link.
+     *
+     * This opens the desktop client directly (no web intermediary). Used as a
+     * fallback when the API response does not include a ``directUri`` field.
+     * The browser will prompt the user to allow opening the Star Comms app.
+     *
+     * @param string $linkId  The URI link id returned by createUriLink().
+     * @param string $token   The one-time token returned by createUriLink().
+     * @return string  The full ``starcomms://`` URI.
+     */
+    public function buildDirectUri(string $linkId, string $token): string
+    {
+        $shard = $this->getShardUrl();
+        return 'starcomms://launch'
+            . '?shard=' . urlencode($shard)
+            . '&id=' . urlencode($linkId)
+            . '&token=' . urlencode($token);
+    }
+
+    /**
+     * Extract the embedded ``starcomms://`` URI from a web launcher URL.
+     *
+     * The Star Comms API returns a ``launchUrl`` in the form:
+     * ``https://star-comms.org/launch?uri=starcomms%3A%2F%2Flaunch%3F...``
+     * The actual ``starcomms://`` protocol URI is URL-encoded inside the
+     * ``uri`` query parameter. This method extracts and decodes it so the
+     * "Join Star Comms" button can invoke the protocol directly.
+     *
+     * @param string $launcherUrl  The web launcher URL containing ``?uri=...``.
+     * @return string|null  The decoded ``starcomms://`` URI, or null if not found.
+     */
+    public function extractDirectUri(string $launcherUrl): ?string
+    {
+        $query = parse_url($launcherUrl, PHP_URL_QUERY);
+        if ($query === false || $query === null) {
+            return null;
+        }
+        parse_str($query, $params);
+        $encoded = $params['uri'] ?? null;
+        if ($encoded === null || $encoded === '') {
+            return null;
+        }
+        $decoded = urldecode($encoded);
+        // Verify it's a starcomms:// protocol URI
+        if (strpos($decoded, 'starcomms://') !== 0) {
+            return null;
+        }
+        return $decoded;
+    }
+
+    /**
      * Mint a launcher URL for a relay net (cross-org guest access).
      *
      * Creates a URI link with ``join:org-link`` action and builds the public
@@ -861,19 +912,40 @@ class StarCommsService
             // API response: {ok, link: {id, ...}, token, launchUrl, directUri}
             $linkId = $link['link']['id'] ?? ($link['id'] ?? null);
             $token  = $link['token'] ?? null;
-            // Prefer the API-provided launchUrl (already correctly formatted)
+            // The direct starcomms:// protocol URI — opens the desktop client
+            // directly without going through the web launcher page. Preferred
+            // for the "Join Star Comms" button (web launcher is the fallback).
+            $directUri = $link['directUri'] ?? null;
+            // Prefer the API-provided launchUrl, but validate it — some API
+            // responses return the shard/homepage URL instead of the /launch
+            // page. Only accept it if it contains the /launch path.
             $launcherUrl = $link['launchUrl'] ?? null;
+            if ($launcherUrl !== null && strpos($launcherUrl, '/launch') === false) {
+                error_log('[StarComms] createRelayLauncherLink: discarding invalid launchUrl "' . $launcherUrl . '" for "' . $netName . '"');
+                $launcherUrl = null;
+            }
             if ($linkId === null || $token === null) {
                 error_log('[StarComms] createRelayLauncherLink: missing id/token in response for "' . $netName . '"');
                 return null;
+            }
+            // The API wraps the starcomms:// URI inside the /launch?uri= query
+            // param of the web launcher URL. Extract it so the button can
+            // invoke the protocol directly (more reliable across browsers).
+            if ($directUri === null && $launcherUrl !== null) {
+                $directUri = $this->extractDirectUri($launcherUrl);
             }
             // Fall back to building the URL ourselves if the API didn't provide it
             if ($launcherUrl === null) {
                 $launcherUrl = $this->buildLauncherUrl(strval($linkId), strval($token));
             }
+            // If we still don't have a direct starcomms:// URI, build one
+            if ($directUri === null) {
+                $directUri = $this->buildDirectUri(strval($linkId), strval($token));
+            }
             return [
                 'link_id'      => strval($linkId),
                 'launcher_url' => $launcherUrl,
+                'direct_uri'   => strval($directUri),
             ];
         } catch (\Throwable $e) {
             error_log('[StarComms] createRelayLauncherLink() failed for "' . $netName . '": ' . $e->getMessage());

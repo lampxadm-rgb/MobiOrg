@@ -358,9 +358,12 @@ class EventCollabService
      *
      * The host mints Star Comms URI launch links per partner net and pushes
      * them here so the partner can fetch and display "Join Star Comms" links.
+     * Each launcher entry now includes a direct ``starcomms://`` protocol URI
+     * (``direct_uri``) that opens the desktop client immediately, plus the web
+     * launcher page URL (``launcher_url``) as a fallback.
      *
      * @param int   $partnerOrgId  The partner org receiving the links.
-     * @param array $urls          [{squad_name, launcher_url, net_name}]
+     * @param array $urls          [{squad_name, launcher_url, direct_uri, net_name}]
      */
     public function pushStarCommsLaunchers(int $shareId, int $partnerOrgId, array $urls): ?array
     {

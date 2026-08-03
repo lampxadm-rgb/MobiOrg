@@ -824,19 +824,20 @@ class EventSquadService
         // Load existing relay net tracking rows (including launcher columns)
         $stmt = $this->db->prepare(
             'SELECT partner_org_id, partner_squad_name, starcomms_net_uid,
-                    uri_link_id, launcher_url
+                    uri_link_id, launcher_url, direct_uri
              FROM collab_relay_nets WHERE event_id = ?'
         );
         $stmt->execute([$eventId]);
         $existingRows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
         $existing = [];
-        $existingLaunchers = []; // key => [uri_link_id, launcher_url]
+        $existingLaunchers = []; // key => [uri_link_id, launcher_url, direct_uri]
         foreach ($existingRows as $row) {
             $key = (int)$row['partner_org_id'] . ':' . $row['partner_squad_name'];
             $existing[$key] = $row['starcomms_net_uid'];
             $existingLaunchers[$key] = [
                 'uri_link_id'  => $row['uri_link_id'] ?? null,
                 'launcher_url' => $row['launcher_url'] ?? null,
+                'direct_uri'   => $row['direct_uri'] ?? null,
             ];
         }
 
@@ -869,17 +870,19 @@ class EventSquadService
                     if ($netUid !== null) {
                         $stmt = $this->db->prepare(
                             'INSERT INTO collab_relay_nets
-                                (event_id, partner_org_id, partner_squad_name, starcomms_net_uid, uri_link_id, launcher_url)
-                             VALUES (?, ?, ?, ?, ?, ?)
+                                (event_id, partner_org_id, partner_squad_name, starcomms_net_uid, uri_link_id, launcher_url, direct_uri)
+                             VALUES (?, ?, ?, ?, ?, ?, ?)
                              ON CONFLICT (event_id, partner_org_id, partner_squad_name) DO UPDATE SET
                                 starcomms_net_uid = EXCLUDED.starcomms_net_uid,
                                 uri_link_id = EXCLUDED.uri_link_id,
-                                launcher_url = EXCLUDED.launcher_url'
+                                launcher_url = EXCLUDED.launcher_url,
+                                direct_uri = EXCLUDED.direct_uri'
                         );
                         $stmt->execute([
                             $eventId, $partnerOrgId, $squadName, $netUid,
                             $launcher['link_id'] ?? null,
                             $launcher['launcher_url'] ?? null,
+                            $launcher['direct_uri'] ?? null,
                         ]);
                         if ($launcher !== null) {
                             $existingLaunchers[$key] = $launcher;
@@ -919,17 +922,19 @@ class EventSquadService
                     if ($leaderNetUid !== null) {
                         $stmt = $this->db->prepare(
                             'INSERT INTO collab_relay_nets
-                                (event_id, partner_org_id, partner_squad_name, starcomms_net_uid, uri_link_id, launcher_url)
-                             VALUES (?, ?, ?, ?, ?, ?)
+                                (event_id, partner_org_id, partner_squad_name, starcomms_net_uid, uri_link_id, launcher_url, direct_uri)
+                             VALUES (?, ?, ?, ?, ?, ?, ?)
                              ON CONFLICT (event_id, partner_org_id, partner_squad_name) DO UPDATE SET
                                 starcomms_net_uid = EXCLUDED.starcomms_net_uid,
                                 uri_link_id = EXCLUDED.uri_link_id,
-                                launcher_url = EXCLUDED.launcher_url'
+                                launcher_url = EXCLUDED.launcher_url,
+                                direct_uri = EXCLUDED.direct_uri'
                         );
                         $stmt->execute([
                             $eventId, $partnerOrgId, self::RELAY_LEADER_SENTINEL, $leaderNetUid,
                             $leaderLauncher['link_id'] ?? null,
                             $leaderLauncher['launcher_url'] ?? null,
+                            $leaderLauncher['direct_uri'] ?? null,
                         ]);
                         if ($leaderLauncher !== null) {
                             $existingLaunchers[$leaderKey] = $leaderLauncher;
@@ -979,6 +984,7 @@ class EventSquadService
                     $launchersByOrg[$pOrgId][] = [
                         'squad_name'   => $sName,
                         'launcher_url' => $launcher['launcher_url'],
+                        'direct_uri'   => $launcher['direct_uri'] ?? null,
                         'net_name'     => "[{$pSlug}] {$sName}",
                     ];
                 }
@@ -990,6 +996,7 @@ class EventSquadService
                 $launchersByOrg[$pOrgId][] = [
                     'squad_name'   => self::RELAY_LEADER_SENTINEL,
                     'launcher_url' => $leaderLauncher['launcher_url'],
+                    'direct_uri'   => $leaderLauncher['direct_uri'] ?? null,
                     'net_name'     => "[{$pSlug}] " . $sc->getLeaderNetName(),
                 ];
             }

@@ -3,7 +3,7 @@
 
 public/favicon.ico
 public/tmp/
-public/test*
+
 public/uploads/org/*
 !public/uploads/org/.gitkeep
 

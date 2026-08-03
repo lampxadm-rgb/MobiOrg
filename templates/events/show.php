@@ -176,10 +176,14 @@
                                         $lnkLabel = ($lnk['squad_name'] ?? '') === '__leaders__'
                                             ? trans('admin_collab.starcomms_leader_net')
                                             : htmlspecialchars($lnk['squad_name'] ?? ($lnk['net_name'] ?? 'Star Comms'));
+                                        $lnkDirectUri = $lnk['direct_uri'] ?? null;
+                                        $lnkWebUrl = $lnk['launcher_url'] ?? '';
                                         ?>
-                                        <a href="<?= htmlspecialchars($lnk['launcher_url'] ?? '') ?>"
+                                        <a href="<?= htmlspecialchars($lnkWebUrl) ?>"
+                                           data-starcomms-direct="<?= $lnkDirectUri !== null ? htmlspecialchars($lnkDirectUri) : '' ?>"
+                                           data-starcomms-web="<?= htmlspecialchars($lnkWebUrl) ?>"
                                            target="_blank" rel="noopener noreferrer"
-                                           class="btn btn-warning btn-sm me-1 mb-1">
+                                           class="btn btn-warning btn-sm me-1 mb-1 sc-launch-btn">
                                             <i class="bi bi-broadcast-pin"></i>
                                             <?= trans('admin_collab.starcomms_join') ?>: <?= $lnkLabel ?>
                                         </a>
@@ -189,6 +193,68 @@
                             <?php endif; ?>
                         </div>
                     <?php endif; ?>
+<?php if (!empty($scLaunchers)): ?>
+<script>
+(function() {
+    // Star Comms launcher: attempt the starcomms:// protocol URI directly,
+    // then fall back to the web launcher page if the protocol isn't handled.
+    // This mirrors the standard custom-protocol detection pattern (Discord,
+    // Steam, Zoom): set window.location to the protocol URI, then after a
+    // short delay open the web URL in a new tab as a fallback. If the desktop
+    // client opens, the timer is cleared by the visibilitychange event.
+    document.querySelectorAll('.sc-launch-btn').forEach(function(btn) {
+        btn.addEventListener('click', function(ev) {
+            var directUri = btn.getAttribute('data-starcomms-direct');
+            var webUrl    = btn.getAttribute('data-starcomms-web') || btn.href;
+            // If no direct URI was stored, try to extract the starcomms://
+            // protocol URI embedded in the web launcher URL's ?uri= param.
+            // The Star Comms API wraps it as:
+            //   https://star-comms.org/launch?uri=starcomms%3A%2F%2Flaunch%3F...
+            // This lets us fix existing links without a host re-sync.
+            if (!directUri && webUrl) {
+                try {
+                    var qIdx = webUrl.indexOf('?');
+                    if (qIdx !== -1) {
+                        var params = new URLSearchParams(webUrl.substring(qIdx + 1));
+                        var encoded = params.get('uri');
+                        if (encoded) {
+                            var decoded = decodeURIComponent(encoded);
+                            if (decoded.indexOf('starcomms://') === 0) {
+                                directUri = decoded;
+                            }
+                        }
+                    }
+                } catch (e) { /* ignore parse errors — fall through to web URL */ }
+            }
+            if (!directUri) {
+                // No direct URI — let the default <a> behavior open the web page
+                return;
+            }
+            ev.preventDefault();
+            var fallbackTimer = null;
+            var opened = false;
+            function onVis() {
+                if (document.hidden) {
+                    opened = true;
+                    if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; }
+                }
+            }
+            document.addEventListener('visibilitychange', onVis);
+            // Attempt to open the starcomms:// protocol
+            window.location.href = directUri;
+            // Fallback: if the page is still visible after 2.5s, the protocol
+            // wasn't registered — open the web launcher page in a new tab.
+            fallbackTimer = setTimeout(function() {
+                document.removeEventListener('visibilitychange', onVis);
+                if (!opened) {
+                    window.open(webUrl, '_blank', 'noopener,noreferrer');
+                }
+            }, 2500);
+        });
+    });
+})();
+</script>
+<?php endif; ?>
                     <?php if (!empty($collabParticipants)): ?>
                         <h6 class="text-muted small text-uppercase mb-2"><?= trans('admin_collab.event_share_participating_orgs') ?></h6>
                         <ul class="list-group list-group-flush mb-2">

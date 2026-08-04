@@ -171,23 +171,30 @@
                             <?php if (!empty($scLaunchers)): ?>
                                 <div class="mt-2">
                                     <div class="small text-muted mb-1"><?= trans('admin_collab.starcomms_join_links') ?>:</div>
-                                    <?php foreach ($scLaunchers as $lnk): ?>
-                                        <?php
-                                        $lnkLabel = ($lnk['squad_name'] ?? '') === '__leaders__'
-                                            ? trans('admin_collab.starcomms_leader_net')
-                                            : htmlspecialchars($lnk['squad_name'] ?? ($lnk['net_name'] ?? 'Star Comms'));
-                                        $lnkDirectUri = $lnk['direct_uri'] ?? null;
-                                        $lnkWebUrl = $lnk['launcher_url'] ?? '';
-                                        ?>
-                                        <a href="<?= htmlspecialchars($lnkWebUrl) ?>"
-                                           data-starcomms-direct="<?= $lnkDirectUri !== null ? htmlspecialchars($lnkDirectUri) : '' ?>"
-                                           data-starcomms-web="<?= htmlspecialchars($lnkWebUrl) ?>"
-                                           target="_blank" rel="noopener noreferrer"
-                                           class="btn btn-warning btn-sm me-1 mb-1 sc-launch-btn">
-                                            <i class="bi bi-broadcast-pin"></i>
-                                            <?= trans('admin_collab.starcomms_join') ?>: <?= $lnkLabel ?>
-                                        </a>
-                                    <?php endforeach; ?>
+                                    <?php
+                                    // Single shard-level link: prefer __shard__ entry, fall
+                                    // back to first entry for legacy data before re-sync.
+                                    $scLink = null;
+                                    foreach ($scLaunchers as $lnk) {
+                                        if (($lnk['squad_name'] ?? '') === '__shard__') {
+                                            $scLink = $lnk;
+                                            break;
+                                        }
+                                    }
+                                    if ($scLink === null) {
+                                        $scLink = $scLaunchers[0];
+                                    }
+                                    $lnkDirectUri = $scLink['direct_uri'] ?? null;
+                                    $lnkWebUrl = $scLink['launcher_url'] ?? '';
+                                    ?>
+                                    <a href="<?= htmlspecialchars($lnkWebUrl) ?>"
+                                       data-starcomms-direct="<?= $lnkDirectUri !== null ? htmlspecialchars($lnkDirectUri) : '' ?>"
+                                       data-starcomms-web="<?= htmlspecialchars($lnkWebUrl) ?>"
+                                       target="_blank" rel="noopener noreferrer"
+                                       class="btn btn-warning btn-sm me-1 mb-1 sc-launch-btn">
+                                        <i class="bi bi-broadcast-pin"></i>
+                                        <?= trans('admin_collab.starcomms_join') ?>
+                                    </a>
                                     <div class="small text-muted mt-1"><?= trans('admin_collab.starcomms_join_help') ?></div>
                                 </div>
                             <?php endif; ?>

@@ -210,6 +210,40 @@ class StarCommsService
     }
 
     /**
+     * Check if a net exists on the shard by attempting to rename it to its
+     * own name (an idempotent no-op that succeeds only if the net exists).
+     *
+     * Star Comms does not expose a ``GET /api/v1/nets/{uid}`` endpoint, so
+     * we use rename as a probe. If the net was manually deleted from the
+     * shard (or archived by another path), the rename returns a 500 error
+     * ("No net exists") and this method returns false — allowing callers to
+     * recreate the net.
+     *
+     * @param string $netUid  The net UID to check.
+     * @param string $currentName  The expected current name of the net
+     *                             (used for the idempotent rename probe).
+     * @return bool
+     */
+    public function netExists(string $netUid, string $currentName = 'probe'): bool
+    {
+        if ($netUid === '') {
+            return false;
+        }
+        try {
+            $this->request('POST', '/api/v1/nets/rename', [
+                'netUid' => $netUid,
+                'name'   => $currentName,
+            ]);
+            return true;
+        } catch (\Throwable $e) {
+            // Net doesn't exist (500 "No net exists") or is the protected
+            // Org Link net (500 "cannot be renamed"). Either way, we don't
+            // manage it as a relay/event net, so false is correct.
+            return false;
+        }
+    }
+
+    /**
      * Assign (or unassign) a set of Discord users to a net.
      *
      * @param string  $netUid

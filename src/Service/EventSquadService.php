@@ -37,7 +37,7 @@ class EventSquadService
             $squadIds = array_column($squads, 'id');
             $placeholders = str_repeat('?,', count($squadIds) - 1) . '?';
             $stmtM = $this->db->prepare("
-                SELECT m.*, u.username, u.discord_nick, u.display_name, u.discord_name 
+                SELECT m.*, u.username, u.discord_nick, u.display_name, u.discord_name, u.discord_id
                 FROM discord_event_squad_members m
                 JOIN users u ON m.user_id = u.id
                 WHERE m.squad_id IN ($placeholders)
@@ -234,6 +234,167 @@ class EventSquadService
     }
 
     /**
+     * Generate a short tag from the event title for per-event net isolation.
+     *
+     * Algorithm: take the first 2 chars of the first word + "-" + first 5 chars
+     * of the second word (if any). Single word: up to 10 chars. Uppercase,
+     * alphanumeric + hyphen only. If the tag collides with another active
+     * event's tag, a numeric suffix is appended (e.g. "OP-STOR2").
+     *
+     * @param int $eventId
+     * @return string|null  The tag, or null if the event has no title.
+     */
+    public function generateEventTag(int $eventId): ?string
+    {
+        $stmt = $this->db->prepare("SELECT name FROM discord_events WHERE id = ?");
+        $stmt->execute([$eventId]);
+        $title = (string)$stmt->fetchColumn();
+        if ($title === '') {
+            return null;
+        }
+
+        // Build the base tag from the title.
+        $words = preg_split('/\s+/', trim($title)) ?: [];
+        $words = array_filter($words, fn($w) => $w !== '');
+        if (empty($words)) {
+            return null;
+        }
+
+        $first = $this->sanitizeTagPart($words[0], 2);
+        if (count($words) > 1) {
+            $second = $this->sanitizeTagPart($words[1], 5);
+            $base = $first . '-' . $second;
+        } else {
+            $base = $this->sanitizeTagPart($words[0], 10);
+        }
+        if ($base === '') {
+            $base = 'EV' . $eventId;
+        }
+
+        // Ensure uniqueness among active events (end_time + safety_delay > NOW).
+        $sc = $this->starComms();
+        $safetyDelay = $sc->isNetGenerationActive() ? $sc->getNetSafetyDelayHours() : 2;
+        $stmtCheck = $this->db->prepare("
+            SELECT starcomms_event_tag FROM discord_events
+            WHERE starcomms_event_tag IS NOT NULL
+              AND (end_time + INTERVAL '1 hour' * ?) > NOW()
+              AND id <> ?
+        ");
+        $stmtCheck->execute([$safetyDelay, $eventId]);
+        $used = array_flip(array_filter(array_map('strval', $stmtCheck->fetchAll(\PDO::FETCH_COLUMN))));
+
+        $tag = $base;
+        $suffix = 2;
+        while (isset($used[$tag])) {
+            $tag = $base . $suffix;
+            $suffix++;
+            // Safety: if the base + suffix exceeds 10 chars, truncate base.
+            if (strlen($tag) > 10) {
+                $tag = substr($base, 0, 10 - strlen((string)$suffix)) . $suffix;
+            }
+        }
+
+        return strtoupper(substr($tag, 0, 10));
+    }
+
+    /**
+     * Sanitize a word fragment for use in a tag: uppercase, strip non-alphanumeric.
+     */
+    private function sanitizeTagPart(string $word, int $maxLen): string
+    {
+        $clean = preg_replace('/[^A-Za-z0-9]/', '', $word) ?? '';
+        return strtoupper(substr($clean, 0, $maxLen));
+    }
+
+    /**
+     * Check if another simultaneously-active event has a squad with the same
+     * name that uses the base net name (starcomms_event_tag IS NULL).
+     *
+     * @param int    $eventId
+     * @param string $squadName
+     * @return bool
+     */
+    public function hasNetNameConflict(int $eventId, string $squadName): bool
+    {
+        $sc = $this->starComms();
+        $safetyDelay = $sc->isNetGenerationActive() ? $sc->getNetSafetyDelayHours() : 2;
+        $stmt = $this->db->prepare("
+            SELECT 1
+            FROM discord_event_squads s
+            JOIN discord_events e ON s.event_id = e.id
+            WHERE s.name = ?
+              AND s.starcomms_net_uid IS NOT NULL
+              AND e.id <> ?
+              AND e.starcomms_event_tag IS NULL
+              AND (e.end_time + INTERVAL '1 hour' * ?) > NOW()
+            LIMIT 1
+        ");
+        $stmt->execute([$squadName, $eventId, $safetyDelay]);
+        return $stmt->fetchColumn() !== false;
+    }
+
+    /**
+     * Check if another simultaneously-active event has squad leaders that would
+     * conflict on the permanent leader net.
+     *
+     * @param int $eventId
+     * @return bool
+     */
+    public function hasLeaderNetConflict(int $eventId): bool
+    {
+        $sc = $this->starComms();
+        $safetyDelay = $sc->isNetGenerationActive() ? $sc->getNetSafetyDelayHours() : 2;
+        $stmt = $this->db->prepare("
+            SELECT 1
+            FROM discord_event_squad_members m
+            JOIN discord_event_squads s ON m.squad_id = s.id
+            JOIN discord_events e ON s.event_id = e.id
+            WHERE m.is_leader = 1
+              AND e.id <> ?
+              AND e.starcomms_leader_net_uid IS NULL
+              AND (e.end_time + INTERVAL '1 hour' * ?) > NOW()
+            LIMIT 1
+        ");
+        $stmt->execute([$eventId, $safetyDelay]);
+        return $stmt->fetchColumn() !== false;
+    }
+
+    /**
+     * Persist the event tag and/or per-event leader net UID on the event row.
+     */
+    private function updateEventStarCommsMeta(int $eventId, ?string $tag, ?string $leaderNetUid): void
+    {
+        $stmt = $this->db->prepare(
+            "UPDATE discord_events SET starcomms_event_tag = ?, starcomms_leader_net_uid = ? WHERE id = ?"
+        );
+        $stmt->execute([$tag, $leaderNetUid, $eventId]);
+    }
+
+    /**
+     * Get the persisted event tag (from discord_events.starcomms_event_tag).
+     * Returns null if no tag is set (event uses base net names).
+     */
+    private function getEventTag(int $eventId): ?string
+    {
+        $stmt = $this->db->prepare("SELECT starcomms_event_tag FROM discord_events WHERE id = ?");
+        $stmt->execute([$eventId]);
+        $tag = $stmt->fetchColumn();
+        return ($tag !== false && $tag !== null && $tag !== '') ? (string)$tag : null;
+    }
+
+    /**
+     * Get the persisted per-event leader net UID (from discord_events).
+     * Returns null if the event uses the permanent leader net.
+     */
+    private function getEventLeaderNetUid(int $eventId): ?string
+    {
+        $stmt = $this->db->prepare("SELECT starcomms_leader_net_uid FROM discord_events WHERE id = ?");
+        $stmt->execute([$eventId]);
+        $uid = $stmt->fetchColumn();
+        return ($uid !== false && $uid !== null && $uid !== '') ? (string)$uid : null;
+    }
+
+    /**
      * Create Star Comms nets for every squad of an event that does not yet
      * have a net, and assign all current members.  Called when the event is
      * published (hook in EventService::updatePublishedSquadsData).
@@ -297,11 +458,38 @@ class EventSquadService
         }
 
         $squads = $this->getSquadsForEvent($eventId);
+
+        // ── Per-event net isolation ───────────────────────────────
+        //
+        // If any squad name conflicts with another simultaneously-active event
+        // (same name, base naming), generate a tag for this event and prefix
+        // all local nets with [TAG] to avoid collisions on the Star Comms shard.
+        // Tagged nets are usa-e-getta: no archive/restore via archive_uid.
+        $eventTag = $this->getEventTag($eventId);
+        $needsTag = false;
+        if ($eventTag === null) {
+            foreach ($squads as $squad) {
+                if ($this->hasNetNameConflict($eventId, $squad['name'])) {
+                    $needsTag = true;
+                    break;
+                }
+            }
+            if ($needsTag) {
+                $eventTag = $this->generateEventTag($eventId);
+                if ($eventTag !== null) {
+                    $this->updateEventStarCommsMeta($eventId, $eventTag, null);
+                }
+            }
+        }
+
         $results = [];
         foreach ($squads as $squad) {
             $squadId = (int)$squad['id'];
             $name    = $squad['name'];
             $netUid  = $squad['starcomms_net_uid'] ?? null;
+
+            // When a tag is active, the net name is prefixed with [TAG].
+            $netName = ($eventTag !== null) ? "[{$eventTag}] {$name}" : $name;
 
             $entry = [
                 'squad_id' => $squadId,
@@ -312,7 +500,9 @@ class EventSquadService
 
             // Create or restore the net if it doesn't exist yet.
             if (!$netUid) {
-                $archiveUid = $squad['starcomms_archive_uid'] ?? null;
+                // Tagged nets are usa-e-getta: never restore from archive_uid
+                // (the archive_uid belongs to the base name, not the tagged name).
+                $archiveUid = ($eventTag === null) ? ($squad['starcomms_archive_uid'] ?? null) : null;
 
                 if ($archiveUid) {
                     // Restore a previously-archived net (preserves PTT/config).
@@ -339,8 +529,8 @@ class EventSquadService
                         continue;
                     }
                 } else {
-                    // No archive UID — create a brand-new net.
-                    $netUid = $sc->createNet($name);
+                    // No archive UID (or tagged net) — create a brand-new net.
+                    $netUid = $sc->createNet($netName);
                     if ($netUid === null) {
                         $entry['error'] = 'createNet failed';
                         $results[] = $entry;
@@ -377,6 +567,12 @@ class EventSquadService
      * the event.  Stale leaders (no longer a leader in any squad) are
      * unassigned via roster diff.
      *
+     * If another simultaneously-active event is also using the permanent
+     * leader net, this event creates its own per-event leader net
+     * ("[TAG] LeaderNetName") instead, tracked via
+     * discord_events.starcomms_leader_net_uid. The per-event leader net is
+     * archived when the event ends + safety delay (not permanent).
+     *
      * @param int $eventId
      */
     public function syncLeaderNet(int $eventId): void
@@ -386,18 +582,46 @@ class EventSquadService
             return;
         }
 
-        $leaderNetUid = $this->ensureLeaderNet();
-        if ($leaderNetUid === null) {
-            return;
-        }
-
         // Collect all current leader Discord IDs across all squads in this event.
         $newLeaderIds = $this->getSquadLeadersDiscordIds($eventId);
 
-        // Assign new leaders.
-        if (!empty($newLeaderIds)) {
-            $sc->bulkAssignments($leaderNetUid, $newLeaderIds, 'assign');
+        // If there are no leaders in this event, skip (nothing to sync).
+        if (empty($newLeaderIds)) {
+            return;
         }
+
+        // ── Per-event leader net isolation ────────────────────────
+        //
+        // Check if this event already has a per-event leader net (from a
+        // previous publish). If not, check for conflict with another active
+        // event. If conflict, create a per-event leader net with [TAG] prefix.
+        $eventLeaderUid = $this->getEventLeaderNetUid($eventId);
+        $eventTag = $this->getEventTag($eventId);
+
+        if ($eventLeaderUid !== null) {
+            // Already using a per-event leader net — sync to it.
+            $leaderNetUid = $eventLeaderUid;
+        } elseif ($this->hasLeaderNetConflict($eventId)) {
+            // Conflict detected — create a per-event leader net.
+            $leaderNetName = $sc->getLeaderNetName();
+            $tagPrefix = $eventTag !== null ? "[{$eventTag}] " : '';
+            $netName = $tagPrefix . $leaderNetName;
+            $leaderNetUid = $sc->createNet($netName);
+            if ($leaderNetUid === null) {
+                error_log("[StarComms] Failed to create per-event leader net for event {$eventId}");
+                return;
+            }
+            $this->updateEventStarCommsMeta($eventId, $eventTag, $leaderNetUid);
+        } else {
+            // No conflict — use the permanent leader net.
+            $leaderNetUid = $this->ensureLeaderNet();
+            if ($leaderNetUid === null) {
+                return;
+            }
+        }
+
+        // Assign new leaders.
+        $sc->bulkAssignments($leaderNetUid, $newLeaderIds, 'assign');
 
         // Unassign stale leaders (in the net but no longer a leader).
         $currentRoster = $sc->getNetRoster($leaderNetUid);
@@ -599,6 +823,77 @@ class EventSquadService
             }
         }
 
+        // Archive per-event leader nets for ended events.
+        // These are created when another active event is using the permanent
+        // leader net simultaneously. They are NOT permanent and should be
+        // archived + their tracking columns cleared when the event ends.
+        $stmtEventLeaders = $this->db->prepare("
+            SELECT e.id AS event_id, e.starcomms_leader_net_uid, e.end_time
+            FROM discord_events e
+            WHERE e.starcomms_leader_net_uid IS NOT NULL
+              AND e.end_time < NOW()
+        ");
+        $stmtEventLeaders->execute();
+        foreach ($stmtEventLeaders->fetchAll(\PDO::FETCH_ASSOC) as $evRow) {
+            $evNetUid = (string)$evRow['starcomms_leader_net_uid'];
+
+            // Skip if it's the permanent leader net (shouldn't be, but safety check)
+            if ($leaderNetUid !== '' && $evNetUid === $leaderNetUid) {
+                continue;
+            }
+
+            $endTime = strtotime($evRow['end_time']);
+            $safetyDeadline = $endTime + (int)($safetyDelay * 3600);
+
+            $reason = null;
+            $roster = $sc->getNetRoster($evNetUid);
+            if (empty($roster)) {
+                $reason = 'empty';
+            } elseif (time() >= $safetyDeadline) {
+                $reason = 'safety_delay';
+            }
+
+            if ($reason !== null) {
+                $sc->archiveNet($evNetUid);
+                // Clear both per-event columns: the leader net UID and the tag.
+                $stmt = $this->db->prepare(
+                    "UPDATE discord_events SET starcomms_leader_net_uid = NULL, starcomms_event_tag = NULL WHERE id = ?"
+                );
+                $stmt->execute([(int)$evRow['event_id']]);
+                $archived[] = [
+                    'event_id' => (int)$evRow['event_id'],
+                    'net_uid'  => $evNetUid,
+                    'reason'   => $reason,
+                    'type'     => 'per_event_leader',
+                ];
+            }
+        }
+
+        // Clean up event tags for ended events whose squad nets have all been archived.
+        // (The tag column is also cleared in the per-event leader block above, but
+        // events without a per-event leader net need a separate cleanup pass.)
+        $stmtTagCleanup = $this->db->prepare("
+            SELECT e.id AS event_id, e.end_time
+            FROM discord_events e
+            WHERE e.starcomms_event_tag IS NOT NULL
+              AND e.starcomms_leader_net_uid IS NULL
+              AND e.end_time < NOW()
+              AND NOT EXISTS (
+                  SELECT 1 FROM discord_event_squads s
+                  WHERE s.event_id = e.id AND s.starcomms_net_uid IS NOT NULL
+              )
+        ");
+        $stmtTagCleanup->execute();
+        foreach ($stmtTagCleanup->fetchAll(\PDO::FETCH_ASSOC) as $tagRow) {
+            $endTime = strtotime($tagRow['end_time'] ?? '');
+            // Only clear the tag after safety delay has passed.
+            $safetyDeadline = $endTime + (int)($safetyDelay * 3600);
+            if (time() >= $safetyDeadline) {
+                $stmt = $this->db->prepare("UPDATE discord_events SET starcomms_event_tag = NULL WHERE id = ?");
+                $stmt->execute([(int)$tagRow['event_id']]);
+            }
+        }
+
         return $archived;
     }
 
@@ -745,6 +1040,9 @@ class EventSquadService
     /** Sentinel value for partner leader net tracking in collab_relay_nets. */
     private const RELAY_LEADER_SENTINEL = '__leaders__';
 
+    /** Sentinel value for the consolidated shard-level launcher link row. */
+    private const RELAY_SHARD_SENTINEL = '__shard__';
+
     /**
      * Build the per-squad structure for Star Comms relay (pushed to portal).
      *
@@ -794,6 +1092,42 @@ class EventSquadService
         } catch (\Throwable $e) {
             error_log("[StarComms Relay] pushSquadStructureToPortal failed: " . $e->getMessage());
         }
+    }
+
+    /**
+     * Find a reusable relay net UID for the same partner org + squad name on
+     * another active event. Returns the net UID if found, null otherwise.
+     *
+     * This prevents duplicate relay nets when:
+     * - The collab_relay_nets row for the current event was lost but the net
+     *   still exists on the shard (re-sync after partial data loss).
+     * - The same partner squad participates in multiple simultaneous events
+     *   hosted by the same org — the partner shares one net across events
+     *   (relay nets are org-slug scoped, not event-scoped on the shard).
+     *
+     * @param int    $partnerOrgId
+     * @param string $squadName  Squad name or RELAY_LEADER_SENTINEL for leader net.
+     * @param int    $excludeEventId  Current event (don't match self).
+     * @return string|null
+     */
+    private function findReusableRelayNetUid(int $partnerOrgId, string $squadName, int $excludeEventId): ?string
+    {
+        $sc = $this->starComms();
+        $safetyDelay = $sc->isNetGenerationActive() ? $sc->getNetSafetyDelayHours() : 2;
+        $stmt = $this->db->prepare("
+            SELECT rn.starcomms_net_uid
+            FROM collab_relay_nets rn
+            JOIN discord_events e ON rn.event_id = e.id
+            WHERE rn.partner_org_id = ?
+              AND rn.partner_squad_name = ?
+              AND rn.starcomms_net_uid IS NOT NULL
+              AND rn.event_id <> ?
+              AND (e.end_time + INTERVAL '1 hour' * ?) > NOW()
+            LIMIT 1
+        ");
+        $stmt->execute([$partnerOrgId, $squadName, $excludeEventId, $safetyDelay]);
+        $uid = $stmt->fetchColumn();
+        return ($uid !== false && $uid !== null && $uid !== '') ? (string)$uid : null;
     }
 
     /**
@@ -857,21 +1191,40 @@ class EventSquadService
                 $desiredKeys[$key] = true;
 
                 $netUid = $existing[$key] ?? null;
+                $netName = "[{$partnerSlug}] {$squadName}";
+
+                // Stale-UID guard: if the DB has a net UID but the net was
+                // manually deleted from the shard (or archived by another
+                // path), treat it as missing and recreate. This prevents
+                // silent sync failures where the row exists but the net is gone.
+                if ($netUid !== null && !$sc->netExists((string)$netUid, $netName)) {
+                    error_log("[StarComms Relay] Stale net UID {$netUid} for partner {$partnerOrgId}:{$squadName} — recreating");
+                    $netUid = null;
+                }
 
                 if ($netUid === null) {
-                    // New partner squad → create net + mint launcher link
-                    $netName = "[{$partnerSlug}] {$squadName}";
-                    $netUid = $sc->createNet($netName);
-                    $launcher = null;
-                    if ($netUid !== null) {
-                        // Mint a launcher URL so partner members can reach this shard
-                        $launcher = $sc->createRelayLauncherLink($netName);
+                    // Dedup: look for an existing relay net for the same partner
+                    // org + squad name on another active event (end_time + safety
+                    // delay > NOW). If found, reuse the net UID instead of creating
+                    // a duplicate. This prevents duplicate nets on re-sync when the
+                    // collab_relay_nets row was lost but the net still exists on the
+                    // shard, and also avoids creating duplicate nets for the same
+                    // partner squad across simultaneous events that share the same
+                    // partner.
+                    $netUid = $this->findReusableRelayNetUid($partnerOrgId, $squadName, $eventId);
+
+                    if ($netUid === null) {
+                        // No reusable net — create a new one.
+                        $netUid = $sc->createNet($netName);
                     }
+
                     if ($netUid !== null) {
+                        // Per-net rows track only the net UID; the launcher link
+                        // is consolidated at the shard level (see __shard__ row below).
                         $stmt = $this->db->prepare(
                             'INSERT INTO collab_relay_nets
                                 (event_id, partner_org_id, partner_squad_name, starcomms_net_uid, uri_link_id, launcher_url, direct_uri)
-                             VALUES (?, ?, ?, ?, ?, ?, ?)
+                             VALUES (?, ?, ?, ?, NULL, NULL, NULL)
                              ON CONFLICT (event_id, partner_org_id, partner_squad_name) DO UPDATE SET
                                 starcomms_net_uid = EXCLUDED.starcomms_net_uid,
                                 uri_link_id = EXCLUDED.uri_link_id,
@@ -880,13 +1233,7 @@ class EventSquadService
                         );
                         $stmt->execute([
                             $eventId, $partnerOrgId, $squadName, $netUid,
-                            $launcher['link_id'] ?? null,
-                            $launcher['launcher_url'] ?? null,
-                            $launcher['direct_uri'] ?? null,
                         ]);
-                        if ($launcher !== null) {
-                            $existingLaunchers[$key] = $launcher;
-                        }
                     }
                 }
 
@@ -907,23 +1254,34 @@ class EventSquadService
 
             $leaderKey = $partnerOrgId . ':' . self::RELAY_LEADER_SENTINEL;
             $leaderNetUid = $existing[$leaderKey] ?? null;
+            $leaderNetName = "[{$partnerSlug}] " . $sc->getLeaderNetName();
+
+            // Stale-UID guard for the partner leader net (same as per-squad nets).
+            if ($leaderNetUid !== null && !$sc->netExists((string)$leaderNetUid, $leaderNetName)) {
+                error_log("[StarComms Relay] Stale leader net UID {$leaderNetUid} for partner {$partnerOrgId} — recreating");
+                $leaderNetUid = null;
+            }
 
             if (!empty($leaderIds)) {
                 $desiredKeys[$leaderKey] = true;
 
                 if ($leaderNetUid === null) {
-                    // Create partner leader net + mint launcher link
-                    $leaderNetName = "[{$partnerSlug}] " . $sc->getLeaderNetName();
-                    $leaderNetUid = $sc->createNet($leaderNetName);
-                    $leaderLauncher = null;
-                    if ($leaderNetUid !== null) {
-                        $leaderLauncher = $sc->createRelayLauncherLink($leaderNetName);
+                    // Dedup: look for an existing partner leader net on another
+                    // active event. Reuse if found, otherwise create new.
+                    $leaderNetUid = $this->findReusableRelayNetUid($partnerOrgId, self::RELAY_LEADER_SENTINEL, $eventId);
+
+                    if ($leaderNetUid === null) {
+                        // Create new partner leader net.
+                        $leaderNetUid = $sc->createNet($leaderNetName);
                     }
+
                     if ($leaderNetUid !== null) {
+                        // Per-net rows track only the net UID; launcher link is
+                        // consolidated at the shard level (see __shard__ row below).
                         $stmt = $this->db->prepare(
                             'INSERT INTO collab_relay_nets
                                 (event_id, partner_org_id, partner_squad_name, starcomms_net_uid, uri_link_id, launcher_url, direct_uri)
-                             VALUES (?, ?, ?, ?, ?, ?, ?)
+                             VALUES (?, ?, ?, ?, NULL, NULL, NULL)
                              ON CONFLICT (event_id, partner_org_id, partner_squad_name) DO UPDATE SET
                                 starcomms_net_uid = EXCLUDED.starcomms_net_uid,
                                 uri_link_id = EXCLUDED.uri_link_id,
@@ -932,13 +1290,7 @@ class EventSquadService
                         );
                         $stmt->execute([
                             $eventId, $partnerOrgId, self::RELAY_LEADER_SENTINEL, $leaderNetUid,
-                            $leaderLauncher['link_id'] ?? null,
-                            $leaderLauncher['launcher_url'] ?? null,
-                            $leaderLauncher['direct_uri'] ?? null,
                         ]);
-                        if ($leaderLauncher !== null) {
-                            $existingLaunchers[$leaderKey] = $leaderLauncher;
-                        }
                     }
                 }
 
@@ -949,11 +1301,19 @@ class EventSquadService
             }
         }
 
-        // Archive nets for removed squads/orgs (in existing but not in desired)
+        // Archive nets for removed squads/orgs (in existing but not in desired).
+        // The __shard__ row is excluded — it has no net UID and is managed
+        // separately by the consolidated launcher logic below.
         foreach ($existing as $key => $netUid) {
+            [, $keySquadName] = explode(':', $key, 2);
+            if ($keySquadName === self::RELAY_SHARD_SENTINEL) {
+                continue;
+            }
             if (!isset($desiredKeys[$key]) && $netUid !== null) {
                 $sc->archiveNet($netUid);
-                // Revoke the launcher link if one was minted
+                // Safety net: revoke any per-net launcher link from legacy data
+                // (current per-net rows have null uri_link_id since launcher
+                // links are consolidated at the shard level).
                 $launcher = $existingLaunchers[$key] ?? [];
                 if (!empty($launcher['uri_link_id'])) {
                     $sc->revokeUriLink($launcher['uri_link_id']);
@@ -968,44 +1328,57 @@ class EventSquadService
             }
         }
 
-        // Push launcher URLs to the portal so partner orgs can fetch them.
-        // Group by partner org id → array of {squad_name, launcher_url, net_name}.
-        $launchersByOrg = [];
-        $netNameCache = [];
-        // Rebuild net names from portal data for the launcher push
-        foreach ($partnerOrgs as $partner) {
-            $pOrgId = (int)$partner['org']['id'];
-            $pSlug  = $partner['org']['slug'] ?? 'org-' . $pOrgId;
-            foreach ($partner['squads'] ?? [] as $squad) {
-                $sName = $squad['squad_name'] ?? 'Unknown';
-                $key = $pOrgId . ':' . $sName;
-                $launcher = $existingLaunchers[$key] ?? [];
-                if (!empty($launcher['launcher_url'])) {
-                    $launchersByOrg[$pOrgId][] = [
-                        'squad_name'   => $sName,
-                        'launcher_url' => $launcher['launcher_url'],
-                        'direct_uri'   => $launcher['direct_uri'] ?? null,
-                        'net_name'     => "[{$pSlug}] {$sName}",
-                    ];
-                }
-            }
-            // Leader net launcher
-            $leaderKey = $pOrgId . ':' . self::RELAY_LEADER_SENTINEL;
-            $leaderLauncher = $existingLaunchers[$leaderKey] ?? [];
-            if (!empty($leaderLauncher['launcher_url'])) {
-                $launchersByOrg[$pOrgId][] = [
-                    'squad_name'   => self::RELAY_LEADER_SENTINEL,
-                    'launcher_url' => $leaderLauncher['launcher_url'],
-                    'direct_uri'   => $leaderLauncher['direct_uri'] ?? null,
-                    'net_name'     => "[{$pSlug}] " . $sc->getLeaderNetName(),
-                ];
+        // --- Consolidated shard-level launcher link ---
+        // The join:org-link URI action connects the user to the *shard* (not a
+        // specific net), so a single link per event suffices. Net membership
+        // is handled server-side by bulkAssignments() — users auto-join all
+        // nets they're assigned to upon connecting to the shard. Creating one
+        // link per squad produced N identical links pointing at the same shard.
+        $shardKey = '0:' . self::RELAY_SHARD_SENTINEL;
+        $shardLauncher = $existingLaunchers[$shardKey] ?? null;
+        if (($shardLauncher === null || empty($shardLauncher['uri_link_id'])) && !empty($partnerOrgs)) {
+            // Fetch the event title for a cosmetic link name (purely display).
+            $stmtTitle = $this->db->prepare('SELECT name FROM discord_events WHERE id = ?');
+            $stmtTitle->execute([$eventId]);
+            $eventTitle = (string)$stmtTitle->fetchColumn();
+            $linkName = $eventTitle !== '' ? "Relay: {$eventTitle}" : 'Relay';
+
+            $shardLauncher = $sc->createRelayLauncherLink($linkName);
+            if ($shardLauncher !== null) {
+                $stmt = $this->db->prepare(
+                    'INSERT INTO collab_relay_nets
+                        (event_id, partner_org_id, partner_squad_name, starcomms_net_uid, uri_link_id, launcher_url, direct_uri)
+                     VALUES (?, 0, ?, NULL, ?, ?, ?)
+                     ON CONFLICT (event_id, partner_org_id, partner_squad_name) DO UPDATE SET
+                        uri_link_id = EXCLUDED.uri_link_id,
+                        launcher_url = EXCLUDED.launcher_url,
+                        direct_uri = EXCLUDED.direct_uri'
+                );
+                $stmt->execute([
+                    $eventId, self::RELAY_SHARD_SENTINEL,
+                    $shardLauncher['link_id'] ?? null,
+                    $shardLauncher['launcher_url'] ?? null,
+                    $shardLauncher['direct_uri'] ?? null,
+                ]);
             }
         }
-        foreach ($launchersByOrg as $pOrgId => $urls) {
-            try {
-                $eventCollab->pushStarCommsLaunchers($shareId, $pOrgId, $urls);
-            } catch (\Throwable $e) {
-                error_log("[StarComms Relay] pushStarCommsLaunchers failed for org {$pOrgId}: " . $e->getMessage());
+
+        // Push the single shard launcher URL to every partner org (same URL
+        // for everyone — the shard link is not org-specific).
+        if ($shardLauncher !== null && !empty($shardLauncher['launcher_url']) && !empty($partnerOrgs)) {
+            $urls = [[
+                'squad_name'   => self::RELAY_SHARD_SENTINEL,
+                'launcher_url' => $shardLauncher['launcher_url'],
+                'direct_uri'   => $shardLauncher['direct_uri'] ?? null,
+                'net_name'     => 'Star Comms',
+            ]];
+            foreach ($partnerOrgs as $partner) {
+                $pOrgId = (int)$partner['org']['id'];
+                try {
+                    $eventCollab->pushStarCommsLaunchers($shareId, $pOrgId, $urls);
+                } catch (\Throwable $e) {
+                    error_log("[StarComms Relay] pushStarCommsLaunchers failed for org {$pOrgId}: " . $e->getMessage());
+                }
             }
         }
     }
@@ -1020,6 +1393,19 @@ class EventSquadService
             return;
         }
 
+        // Revoke the consolidated shard-level launcher link first (if present).
+        $stmtShard = $this->db->prepare(
+            'SELECT uri_link_id FROM collab_relay_nets
+             WHERE event_id = ? AND partner_squad_name = ?'
+        );
+        $stmtShard->execute([$eventId, self::RELAY_SHARD_SENTINEL]);
+        $shardLinkId = $stmtShard->fetchColumn();
+        if ($shardLinkId !== false && $shardLinkId !== null && $shardLinkId !== '') {
+            $sc->revokeUriLink((string)$shardLinkId);
+        }
+
+        // Archive all per-net nets (the __shard__ row has a null net UID and
+        // is naturally skipped by the netUid check below).
         $stmt = $this->db->prepare(
             'SELECT partner_org_id, partner_squad_name, starcomms_net_uid,
                     uri_link_id
@@ -1031,7 +1417,9 @@ class EventSquadService
             if ($netUid !== null && $netUid !== '') {
                 $sc->archiveNet($netUid);
             }
-            // Revoke the launcher link if one was minted
+            // Safety net: revoke any per-net launcher links from legacy data
+            // (current per-net rows have null uri_link_id since launcher links
+            // are consolidated at the shard level).
             $linkId = $row['uri_link_id'] ?? null;
             if ($linkId !== null && $linkId !== '') {
                 $sc->revokeUriLink($linkId);
@@ -1042,6 +1430,16 @@ class EventSquadService
         // but we clean up explicitly in case the event isn't deleted yet)
         $stmt = $this->db->prepare('DELETE FROM collab_relay_nets WHERE event_id = ?');
         $stmt->execute([$eventId]);
+
+        // Archive the per-event leader net if one exists for this event.
+        $leaderNetUid = $this->getEventLeaderNetUid($eventId);
+        $permanentUid = $sc->getLeaderNetUid();
+        if ($leaderNetUid !== null && $leaderNetUid !== $permanentUid) {
+            $sc->archiveNet($leaderNetUid);
+        }
+
+        // Clear per-event Star Comms columns (tag + leader net UID).
+        $this->updateEventStarCommsMeta($eventId, null, null);
     }
 
     /**

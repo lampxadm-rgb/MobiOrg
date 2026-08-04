@@ -169,6 +169,13 @@ $routes = [
     'GET /'              => [\App\Controller\HomeController::class, 'index'],
     'GET /index.php'     => [\App\Controller\HomeController::class, 'index'],
 
+    // --- STAR COMMS LAUNCH PAGE (auth required) ---
+    // Discord embeds can't link starcomms:// directly; this HTTP endpoint
+    // serves an HTML page that launches the starcomms:// URI passed in ?uri=.
+    // Requires authentication — guests are redirected to /login; the redirect
+    // after login resumes here (query string preserved via REQUEST_URI).
+    'GET /sc-launch'     => [\App\Controller\HomeController::class, 'scLaunch'],
+
     // --- AUTH ---
     'GET /login'         => [\App\Controller\AuthController::class, 'showLoginForm'],
     'GET /login/oauth'   => [\App\Controller\AuthController::class, 'login'],
@@ -437,6 +444,8 @@ $deprecatedRoutes = [
 $publicRoutes = [
     'GET /',
     'GET /index.php',
+    // Note: /sc-launch requires auth — guests are redirected to /login
+    //        (redirect_after_login preserves the ?uri= query string).
     // Auth
     'GET /login',
     'GET /login/oauth',

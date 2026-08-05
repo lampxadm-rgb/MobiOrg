@@ -88,7 +88,7 @@ class UserVehicleService
             if ($isPledge) {
                 $newId = (int)$pdo->lastInsertId('users_vehicles_id_seq');
                 
-                // Look up loaners from scw_vehicle_loaners table (by vehicle uuid)
+                // Look up loaners from API-sourced raw_json data (by vehicle uuid)
                 $loanerIds = $this->getLoanerVehicleIds($pdo, $vehicleId);
                 
                 if (!empty($loanerIds)) {
@@ -141,7 +141,7 @@ class UserVehicleService
                 $parentId = (int)$pv['id'];
                 $vehicleId = (int)$pv['vehicle'];
                 
-                // Get loaners from scw_vehicle_loaners table
+                // Get loaners from API-sourced raw_json data
                 $realLoaners = $this->getLoanerVehicleIds($pdo, $vehicleId);
 
                 $stmtCurr = $pdo->prepare("SELECT id, vehicle FROM users_vehicles WHERE loaner_source_id = ?");
@@ -195,10 +195,17 @@ class UserVehicleService
     }
 
     /**
-     * Get loaner vehicle IDs for a given vehicle from the scw_vehicle_loaners table.
+     * Get loaner vehicle IDs for a given vehicle from the API-sourced loaner data.
      *
-     * The loaner map uses UUIDs to link vehicles, but we return integer IDs
-     * (scw_vehicles.id) for compatibility with the users_vehicles.vehicle FK.
+     * The Star Citizen Wiki /api/vehicles endpoint includes a `loaner` array
+     * (objects with uuid/name/slug) on each vehicle. This is stored verbatim in
+     * scw_vehicles.raw_json (JSONB). We extract the loaner UUIDs from there and
+     * resolve them to scw_vehicles.id values for compatibility with the
+     * users_vehicles.vehicle FK.
+     *
+     * Replaces the former scw_vehicle_loaners table lookup. The table is
+     * deprecated: it required manual seeding and could not be propagated via
+     * the generic ON CONFLICT (uuid) upsert (composite PK).
      *
      * @param PDO $pdo Database connection
      * @param int $vehicleId The scw_vehicles.id of the parent vehicle
@@ -206,25 +213,20 @@ class UserVehicleService
      */
     private function getLoanerVehicleIds(PDO $pdo, int $vehicleId): array
     {
-        // Get the UUID of the parent vehicle, then look up loaners by UUID,
-        // then convert loaner UUIDs back to integer IDs.
+        // Single query: expand the loaner array from raw_json and resolve each
+        // loaner UUID back to its scw_vehicles.id. COALESCE guards against
+        // null/missing loaner arrays (treated as empty).
         $stmt = $pdo->prepare(
-            "SELECT l.loaner_uuid \n             FROM scw_vehicle_loaners l\n             JOIN scw_vehicles v ON l.vehicle_uuid = v.uuid\n             WHERE v.id = ?"
+            "SELECT lv.id\n"
+            . "             FROM scw_vehicles v\n"
+            . "             CROSS JOIN LATERAL jsonb_array_elements(\n"
+            . "                 COALESCE(v.raw_json->'loaner', '[]'::jsonb)\n"
+            . "             ) AS loaner_elem\n"
+            . "             JOIN scw_vehicles lv ON lv.uuid = (loaner_elem->>'uuid')::uuid\n"
+            . "             WHERE v.id = ?"
         );
         $stmt->execute([$vehicleId]);
-        $loanerUuids = $stmt->fetchAll(PDO::FETCH_COLUMN);
-
-        if (empty($loanerUuids)) {
-            return [];
-        }
-
-        // Convert loaner UUIDs to integer IDs
-        $placeholders = implode(',', array_fill(0, count($loanerUuids), '?'));
-        $stmtIds = $pdo->prepare(
-            "SELECT id FROM scw_vehicles WHERE uuid IN ($placeholders)"
-        );
-        $stmtIds->execute($loanerUuids);
-        return array_map('intval', $stmtIds->fetchAll(PDO::FETCH_COLUMN));
+        return array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
     }
 
 }

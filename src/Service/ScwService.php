@@ -37,7 +37,7 @@ class ScwService
             'commodities' => $this->db->query("SELECT COUNT(*) FROM scw_commodities")->fetchColumn(),
             'locations'   => $this->db->query("SELECT COUNT(*) FROM scw_locations")->fetchColumn(),
             'manufacturers' => $this->db->query("SELECT COUNT(*) FROM scw_manufacturers")->fetchColumn(),
-            'loaners'     => $this->db->query("SELECT COUNT(*) FROM scw_vehicle_loaners")->fetchColumn(),
+            'loaners'     => $this->db->query("SELECT COUNT(*) FROM scw_vehicles WHERE jsonb_array_length(COALESCE(raw_json->'loaner', '[]'::jsonb)) > 0")->fetchColumn(),
         ];
     }
 

@@ -5,7 +5,7 @@ namespace App\Service;
 
 use App\Core\Database;
 use App\Model\UserVehicle;
-use App\Model\Uex\Vehicle;
+use App\Model\Scw\Vehicle;
 use PDO;
 use Exception;
 
@@ -22,11 +22,11 @@ class UserVehicleService
     {
         $pdo = $this->db->getConnection();
         $stmt = $pdo->prepare("
-            SELECT uv.*, v.name as vehicle_name, v.photo, parent_v.name as loaner_source_name
+            SELECT uv.*, v.name as vehicle_name, v.photo_url AS photo, parent_v.name as loaner_source_name
             FROM users_vehicles uv 
-            JOIN uex_vehicles v ON uv.vehicle = v.id 
+            JOIN scw_vehicles v ON uv.vehicle = v.id 
             LEFT JOIN users_vehicles parent_uv ON uv.loaner_source_id = parent_uv.id
-            LEFT JOIN uex_vehicles parent_v ON parent_uv.vehicle = parent_v.id
+            LEFT JOIN scw_vehicles parent_v ON parent_uv.vehicle = parent_v.id
             WHERE uv.user_id = :user_id
             ORDER BY v.name ASC
         ");
@@ -44,11 +44,11 @@ class UserVehicleService
     {
         $pdo = $this->db->getConnection();
         $stmt = $pdo->prepare("
-            SELECT uv.*, v.name as vehicle_name, v.photo, parent_v.name as loaner_source_name
+            SELECT uv.*, v.name as vehicle_name, v.photo_url AS photo, parent_v.name as loaner_source_name
             FROM users_vehicles uv 
-            JOIN uex_vehicles v ON uv.vehicle = v.id 
+            JOIN scw_vehicles v ON uv.vehicle = v.id 
             LEFT JOIN users_vehicles parent_uv ON uv.loaner_source_id = parent_uv.id
-            LEFT JOIN uex_vehicles parent_v ON parent_uv.vehicle = parent_v.id
+            LEFT JOIN scw_vehicles parent_v ON parent_uv.vehicle = parent_v.id
             WHERE uv.user_id = :user_id AND uv.id = :uv_id
         ");
         $stmt->execute([':user_id' => $userId, ':uv_id' => $userVehicleId]);
@@ -63,7 +63,7 @@ class UserVehicleService
     public function getAllVehicles(): array
     {
         $pdo = $this->db->getConnection();
-        $stmt = $pdo->query("SELECT * FROM uex_vehicles ORDER BY name ASC");
+        $stmt = $pdo->query("SELECT * FROM scw_vehicles ORDER BY name ASC");
         
         $vehicles = [];
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
@@ -88,24 +88,16 @@ class UserVehicleService
             if ($isPledge) {
                 $newId = (int)$pdo->lastInsertId('users_vehicles_id_seq');
                 
-                $stmtL = $pdo->prepare("SELECT ids_vehicles_loaners FROM uex_vehicles WHERE id = ?");
-                $stmtL->execute([$vehicleId]);
-                $loanersStr = $stmtL->fetchColumn();
+                // Look up loaners from scw_vehicle_loaners table (by vehicle uuid)
+                $loanerIds = $this->getLoanerVehicleIds($pdo, $vehicleId);
                 
-                if (!empty($loanersStr)) {
-                    $loanersStr = (string)$loanersStr;
+                if (!empty($loanerIds)) {
+                    $loanersStr = implode(',', $loanerIds);
+                    $pdo->prepare("UPDATE users_vehicles SET has_loaner = ? WHERE id = ?")->execute([$loanersStr, $newId]);
                     
-                    if (!empty($loanersStr)) {
-                        $pdo->prepare("UPDATE users_vehicles SET has_loaner = ? WHERE id = ?")->execute([$loanersStr, $newId]);
-                        
-                        $lIds = explode(',', $loanersStr);
-                        $stmtInsL = $pdo->prepare("INSERT INTO users_vehicles (user_id, vehicle, pledge, loaner_source_id) VALUES (?, ?, 0, ?)");
-                        foreach ($lIds as $lId) {
-                            $lId = trim($lId);
-                            if (is_numeric($lId)) {
-                                $stmtInsL->execute([$userId, (int)$lId, $newId]);
-                            }
-                        }
+                    $stmtInsL = $pdo->prepare("INSERT INTO users_vehicles (user_id, vehicle, pledge, loaner_source_id) VALUES (?, ?, 0, ?)");
+                    foreach ($loanerIds as $lId) {
+                        $stmtInsL->execute([$userId, (int)$lId, $newId]);
                     }
                 }
             }
@@ -137,9 +129,8 @@ class UserVehicleService
         try {
             $pdo->beginTransaction();
             
-            $stmt = $pdo->prepare("SELECT uv.id, uv.vehicle, uv.has_loaner, v.ids_vehicles_loaners 
+            $stmt = $pdo->prepare("SELECT uv.id, uv.vehicle, uv.has_loaner 
                                    FROM users_vehicles uv 
-                                   JOIN uex_vehicles v ON uv.vehicle = v.id 
                                    WHERE uv.user_id = :uid AND uv.pledge = 1");
             $stmt->execute([':uid' => $userId]);
             $pledgedVehicles = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -150,16 +141,8 @@ class UserVehicleService
                 $parentId = (int)$pv['id'];
                 $vehicleId = (int)$pv['vehicle'];
                 
-                $realLoanersStr = (string)$pv['ids_vehicles_loaners'];
-                
-                $realLoaners = [];
-                if (!empty($realLoanersStr)) {
-                    $parts = explode(',', $realLoanersStr);
-                    foreach($parts as $p) {
-                        $p = trim($p);
-                        if(is_numeric($p)) $realLoaners[] = (int)$p;
-                    }
-                }
+                // Get loaners from scw_vehicle_loaners table
+                $realLoaners = $this->getLoanerVehicleIds($pdo, $vehicleId);
 
                 $stmtCurr = $pdo->prepare("SELECT id, vehicle FROM users_vehicles WHERE loaner_source_id = ?");
                 $stmtCurr->execute([$parentId]);
@@ -209,6 +192,39 @@ class UserVehicleService
             }
             throw $e;
         }
+    }
+
+    /**
+     * Get loaner vehicle IDs for a given vehicle from the scw_vehicle_loaners table.
+     *
+     * The loaner map uses UUIDs to link vehicles, but we return integer IDs
+     * (scw_vehicles.id) for compatibility with the users_vehicles.vehicle FK.
+     *
+     * @param PDO $pdo Database connection
+     * @param int $vehicleId The scw_vehicles.id of the parent vehicle
+     * @return array<int> Array of scw_vehicles.id values for loaner vehicles
+     */
+    private function getLoanerVehicleIds(PDO $pdo, int $vehicleId): array
+    {
+        // Get the UUID of the parent vehicle, then look up loaners by UUID,
+        // then convert loaner UUIDs back to integer IDs.
+        $stmt = $pdo->prepare(
+            "SELECT l.loaner_uuid \n             FROM scw_vehicle_loaners l\n             JOIN scw_vehicles v ON l.vehicle_uuid = v.uuid\n             WHERE v.id = ?"
+        );
+        $stmt->execute([$vehicleId]);
+        $loanerUuids = $stmt->fetchAll(PDO::FETCH_COLUMN);
+
+        if (empty($loanerUuids)) {
+            return [];
+        }
+
+        // Convert loaner UUIDs to integer IDs
+        $placeholders = implode(',', array_fill(0, count($loanerUuids), '?'));
+        $stmtIds = $pdo->prepare(
+            "SELECT id FROM scw_vehicles WHERE uuid IN ($placeholders)"
+        );
+        $stmtIds->execute($loanerUuids);
+        return array_map('intval', $stmtIds->fetchAll(PDO::FETCH_COLUMN));
     }
 
 }

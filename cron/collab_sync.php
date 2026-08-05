@@ -176,16 +176,21 @@ try {
  */
 function resolveLocationByName(\PDO $db, string $name, ?string $hintType = null): ?array
 {
+    // All locations are now in the unified scw_locations table.
     $searchOrder = $hintType
-        ? [[$hintType, locationTableForType($hintType)]]
-        : [['city', 'uex_cities'], ['station', 'uex_space_stations'], ['outpost', 'uex_outposts']];
+        ? [[$hintType, locationTypeFilter($hintType)]]
+        : [['city', 'LandingZone'], ['station', '%Station%'], ['outpost', null]];
 
-    foreach ($searchOrder as [$type, $table]) {
-        if ($table === null) {
-            continue;
+    foreach ($searchOrder as [$type, $typeFilter]) {
+        $sql = "SELECT id FROM scw_locations WHERE name ILIKE :name";
+        $params = [':name' => $name];
+        if ($typeFilter !== null) {
+            $sql .= " AND type_name ILIKE :type_filter";
+            $params[':type_filter'] = '%' . $typeFilter . '%';
         }
-        $stmt = $db->prepare("SELECT id FROM {$table} WHERE name ILIKE :name LIMIT 1");
-        $stmt->execute([':name' => $name]);
+        $sql .= " LIMIT 1";
+        $stmt = $db->prepare($sql);
+        $stmt->execute($params);
         $id = $stmt->fetchColumn();
         if ($id !== false) {
             return ['type' => $type, 'id' => (int)$id];
@@ -194,12 +199,12 @@ function resolveLocationByName(\PDO $db, string $name, ?string $hintType = null)
     return null;
 }
 
-function locationTableForType(string $type): ?string
+function locationTypeFilter(string $type): ?string
 {
     return match ($type) {
-        'city' => 'uex_cities',
-        'station' => 'uex_space_stations',
-        'outpost' => 'uex_outposts',
+        'city' => 'LandingZone',
+        'station' => '%Station%',
+        'outpost' => null,
         default => null,
     };
 }

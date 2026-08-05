@@ -9,7 +9,7 @@ use App\Core\ReturnPathResolver;
 use App\Service\AssetService;
 use App\Service\AuthService;
 use App\Service\RoleService;
-use App\Service\UexService;
+use App\Service\ScwService;
 use App\Service\UserService;
 use App\Enum\SystemRole;
 use App\Enum\AssetType;
@@ -21,7 +21,7 @@ class AssetController extends Controller
     private AssetService $assetService;
     private AuthService $authService;
     private RoleService $roleService;
-    private UexService $uexService;
+    private ScwService $scwService;
     private UserService $userService;
 
     public function __construct()
@@ -29,7 +29,7 @@ class AssetController extends Controller
         $this->assetService = new AssetService();
         $this->authService = new AuthService();
         $this->roleService = new RoleService();
-        $this->uexService = new UexService();
+        $this->scwService = new ScwService();
         $this->userService = new UserService();
     }
 
@@ -51,14 +51,14 @@ class AssetController extends Controller
     {
         foreach ($assets as $asset) {
             if ($asset->asset_type === AssetType::ITEM) {
-                $asset->reference_item = $this->uexService->getItemById($asset->reference_id);
+                $asset->reference_item = $this->scwService->getItemById($asset->reference_id);
             } elseif ($asset->asset_type === AssetType::COMMODITY) {
-                $asset->reference_item = $this->uexService->getCommodityById($asset->reference_id);
+                $asset->reference_item = $this->scwService->getCommodityById($asset->reference_id);
             }
             $asset->name = $asset->reference_item ? $asset->reference_item->name : trans('assets.unknown');
 
             if ($asset->location_type !== null && $asset->location_id !== null) {
-                $locName = $this->uexService->getLocationName($asset->location_type, $asset->location_id);
+                $locName = $this->scwService->getLocationName($asset->location_type, $asset->location_id);
                 $asset->location_name = $locName
                     ? '[' . ucfirst($asset->location_type) . '] ' . $locName
                     : ucfirst($asset->location_type) . ' #' . $asset->location_id;
@@ -75,7 +75,7 @@ class AssetController extends Controller
             $locationType = $op['location_type'] ?? null;
             $locationId = $op['location_id'] ?? null;
             if ($locationType !== null && $locationId !== null) {
-                $locName = $this->uexService->getLocationName($locationType, (int)$locationId);
+                $locName = $this->scwService->getLocationName($locationType, (int)$locationId);
                 $op['location_name'] = $locName
                     ? '[' . ucfirst($locationType) . '] ' . $locName
                     : ucfirst($locationType) . ' #' . $locationId;
@@ -220,10 +220,10 @@ class AssetController extends Controller
 
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
              $roleContext = $_GET['role_context'] ?? null;
-             // Let's get items/commodities via UexService (ideally we should use autocomplete, but a simple drop-down for now)
-             $items = $this->uexService->getAllItems();
-             $commodities = $this->uexService->getAllCommodities();
-             $locations = $this->uexService->getLocations();
+             // Let's get items/commodities via ScwService (ideally we should use autocomplete, but a simple drop-down for now)
+             $items = $this->scwService->getAllItems();
+             $commodities = $this->scwService->getAllCommodities();
+             $locations = $this->scwService->getLocations();
 
              $this->renderPartial('assets/_add_modal', [
                  'roleContext' => $roleContext,
@@ -316,9 +316,9 @@ class AssetController extends Controller
             }
 
             if ($asset->asset_type === AssetType::ITEM) {
-                $asset->reference_item = $this->uexService->getItemById($asset->reference_id);
+                $asset->reference_item = $this->scwService->getItemById($asset->reference_id);
             } elseif ($asset->asset_type === AssetType::COMMODITY) {
-                $asset->reference_commodity = $this->uexService->getCommodityById($asset->reference_id);
+                $asset->reference_commodity = $this->scwService->getCommodityById($asset->reference_id);
             }
 
             $returnPath = $this->deriveReturnPath('/assets');
@@ -381,9 +381,9 @@ class AssetController extends Controller
 
             // Populate reference name for modal
             if ($asset->asset_type === AssetType::ITEM) {
-                $asset->reference_item = $this->uexService->getItemById($asset->reference_id);
+                $asset->reference_item = $this->scwService->getItemById($asset->reference_id);
             } elseif ($asset->asset_type === AssetType::COMMODITY) {
-                $asset->reference_item = $this->uexService->getCommodityById($asset->reference_id);
+                $asset->reference_item = $this->scwService->getCommodityById($asset->reference_id);
             }
             $asset->name = $asset->reference_item ? $asset->reference_item->name : trans('assets.unknown');
 
@@ -576,7 +576,7 @@ class AssetController extends Controller
         }
 
         $asset = $this->populateAssetReferences([$asset])[0];
-        $locations = $this->uexService->getLocations();
+        $locations = $this->scwService->getLocations();
 
         $this->renderPartial('assets/_edit_modal', [
             'asset' => $asset,
@@ -1006,9 +1006,9 @@ class AssetController extends Controller
 
             // Populate reference name
             if ($asset->asset_type === AssetType::ITEM) {
-                $asset->reference_item = $this->uexService->getItemById($asset->reference_id);
+                $asset->reference_item = $this->scwService->getItemById($asset->reference_id);
             } elseif ($asset->asset_type === AssetType::COMMODITY) {
-                $asset->reference_commodity = $this->uexService->getCommodityById($asset->reference_id);
+                $asset->reference_commodity = $this->scwService->getCommodityById($asset->reference_id);
             }
             $asset->name = ($asset->reference_item?->name ?? $asset->reference_commodity?->name) ?: trans('assets.unknown');
 

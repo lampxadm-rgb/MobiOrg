@@ -62,8 +62,8 @@ class EventAssignmentController extends Controller
         $userVehiclesMap = $this->eventAssignmentService->getUserVehiclesForParticipants($pIds);
 
         // Locations
-        $uexService = new \App\Service\UexService();
-        $locations = $uexService->getLocations();
+        $scwService = new \App\Service\ScwService();
+        $locations = $scwService->getLocations();
 
         require __DIR__ . '/../../templates/events/partials/assignments_list.php';
     }

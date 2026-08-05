@@ -1099,8 +1099,8 @@ class AssetService
                 LEFT JOIN users ui ON l.initiator_id = ui.id
                 LEFT JOIN users ut ON l.target_id = ut.id
                 LEFT JOIN assets a ON a.id = l.asset_id
-                LEFT JOIN uex_items it ON a.asset_type = '" . AssetType::ITEM->value . "' AND it.id = a.reference_id
-                LEFT JOIN uex_commodities cm ON a.asset_type = '" . AssetType::COMMODITY->value . "' AND cm.id = a.reference_id
+                LEFT JOIN scw_items it ON a.asset_type = '" . AssetType::ITEM->value . "' AND it.id = a.reference_id
+                LEFT JOIN scw_commodities cm ON a.asset_type = '" . AssetType::COMMODITY->value . "' AND cm.id = a.reference_id
                 WHERE l.asset_id = :id
                 ORDER BY l.created_at DESC, l.id DESC";
         $stmt = $this->db->prepare($sql);
@@ -1121,8 +1121,8 @@ class AssetService
                 LEFT JOIN users ui ON l.initiator_id = ui.id
                 LEFT JOIN users ut ON l.target_id = ut.id
                 LEFT JOIN assets a ON a.id = l.asset_id
-                LEFT JOIN uex_items it ON a.asset_type = '" . AssetType::ITEM->value . "' AND it.id = a.reference_id
-                LEFT JOIN uex_commodities cm ON a.asset_type = '" . AssetType::COMMODITY->value . "' AND cm.id = a.reference_id
+                LEFT JOIN scw_items it ON a.asset_type = '" . AssetType::ITEM->value . "' AND it.id = a.reference_id
+                LEFT JOIN scw_commodities cm ON a.asset_type = '" . AssetType::COMMODITY->value . "' AND cm.id = a.reference_id
                 WHERE l.operation_id = :op
                 ORDER BY l.created_at ASC, l.id ASC";
         $stmt = $this->db->prepare($sql);
@@ -2188,8 +2188,8 @@ class AssetService
                 LEFT JOIN users ui ON ui.id = ls.initiator_id
                 LEFT JOIN users ut ON ut.id = ls.target_id
                 LEFT JOIN assets a ON a.id = ls.asset_id
-                LEFT JOIN uex_items it ON a.asset_type = '" . AssetType::ITEM->value . "' AND it.id = a.reference_id
-                LEFT JOIN uex_commodities cm ON a.asset_type = '" . AssetType::COMMODITY->value . "' AND cm.id = a.reference_id
+                LEFT JOIN scw_items it ON a.asset_type = '" . AssetType::ITEM->value . "' AND it.id = a.reference_id
+                LEFT JOIN scw_commodities cm ON a.asset_type = '" . AssetType::COMMODITY->value . "' AND cm.id = a.reference_id
                 WHERE o.status = '" . OperationStatus::PENDING->value . "'
                   AND o.type IN (" . $assetTypes . ")
                   AND EXISTS (SELECT 1 FROM asset_logs al WHERE al.operation_id = o.id AND al.status != '" . AssetStatus::CANCELLED->value . "')
@@ -2254,8 +2254,8 @@ class AssetService
                 LEFT JOIN users ui ON ui.id = ls.initiator_id
                 LEFT JOIN users ut ON ut.id = ls.target_id
                 LEFT JOIN assets a ON a.id = ls.asset_id
-                LEFT JOIN uex_items it ON a.asset_type = '" . AssetType::ITEM->value . "' AND it.id = a.reference_id
-                LEFT JOIN uex_commodities cm ON a.asset_type = '" . AssetType::COMMODITY->value . "' AND cm.id = a.reference_id
+                LEFT JOIN scw_items it ON a.asset_type = '" . AssetType::ITEM->value . "' AND it.id = a.reference_id
+                LEFT JOIN scw_commodities cm ON a.asset_type = '" . AssetType::COMMODITY->value . "' AND cm.id = a.reference_id
                 WHERE o.status = '" . OperationStatus::PENDING->value . "'
                   AND o.type IN (" . $assetTypes . ")
                   AND EXISTS (SELECT 1 FROM asset_logs al WHERE al.operation_id = o.id AND al.status != '" . AssetStatus::CANCELLED->value . "')
@@ -2310,8 +2310,8 @@ class AssetService
                 LEFT JOIN users ui ON ui.id = ls.initiator_id
                 LEFT JOIN users ut ON ut.id = ls.target_id
                 LEFT JOIN assets a ON a.id = ls.asset_id
-                LEFT JOIN uex_items it ON a.asset_type = '" . AssetType::ITEM->value . "' AND it.id = a.reference_id
-                LEFT JOIN uex_commodities cm ON a.asset_type = '" . AssetType::COMMODITY->value . "' AND cm.id = a.reference_id
+                LEFT JOIN scw_items it ON a.asset_type = '" . AssetType::ITEM->value . "' AND it.id = a.reference_id
+                LEFT JOIN scw_commodities cm ON a.asset_type = '" . AssetType::COMMODITY->value . "' AND cm.id = a.reference_id
                 WHERE o.status = '" . OperationStatus::PENDING->value . "'
                   AND o.type IN (" . $assetTypes . ")
                   AND EXISTS (SELECT 1 FROM asset_logs al WHERE al.operation_id = o.id AND al.status != '" . AssetStatus::CANCELLED->value . "')

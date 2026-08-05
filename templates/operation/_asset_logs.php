@@ -180,7 +180,7 @@ if ($firstTransferLog?->asset_id) {
 }
 if ($sourceAsset && $sourceAsset->location_type && $sourceAsset->location_id) {
     $sourceAssetLocationValue = $sourceAsset->location_type . '-' . $sourceAsset->location_id;
-    $sourceAssetLocationName = (new \App\Service\UexService())->getLocationName($sourceAsset->location_type, $sourceAsset->location_id);
+    $sourceAssetLocationName = (new \App\Service\ScwService())->getLocationName($sourceAsset->location_type, $sourceAsset->location_id);
 }
 
 $showActionsCol = ($isPendingOp && $canManageAsset) || $isAdmin;
@@ -430,7 +430,7 @@ $statusColors = [
                                             <?php else: ?>
                                             <option value=""><?= trans('assets.select_location') ?>…</option>
                                             <?php endif; ?>
-                                            <?php foreach ((new \App\Service\UexService())->getLocations() as $loc): ?>
+                                            <?php foreach ((new \App\Service\ScwService())->getLocations() as $loc): ?>
                                                 <option value="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>" <?= ($sourceAssetLocationValue === $loc['type'] . '-' . $loc['id']) ? 'selected' : '' ?>>
                                                     [<?= htmlspecialchars($loc['group_label'] ?? ucfirst($loc['type'])) ?>]
                                                     <?= htmlspecialchars($loc['name']) ?>
@@ -541,7 +541,7 @@ $statusColors = [
                                             <?php else: ?>
                                             <option value=""><?= trans('assets.select_location') ?>…</option>
                                             <?php endif; ?>
-                                            <?php foreach ((new \App\Service\UexService())->getLocations() as $loc): ?>
+                                            <?php foreach ((new \App\Service\ScwService())->getLocations() as $loc): ?>
                                                 <option value="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>" <?= ($sourceAssetLocationValue === $loc['type'] . '-' . $loc['id']) ? 'selected' : '' ?>>
                                                     [<?= htmlspecialchars($loc['group_label'] ?? ucfirst($loc['type'])) ?>]
                                                     <?= htmlspecialchars($loc['name']) ?>
@@ -647,7 +647,7 @@ $statusColors = [
                                                 <?php else: ?>
                                                 <option value=""><?= trans('assets.select_location') ?>…</option>
                                                 <?php endif; ?>
-                                                <?php foreach ((new \App\Service\UexService())->getLocations() as $loc): ?>
+                                                <?php foreach ((new \App\Service\ScwService())->getLocations() as $loc): ?>
                                                     <option value="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>" <?= ($sourceAssetLocationValue === $loc['type'] . '-' . $loc['id']) ? 'selected' : '' ?>>
                                                         [<?= htmlspecialchars($loc['group_label'] ?? ucfirst($loc['type'])) ?>]
                                                         <?= htmlspecialchars($loc['name']) ?>
@@ -778,7 +778,7 @@ $statusColors = [
                                                 <?php else: ?>
                                                 <option value=""><?= trans('assets.select_location') ?? 'Select location' ?>…</option>
                                                 <?php endif; ?>
-                                                <?php foreach ((new \App\Service\UexService())->getLocations() as $loc): ?>
+                                                <?php foreach ((new \App\Service\ScwService())->getLocations() as $loc): ?>
                                                     <option value="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>" <?= ($sourceAssetLocationValue === $loc['type'] . '-' . $loc['id']) ? 'selected' : '' ?>>
                                                         [<?= htmlspecialchars($loc['group_label'] ?? ucfirst($loc['type'])) ?>]
                                                         <?= htmlspecialchars($loc['name']) ?>

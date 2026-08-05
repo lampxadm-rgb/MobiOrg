@@ -326,6 +326,23 @@ class RoleService
     }
 
     /**
+     * Returns a map of discord_role_id => discord_role_name for all
+     * role_configurations where discord_role_id IS NOT NULL.
+     *
+     * @return array<string, string>
+     */
+    public function getDiscordRoleNameMap(): array
+    {
+        $db = Database::getInstance()->getConnection();
+        $stmt = $db->query("SELECT discord_role_id, discord_role_name FROM role_configurations WHERE discord_role_id IS NOT NULL");
+        $map = [];
+        while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
+            $map[$row['discord_role_id']] = $row['discord_role_name'];
+        }
+        return $map;
+    }
+
+    /**
      * Fetch a single role configuration row by its Discord role ID.
      *
      * @param string $discordRoleId

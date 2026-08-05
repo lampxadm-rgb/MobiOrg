@@ -287,8 +287,8 @@ class EventController extends Controller
             return;
         }
 
-        $uexService = new \App\Service\UexService(); 
-        $locations = $uexService->getLocations();
+        $scwService = new \App\Service\ScwService(); 
+        $locations = $scwService->getLocations();
 
         $this->render('events/form', [
             'pageTitle' => trans('events.create_event'),
@@ -362,8 +362,8 @@ class EventController extends Controller
             return;
         }
 
-        $uexService = new \App\Service\UexService(); 
-        $locations = $uexService->getLocations();
+        $scwService = new \App\Service\ScwService(); 
+        $locations = $scwService->getLocations();
 
         $this->render('events/form', [
             'pageTitle' => trans('events.edit_event'),

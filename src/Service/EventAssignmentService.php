@@ -42,10 +42,10 @@ class EventAssignmentService
             SELECT a.*, v.name as vehicle_name, 
                    c.name as city_name, s.name as station_name, o.name as outpost_name
             FROM discord_event_assignments a
-            JOIN uex_vehicles v ON a.vehicle_id = v.id
-            LEFT JOIN uex_cities c ON (a.location_type = 'city' AND a.location_id = c.id)
-            LEFT JOIN uex_space_stations s ON (a.location_type = 'station' AND a.location_id = s.id)
-            LEFT JOIN uex_outposts o ON (a.location_type = 'outpost' AND a.location_id = o.id)
+            JOIN scw_vehicles v ON a.vehicle_id = v.id
+            LEFT JOIN scw_locations c ON (a.location_type = 'city' AND a.location_id = c.id)
+            LEFT JOIN scw_locations s ON (a.location_type = 'station' AND a.location_id = s.id)
+            LEFT JOIN scw_locations o ON (a.location_type = 'outpost' AND a.location_id = o.id)
             WHERE a.event_id = ? AND a.user_id IN ($in)
         ");
         
@@ -71,7 +71,7 @@ class EventAssignmentService
         $stmtV = $this->db->prepare("
             SELECT uv.user_id, v.id as vehicle_id, v.name as vehicle_name 
             FROM users_vehicles uv
-            JOIN uex_vehicles v ON uv.vehicle = v.id
+            JOIN scw_vehicles v ON uv.vehicle = v.id
             WHERE uv.user_id IN ($in)
             ORDER BY v.name ASC
         ");

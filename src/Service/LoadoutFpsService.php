@@ -11,10 +11,24 @@ use PDO;
 class LoadoutFpsService
 {
     private PDO $db;
+    private ?ScwService $scwService = null;
+    private ?RoleService $roleService = null;
 
-    public function __construct()
+    public function __construct(?ScwService $scwService = null, ?RoleService $roleService = null)
     {
         $this->db = Database::getInstance()->getConnection();
+        $this->scwService = $scwService;
+        $this->roleService = $roleService;
+    }
+
+    private function getScwService(): ScwService
+    {
+        return $this->scwService ??= new ScwService();
+    }
+
+    private function getRoleService(): RoleService
+    {
+        return $this->roleService ??= new RoleService();
     }
 
     public function getLoadoutsByRoles(array $discordRoleIds): array
@@ -186,8 +200,7 @@ class LoadoutFpsService
     public function getItemsMap(): array
     {
         $map = [];
-        $stmt = $this->db->query("SELECT id, name FROM uex_items"); // MVC Violation
-        while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
+        foreach ($this->getScwService()->getAllItems() as $row) {
             $map[$row['id']] = $row['name'];
         }
         return $map;
@@ -195,19 +208,13 @@ class LoadoutFpsService
 
     public function getRolesMap(): array
     {
-        $map = [];
-        $stmt = $this->db->query("SELECT discord_role_id AS role_id, discord_role_name AS name FROM role_configurations WHERE discord_role_id IS NOT NULL");
-        while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
-            $map[$row['role_id']] = $row['name'];
-        }
-        return $map;
+        return $this->getRoleService()->getDiscordRoleNameMap();
     }
 
     public function getFpsItems(): array
     {
-        $stmt = $this->db->query("SELECT id, name, category FROM uex_items WHERE section IN ('Armor', 'Undersuits', 'Personal Weapons') ORDER BY name ASC"); // MVC Violation
-        $items = $stmt->fetchAll(PDO::FETCH_ASSOC);
-        
+        $items = $this->getScwService()->getFpsItems();
+
         $grouped = [];
         foreach ($items as $item) {
             $grouped[$item['category']][] = $item;

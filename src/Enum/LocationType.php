@@ -5,8 +5,7 @@ namespace App\Enum;
 
 enum LocationType: string
 {
-    case CITY = 'city';
-    case STATION = 'station';
+    case LANDING_ZONE = 'landing_zone';
     case OUTPOST = 'outpost';
 
     public static function values(): array

@@ -7,15 +7,25 @@
             <div class="card-body">
                 <form action="/vehicles/add" method="POST" class="row gx-3 gy-2 align-items-center" id="add-vehicle-form">
     <?= csrf_field() ?>
-                    <div class="col-sm-5">
+                    <div class="col-sm-5 position-relative autocomplete-wrap">
                         <label class="visually-hidden" for="vehicle_search_input"><?= trans('vehicles.vehicle') ?></label>
-                        <input class="form-control" list="vehicles_list" id="vehicle_search_input" required placeholder="<?= trans('vehicles.search_placeholder') ?>" autocomplete="off">
-                        <datalist id="vehicles_list">
-                            <?php foreach ($allVehicles as $v): ?>
-                                <option data-id="<?= $v->id ?>" value="<?= htmlspecialchars($v->name) ?>"></option>
-                            <?php endforeach; ?>
-                        </datalist>
+                        <input type="text" class="form-control autocomplete-input" id="vehicle_search_input"
+                               required placeholder="<?= trans('vehicles.search_placeholder') ?>" autocomplete="off"
+                               data-dropdown="#vehicles_dropdown" data-hidden="#vehicle_id_hidden">
                         <input type="hidden" name="vehicle_id" id="vehicle_id_hidden">
+                        <div class="dropdown-menu autocomplete-dropdown w-100" id="vehicles_dropdown"
+                             style="max-height: 250px; overflow-y: auto;">
+                            <?php foreach ($allVehicles as $v): ?>
+                                <a href="#" class="dropdown-item autocomplete-option py-1"
+                                   data-id="<?= $v->id ?>"
+                                   data-name="<?= htmlspecialchars($v->name) ?>">
+                                    <?= htmlspecialchars($v->name) ?>
+                                    <?php if (!empty($v->production_status) && $v->production_status !== 'released'): ?>
+                                        <small class="text-muted">(<?= htmlspecialchars($v->production_status) ?>)</small>
+                                    <?php endif; ?>
+                                </a>
+                            <?php endforeach; ?>
+                        </div>
                     </div>
                     <div class="col-sm-3">
                         <div class="form-check">
@@ -134,23 +144,81 @@ document.addEventListener("DOMContentLoaded", function() {
     });
 });
 
-document.getElementById('add-vehicle-form').addEventListener('submit', function(e) {
-    const input = document.getElementById('vehicle_search_input');
-    const list = document.getElementById('vehicles_list');
-    const hidden = document.getElementById('vehicle_id_hidden');
-    
-    let foundId = null;
-    // Iterate over the datalist options to find the matching name
-    for (let i = 0; i < list.options.length; i++) {
-        if (list.options[i].value === input.value) {
-            foundId = list.options[i].getAttribute('data-id');
-            break;
-        }
+// Custom autocomplete for vehicle search (replaces native datalist)
+(function() {
+    var input = document.getElementById('vehicle_search_input');
+    if (!input) return;
+    var ddSelector = input.getAttribute('data-dropdown');
+    var hiddenSelector = input.getAttribute('data-hidden');
+    var dropdown = document.querySelector(ddSelector);
+    var hiddenInput = document.querySelector(hiddenSelector);
+    var options = dropdown.querySelectorAll('.autocomplete-option');
+    var justSelected = false;
+
+    function filterAndShow() {
+        if (justSelected) { justSelected = false; return; }
+        var val = (input.value || '').toLowerCase().trim();
+        var visibleCount = 0;
+        options.forEach(function(opt) {
+            var name = (opt.getAttribute('data-name') || '').toLowerCase();
+            if (name.indexOf(val) !== -1) {
+                opt.style.display = '';
+                visibleCount++;
+            } else {
+                opt.style.display = 'none';
+            }
+        });
+        dropdown.classList.add('show');
     }
-    
-    if (foundId) {
-        hidden.value = foundId;
-    } else {
+
+    function hideDropdown() {
+        dropdown.classList.remove('show');
+    }
+
+    input.addEventListener('focus', filterAndShow);
+    input.addEventListener('click', filterAndShow);
+    input.addEventListener('input', filterAndShow);
+
+    options.forEach(function(opt) {
+        opt.addEventListener('click', function(e) {
+            e.preventDefault();
+            input.value = opt.getAttribute('data-name');
+            if (hiddenInput) {
+                hiddenInput.value = opt.getAttribute('data-id');
+            }
+            justSelected = true;
+            hideDropdown();
+            input.focus();
+        });
+    });
+
+    document.addEventListener('click', function(e) {
+        if (!input.contains(e.target) && !dropdown.contains(e.target)) {
+            hideDropdown();
+        }
+    });
+
+    input.addEventListener('keydown', function(e) {
+        if (e.key === 'Escape') {
+            hideDropdown();
+        } else if (e.key === 'Enter') {
+            var firstVisible = null;
+            options.forEach(function(opt) {
+                if (opt.style.display !== 'none' && !firstVisible) {
+                    firstVisible = opt;
+                }
+            });
+            if (firstVisible && dropdown.classList.contains('show')) {
+                e.preventDefault();
+                firstVisible.click();
+            }
+        }
+    });
+})();
+
+document.getElementById('add-vehicle-form').addEventListener('submit', function(e) {
+    var hidden = document.getElementById('vehicle_id_hidden');
+    if (!hidden.value) {
         e.preventDefault();
         alert('<?= trans('vehicles.alert_invalid') ?>');
     }

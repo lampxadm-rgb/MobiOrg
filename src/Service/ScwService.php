@@ -42,30 +42,63 @@ class ScwService
     }
 
     /**
-     * Get locations for event/assignment location dropdowns.
+     * Get locations for event/assignment/asset location dropdowns.
      *
-     * Returns locations grouped by type_name, mapped to the LocationType enum.
+     * Locations are filtered by context:
+     *   - 'event':  only locations with Hangar/Landing Pad/Docking amenities (for ship spawns)
+     *   - 'asset':  only locations with Commodity Trading amenities (for asset storage)
+     *   - null:     all landable locations (LandingZone + Manmade + Outpost)
+     *
+     * Celestial bodies (Moon, Planet, Asteroid, Star) are always excluded.
+     *
      * Wiki location types (type_name) are mapped to the app's LocationType:
-     *   - LandingZone → CITY
-     *   - Manmade (stations, outposts) → STATION or OUTPOST
-     *   - Any other with "Station" in name → STATION
+     *   - LandingZone → LANDING_ZONE
+     *   - Manmade + radar_contact_type=SpaceStation → LANDING_ZONE
+     *   - Manmade (non-station) / Outpost → OUTPOST
      *
+     * @param string|null $context 'event' or 'asset' for amenity filtering, null for all
      * @return array<int, array{type: string, id: int, name: string, group_label: string}>
      */
-    public function getLocations(): array
+    public function getLocations(?string $context = null): array
     {
         $locations = [];
 
-        // Fetch all locations and map them to app location types
-        $stmt = $this->db->query(
-            "SELECT id, name, type_name, parent_name FROM scw_locations
-             ORDER BY name"
-        );
+        // Base filter: only landable location types (exclude celestial bodies)
+        // Manmade_VisibleOnInteraction are space stations that only appear on the
+        // starmap when the player is nearby (e.g. Lagrange point stations like Checkmate).
+        $sql = "SELECT id, name, type_name, radar_contact_type, parent_name
+                FROM scw_locations
+                WHERE type_name IN ('LandingZone', 'Manmade', 'Manmade_VisibleOnInteraction', 'Outpost')";
+
+        $params = [];
+
+        // Context-specific amenity filtering via JSONB containment
+        if ($context === 'event') {
+            // Locations with hangars or landing pads (for ship spawn assignment)
+            $sql .= " AND (amenities @> '\"Hangar L\"'::jsonb
+                      OR amenities @> '\"Hangar XL\"'::jsonb
+                      OR amenities @> '\"Hangar M\"'::jsonb
+                      OR amenities @> '\"Hangar S\"'::jsonb
+                      OR amenities @> '\"Landing Pad L\"'::jsonb
+                      OR amenities @> '\"Landing Pad M\"'::jsonb
+                      OR amenities @> '\"Landing Pad S\"'::jsonb
+                      OR amenities @> '\"Docking\"'::jsonb)";
+        } elseif ($context === 'asset') {
+            // Locations with commodity trading terminals (for asset storage)
+            $sql .= " AND (amenities @> '\"Commodity Trading - Freight Elevator\"'::jsonb
+                      OR amenities @> '\"Commodity Trading - Loading Dock\"'::jsonb)";
+        }
+
+        $sql .= " ORDER BY name";
+
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute($params);
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
         foreach ($rows ?: [] as $row) {
             $typeName = $row['type_name'] ?? '';
-            $appType = $this->mapLocationType($typeName);
+            $radarType = $row['radar_contact_type'] ?? '';
+            $appType = $this->mapLocationType($typeName, $radarType);
 
             $locations[] = [
                 'type' => $appType,
@@ -79,19 +112,26 @@ class ScwService
     }
 
     /**
-     * Map a wiki location type_name to the app's LocationType enum value.
+     * Map a wiki location type_name + radar_contact_type to the app's LocationType enum value.
+     *
+     * The SCW API classifies locations by type.name (LandingZone, Manmade, Outpost, Moon, etc.)
+     * and by radar_contact_type.name (SpaceStation, LandingPad, null). Space stations are
+     * Manmade locations with radar_contact_type=SpaceStation.
      */
-    private function mapLocationType(string $typeName): string
+    private function mapLocationType(string $typeName, string $radarContactType = ''): string
     {
         $lower = strtolower($typeName);
 
+        // LandingZone (cities like Lorville, New Babbage, Area18)
         if (str_contains($lower, 'landingzone') || str_contains($lower, 'landing zone')) {
-            return LocationType::CITY->value;
+            return LocationType::LANDING_ZONE->value;
         }
-        if (str_contains($lower, 'station')) {
-            return LocationType::STATION->value;
+        // Space stations are Manmade with radar_contact_type=SpaceStation
+        $radarLower = strtolower($radarContactType);
+        if (str_contains($radarLower, 'spacestation')) {
+            return LocationType::LANDING_ZONE->value;
         }
-        // Default to outpost for everything else (outposts, manmade, etc.)
+        // Everything else landable (Outpost, Manmade non-station) → outpost
         return LocationType::OUTPOST->value;
     }
 
@@ -186,31 +226,44 @@ class ScwService
             return 'Personal Weapons';
         }
 
-        // Armor items — classification format: "FPS.Armur.Helmet", "FPS.Armur.Torso", etc.
-        // or type = 'Armor' with sub_type containing the slot name
+        // Armor items — classification format: "FPS.Armor.Helmet", "FPS.Armor.Torso", etc.
+        // The type column also carries the slot: "Char_Armor_Arms", "Char_Armor_Legs", etc.
+        //
+        // IMPORTANT: we must NOT use str_contains($classLower, 'arm') because every
+        // armor classification contains "armor" (which includes "arm"), causing Legs
+        // and Backpacks items to be misclassified as Arms. Instead we extract the
+        // slot suffix (the segment after the last dot) and match against that.
         $classLower = strtolower($classification);
-        $subLower = strtolower($subType);
+        $typeLower  = strtolower($type);
 
-        if (str_contains($classLower, 'helmet') || str_contains($subLower, 'helmet')) {
+        // Extract the slot suffix from the classification (e.g. "fps.armor.legs" → "legs")
+        $slot = '';
+        if ($classLower !== '') {
+            $parts = explode('.', $classLower);
+            $slot = end($parts);
+        }
+
+        if ($slot === 'helmet' || str_contains($typeLower, '_helmet')) {
             return 'Helmets';
         }
-        if (str_contains($classLower, 'undersuit') || str_contains($subLower, 'undersuit')) {
+        if ($slot === 'undersuit' || str_contains($typeLower, '_undersuit')) {
             return 'Undersuits';
         }
-        if (str_contains($classLower, 'torso') || str_contains($subLower, 'core') || str_contains($subLower, 'torso')) {
+        if ($slot === 'torso' || str_contains($typeLower, '_torso')) {
             return 'Torso';
         }
-        if (str_contains($classLower, 'arm') || str_contains($subLower, 'arm')) {
+        if ($slot === 'arms' || str_contains($typeLower, '_arms')) {
             return 'Arms';
         }
-        if (str_contains($classLower, 'leg') || str_contains($subLower, 'leg')) {
+        if ($slot === 'legs' || str_contains($typeLower, '_legs')) {
             return 'Legs';
         }
-        if (str_contains($classLower, 'backpack') || str_contains($subLower, 'backpack') || str_contains($subLower, 'pack')) {
+        if ($slot === 'backpack' || str_contains($typeLower, '_backpack')) {
             return 'Backpacks';
         }
 
         // If it's an armor type but we can't determine the slot, skip it
+        // (e.g. "Ship.Armor.Heavy" → slot "heavy" → not an FPS loadout item)
         return null;
     }
 
@@ -235,11 +288,26 @@ class ScwService
     }
 
     /**
-     * Get all vehicles (id + name) for the vehicle datalist.
+     * Get all vehicles (id + name + production_status) for the vehicle datalist.
      */
     public function getAllVehicles(): array
     {
-        $stmt = $this->db->query("SELECT id, name, photo_url FROM scw_vehicles ORDER BY name ASC");
+        $stmt = $this->db->query(
+            "SELECT id, name, photo_url, production_status
+             FROM scw_vehicles
+             ORDER BY name ASC"
+        );
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    /**
+     * Get a single vehicle by ID with all columns.
+     */
+    public function getVehicleById(int $id): ?array
+    {
+        $stmt = $this->db->prepare("SELECT * FROM scw_vehicles WHERE id = :id");
+        $stmt->execute(['id' => $id]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        return $row ?: null;
     }
 }

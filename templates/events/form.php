@@ -72,34 +72,41 @@ $cancelUrl = $isEdit ? "/events/show?id={$event['id']}" : "/events";
                                             $currentLoc = $event['location_type'] . '|' . $event['location_id'];
                                         }
                                     }
+                                    if ($currentLoc !== '') {
+                                        foreach (($locations ?? []) as $loc) {
+                                            $value = ($loc['type'] ?? '') . '|' . ($loc['id'] ?? '');
+                                            if ($currentLoc === $value) {
+                                                $type = (string)($loc['type'] ?? 'location');
+                                                $group = (string)($loc['group_label'] ?? ucfirst($type));
+                                                $currentLocLabel = $group . ' - ' . ($loc['name'] ?? '');
+                                                break;
+                                            }
+                                        }
+                                    }
                                 ?>
-                                <input class="form-control" list="locations_list" id="location_search_input"
-                                       placeholder="<?= trans('events.form.choose') ?>..." autocomplete="off"
-                                       value="<?php
-                                           if ($currentLoc !== '') {
-                                               foreach (($locations ?? []) as $loc) {
-                                                   $value = ($loc['type'] ?? '') . '|' . ($loc['id'] ?? '');
-                                                   if ($currentLoc === $value) {
-                                                       $type = (string)($loc['type'] ?? 'location');
-                                                       $group = (string)($loc['group_label'] ?? ucfirst($type));
-                                                       $currentLocLabel = $group . ' - ' . ($loc['name'] ?? '');
-                                                       break;
-                                                   }
-                                               }
-                                           }
-                                           echo htmlspecialchars($currentLocLabel);
-                                       ?>">
-                                <datalist id="locations_list">
-                                    <?php foreach (($locations ?? []) as $loc): ?>
-                                        <?php
-                                            $type = (string)($loc['type'] ?? '');
-                                            $group = (string)($loc['group_label'] ?? ucfirst($type));
-                                            $value = $group . ' - ' . ($loc['name'] ?? '');
-                                        ?>
-                                        <option data-value="<?= htmlspecialchars($type . '|' . ($loc['id'] ?? '')) ?>" value="<?= htmlspecialchars($value) ?>"></option>
-                                    <?php endforeach; ?>
-                                </datalist>
-                                <input type="hidden" name="location_data" id="location_data_hidden" value="<?= htmlspecialchars($currentLoc) ?>">
+                                <div class="position-relative autocomplete-wrap">
+                                    <input type="text" class="form-control autocomplete-input" id="location_search_input"
+                                           placeholder="<?= trans('events.form.choose') ?>..." autocomplete="off"
+                                           value="<?= htmlspecialchars($currentLocLabel) ?>"
+                                           data-dropdown="#locations_dropdown" data-hidden="#location_data_hidden">
+                                    <input type="hidden" name="location_data" id="location_data_hidden" value="<?= htmlspecialchars($currentLoc) ?>">
+                                    <div class="dropdown-menu autocomplete-dropdown w-100" id="locations_dropdown"
+                                         style="max-height: 250px; overflow-y: auto;">
+                                        <?php foreach (($locations ?? []) as $loc): ?>
+                                            <?php
+                                                $type = (string)($loc['type'] ?? '');
+                                                $group = (string)($loc['group_label'] ?? ucfirst($type));
+                                                $value = $group . ' - ' . ($loc['name'] ?? '');
+                                                $dataValue = $type . '|' . ($loc['id'] ?? '');
+                                            ?>
+                                            <a href="#" class="dropdown-item autocomplete-option py-1"
+                                               data-value="<?= htmlspecialchars($dataValue) ?>"
+                                               data-name="<?= htmlspecialchars($value) ?>">
+                                                <?= htmlspecialchars($value) ?>
+                                            </a>
+                                        <?php endforeach; ?>
+                                    </div>
+                                </div>
                             </div>
 
                             <!-- Immagine Upload -->
@@ -246,41 +253,93 @@ document.addEventListener('DOMContentLoaded', function() {
         updateCounter();
     }
 
-    const locationInput = document.getElementById('location_search_input');
-    const locationList = document.getElementById('locations_list');
-    const locationHidden = document.getElementById('location_data_hidden');
-    if (locationInput && locationList && locationHidden) {
-        const syncLocationValue = () => {
-            const typedValue = locationInput.value.trim();
-            if (typedValue === '') {
-                locationHidden.value = '';
-                return true;
-            }
+    // Custom autocomplete for location search (replaces native datalist)
+    (function() {
+        var input = document.getElementById('location_search_input');
+        if (!input) return;
+        var ddSelector = input.getAttribute('data-dropdown');
+        var hiddenSelector = input.getAttribute('data-hidden');
+        var dropdown = document.querySelector(ddSelector);
+        var hiddenInput = document.querySelector(hiddenSelector);
+        var options = dropdown.querySelectorAll('.autocomplete-option');
+    var justSelected = false;
 
-            let found = null;
-            for (let i = 0; i < locationList.options.length; i++) {
-                if (locationList.options[i].value === typedValue) {
-                    found = locationList.options[i].getAttribute('data-value');
-                    break;
-                }
-            }
-
-            if (found) {
-                locationHidden.value = found;
-                return true;
-            }
-
-            locationHidden.value = '';
-            return false;
-        };
-
-        locationInput.addEventListener('change', syncLocationValue);
-        form.addEventListener('submit', function(e) {
-            if (!syncLocationValue()) {
-                e.preventDefault();
-                alert("<?= addslashes(trans('events.form.choose')) ?>");
+    function filterAndShow() {
+        if (justSelected) { justSelected = false; return; }
+        var val = (input.value || '').toLowerCase().trim();
+        var visibleCount = 0;
+        options.forEach(function(opt) {
+            var name = (opt.getAttribute('data-name') || '').toLowerCase();
+            if (name.indexOf(val) !== -1) {
+                opt.style.display = '';
+                visibleCount++;
+            } else {
+                opt.style.display = 'none';
             }
         });
+        dropdown.classList.add('show');
     }
+
+    function hideDropdown() {
+        dropdown.classList.remove('show');
+    }
+
+    input.addEventListener('focus', filterAndShow);
+    input.addEventListener('click', filterAndShow);
+    input.addEventListener('input', filterAndShow);
+
+    options.forEach(function(opt) {
+        opt.addEventListener('click', function(e) {
+            e.preventDefault();
+            input.value = opt.getAttribute('data-name');
+            if (hiddenInput) {
+                hiddenInput.value = opt.getAttribute('data-value');
+            }
+            justSelected = true;
+            hideDropdown();
+            input.focus();
+            });
+        });
+
+        document.addEventListener('click', function(e) {
+            if (!input.contains(e.target) && !dropdown.contains(e.target)) {
+                hideDropdown();
+            }
+        });
+
+        input.addEventListener('keydown', function(e) {
+            if (e.key === 'Escape') {
+                hideDropdown();
+            } else if (e.key === 'Enter') {
+                var firstVisible = null;
+                options.forEach(function(opt) {
+                    if (opt.style.display !== 'none' && !firstVisible) {
+                        firstVisible = opt;
+                    }
+                });
+                if (firstVisible && dropdown.classList.contains('show')) {
+                    e.preventDefault();
+                    firstVisible.click();
+                }
+            }
+        });
+
+        // Clear hidden field when user manually clears the input
+        input.addEventListener('change', function() {
+            if (input.value.trim() === '') {
+                if (hiddenInput) hiddenInput.value = '';
+            }
+        });
+
+        // Form submit validation
+        if (typeof form !== 'undefined') {
+            form.addEventListener('submit', function(e) {
+                if (input.value.trim() !== '' && (!hiddenInput || !hiddenInput.value)) {
+                    e.preventDefault();
+                    alert("<?= addslashes(trans('events.form.choose')) ?>");
+                }
+            });
+        }
+    })();
 });
 </script>

@@ -16,6 +16,8 @@ class UserVehicle
     public ?string $vehicle_name = null;
     public ?string $photo = null;
     public ?string $loaner_source_name = null;
+    public ?string $production_status = null;
+    public ?int $scw_vehicle_id = null;
 
     public static function fromArray(array $data): self
     {
@@ -30,6 +32,8 @@ class UserVehicle
         $uv->vehicle_name = $data['vehicle_name'] ?? null;
         $uv->photo = $data['photo'] ?? null;
         $uv->loaner_source_name = $data['loaner_source_name'] ?? null;
+        $uv->production_status = $data['production_status'] ?? null;
+        $uv->scw_vehicle_id = isset($data['scw_vehicle_id']) ? (int)$data['scw_vehicle_id'] : null;
         return $uv;
     }
 }

@@ -19,23 +19,37 @@
                 <input type="hidden" name="return_path" value="<?= htmlspecialchars($returnPath ?? '') ?>">
                 
                 <div class="modal-body">
-                    <input type="hidden" name="asset_type" id="hiddenAssetType" value="">
-                    
                     <div class="mb-3" id="assetSelectContainer">
                         <label class="form-label fw-bold" for="asset_search_input">Asset (Item / Commodity)</label>
-                        <input class="form-control" list="assets_list" id="asset_search_input" placeholder="Cerca asset..." autocomplete="off" required oninput="handleAssetSelection()">
-                        <datalist id="assets_list">
-                            <?php foreach ($items as $item): ?>
-                                <option data-id="<?= htmlspecialchars((string)$item['id']) ?>" data-type="ITEM" value="<?= htmlspecialchars($item['name']) ?>"></option>
-                            <?php endforeach; ?>
-                            <?php foreach ($commodities as $comm): ?>
-                                <option data-id="<?= htmlspecialchars((string)$comm['id']) ?>" data-type="COMMODITY" value="<?= htmlspecialchars($comm['name']) ?>"></option>
-                            <?php endforeach; ?>
-                        </datalist>
+                        <div class="position-relative autocomplete-wrap">
+                            <input type="text" class="form-control autocomplete-input" id="asset_search_input"
+                                   placeholder="Cerca asset..." autocomplete="off" required
+                                   data-dropdown="#assets_dropdown" data-hidden="#finalReferenceId">
+                            <input type="hidden" name="reference_id" id="finalReferenceId" value="">
+                            <input type="hidden" name="asset_type" id="hiddenAssetType" value="">
+                            <div class="dropdown-menu autocomplete-dropdown w-100" id="assets_dropdown"
+                                 style="max-height: 250px; overflow-y: auto;">
+                                <?php foreach ($items as $item): ?>
+                                    <a href="#" class="dropdown-item autocomplete-option py-1"
+                                       data-id="<?= htmlspecialchars((string)$item['id']) ?>"
+                                       data-type="ITEM"
+                                       data-name="<?= htmlspecialchars($item['name']) ?>">
+                                        <?= htmlspecialchars($item['name']) ?>
+                                        <small class="text-muted">(Item)</small>
+                                    </a>
+                                <?php endforeach; ?>
+                                <?php foreach ($commodities as $comm): ?>
+                                    <a href="#" class="dropdown-item autocomplete-option py-1"
+                                       data-id="<?= htmlspecialchars((string)$comm['id']) ?>"
+                                       data-type="COMMODITY"
+                                       data-name="<?= htmlspecialchars($comm['name']) ?>">
+                                        <?= htmlspecialchars($comm['name']) ?>
+                                        <small class="text-muted">(Commodity)</small>
+                                    </a>
+                                <?php endforeach; ?>
+                            </div>
+                        </div>
                     </div>
-
-                    <!-- Hidden actual reference_id to be populated by JS before submit -->
-                    <input type="hidden" name="reference_id" id="finalReferenceId" value="">
 
                     <div class="row mb-3" id="qtyQualContainer" style="display: none;">
                         <div class="col-6">
@@ -50,13 +64,22 @@
 
                     <div class="mb-3">
                         <label class="form-label fw-bold" for="location_search_input">Location</label>
-                        <input class="form-control" list="locations_list" id="location_search_input" placeholder="Cerca location..." autocomplete="off" required>
-                        <datalist id="locations_list">
-                            <?php foreach ($locations as $loc): ?>
-                                <option data-id="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>" value="<?= htmlspecialchars('['.$loc['group_label'].'] ' . $loc['name']) ?>"></option>
-                            <?php endforeach; ?>
-                        </datalist>
-                        <input type="hidden" name="location" id="locationSelect">
+                        <div class="position-relative autocomplete-wrap">
+                            <input type="text" class="form-control autocomplete-input" id="location_search_input"
+                                   placeholder="Cerca location..." autocomplete="off" required
+                                   data-dropdown="#locations_dropdown" data-hidden="#locationSelect">
+                            <input type="hidden" name="location" id="locationSelect">
+                            <div class="dropdown-menu autocomplete-dropdown w-100" id="locations_dropdown"
+                                 style="max-height: 250px; overflow-y: auto;">
+                                <?php foreach ($locations as $loc): ?>
+                                    <a href="#" class="dropdown-item autocomplete-option py-1"
+                                       data-id="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>"
+                                       data-name="<?= htmlspecialchars('['.$loc['group_label'].'] ' . $loc['name']) ?>">
+                                        <?= htmlspecialchars('['.$loc['group_label'].'] ' . $loc['name']) ?>
+                                    </a>
+                                <?php endforeach; ?>
+                            </div>
+                        </div>
                     </div>
 
                     <div class="mb-3">
@@ -74,77 +97,181 @@
 </div>
 
 <script>
-function handleAssetSelection() {
-    const input = document.getElementById('asset_search_input');
-    const list = document.getElementById('assets_list');
-    const typeInput = document.getElementById('hiddenAssetType');
-    const qtyQualContainer = document.getElementById('qtyQualContainer');
-    const qtyInput = document.getElementById('quantityInput');
-    
-    let foundType = null;
+// Custom autocomplete for asset search (replaces native datalist)
+(function() {
+    var input = document.getElementById('asset_search_input');
+    if (!input) return;
+    var ddSelector = input.getAttribute('data-dropdown');
+    var hiddenSelector = input.getAttribute('data-hidden');
+    var dropdown = document.querySelector(ddSelector);
+    var hiddenInput = document.querySelector(hiddenSelector);
+    var typeInput = document.getElementById('hiddenAssetType');
+    var qtyQualContainer = document.getElementById('qtyQualContainer');
+    var qtyInput = document.getElementById('quantityInput');
+    var options = dropdown.querySelectorAll('.autocomplete-option');
+    var justSelected = false;
 
-    for (let i = 0; i < list.options.length; i++) {
-        if (list.options[i].value === input.value) {
-            foundType = list.options[i].getAttribute('data-type');
-            break;
+    function filterAndShow() {
+        if (justSelected) { justSelected = false; return; }
+        var val = (input.value || '').toLowerCase().trim();
+        var visibleCount = 0;
+        options.forEach(function(opt) {
+            var name = (opt.getAttribute('data-name') || '').toLowerCase();
+            if (name.indexOf(val) !== -1) {
+                opt.style.display = '';
+                visibleCount++;
+            } else {
+                opt.style.display = 'none';
+            }
+        });
+        dropdown.classList.add('show');
+    }
+
+    function hideDropdown() {
+        dropdown.classList.remove('show');
+    }
+
+    function handleAssetType(type) {
+        if (type === 'ITEM') {
+            typeInput.value = 'ITEM';
+            qtyInput.min = "1";
+            qtyInput.step = "1";
+            qtyQualContainer.style.display = 'flex';
+        } else if (type === 'COMMODITY') {
+            typeInput.value = 'COMMODITY';
+            qtyInput.min = "0.001";
+            qtyInput.step = "0.001";
+            qtyQualContainer.style.display = 'flex';
+        } else {
+            typeInput.value = '';
+            qtyQualContainer.style.display = 'none';
         }
     }
 
-    if (foundType === 'ITEM') {
-        typeInput.value = 'ITEM';
-        qtyInput.min = "1";
-        qtyInput.step = "1";
-        qtyQualContainer.style.display = 'flex';
-    } else if (foundType === 'COMMODITY') {
-        typeInput.value = 'COMMODITY';
-        qtyInput.min = "0.001";
-        qtyInput.step = "0.001";
-        qtyQualContainer.style.display = 'flex';
-    } else {
-        typeInput.value = '';
-        qtyQualContainer.style.display = 'none';
-    }
-}
+    input.addEventListener('focus', filterAndShow);
+    input.addEventListener('click', filterAndShow);
+    input.addEventListener('input', filterAndShow);
 
+    options.forEach(function(opt) {
+        opt.addEventListener('click', function(e) {
+            e.preventDefault();
+            input.value = opt.getAttribute('data-name');
+            if (hiddenInput) {
+                hiddenInput.value = opt.getAttribute('data-id');
+            }
+            handleAssetType(opt.getAttribute('data-type'));
+            justSelected = true;
+            hideDropdown();
+            input.focus();
+        });
+    });
+
+    document.addEventListener('click', function(e) {
+        if (!input.contains(e.target) && !dropdown.contains(e.target)) {
+            hideDropdown();
+        }
+    });
+
+    input.addEventListener('keydown', function(e) {
+        if (e.key === 'Escape') {
+            hideDropdown();
+        } else if (e.key === 'Enter') {
+            var firstVisible = null;
+            options.forEach(function(opt) {
+                if (opt.style.display !== 'none' && !firstVisible) {
+                    firstVisible = opt;
+                }
+            });
+            if (firstVisible && dropdown.classList.contains('show')) {
+                e.preventDefault();
+                firstVisible.click();
+            }
+        }
+    });
+})();
+
+// Custom autocomplete for location search (replaces native datalist)
+(function() {
+    var input = document.getElementById('location_search_input');
+    if (!input) return;
+    var ddSelector = input.getAttribute('data-dropdown');
+    var hiddenSelector = input.getAttribute('data-hidden');
+    var dropdown = document.querySelector(ddSelector);
+    var hiddenInput = document.querySelector(hiddenSelector);
+    var options = dropdown.querySelectorAll('.autocomplete-option');
+    var justSelected = false;
+
+    function filterAndShow() {
+        if (justSelected) { justSelected = false; return; }
+        var val = (input.value || '').toLowerCase().trim();
+        var visibleCount = 0;
+        options.forEach(function(opt) {
+            var name = (opt.getAttribute('data-name') || '').toLowerCase();
+            if (name.indexOf(val) !== -1) {
+                opt.style.display = '';
+                visibleCount++;
+            } else {
+                opt.style.display = 'none';
+            }
+        });
+        dropdown.classList.add('show');
+    }
+
+    function hideDropdown() {
+        dropdown.classList.remove('show');
+    }
+
+    input.addEventListener('focus', filterAndShow);
+    input.addEventListener('click', filterAndShow);
+    input.addEventListener('input', filterAndShow);
+
+    options.forEach(function(opt) {
+        opt.addEventListener('click', function(e) {
+            e.preventDefault();
+            input.value = opt.getAttribute('data-name');
+            if (hiddenInput) {
+                hiddenInput.value = opt.getAttribute('data-id');
+            }
+            justSelected = true;
+            hideDropdown();
+            input.focus();
+        });
+    });
+
+    document.addEventListener('click', function(e) {
+        if (!input.contains(e.target) && !dropdown.contains(e.target)) {
+            hideDropdown();
+        }
+    });
+
+    input.addEventListener('keydown', function(e) {
+        if (e.key === 'Escape') {
+            hideDropdown();
+        } else if (e.key === 'Enter') {
+            var firstVisible = null;
+            options.forEach(function(opt) {
+                if (opt.style.display !== 'none' && !firstVisible) {
+                    firstVisible = opt;
+                }
+            });
+            if (firstVisible && dropdown.classList.contains('show')) {
+                e.preventDefault();
+                firstVisible.click();
+            }
+        }
+    });
+})();
+
+// Form submit validation
 document.getElementById('add-asset-form').addEventListener('submit', function(e) {
-    const input = document.getElementById('asset_search_input');
-    const list = document.getElementById('assets_list');
-    let foundId = null;
-    let foundType = null;
-
-    for (let i = 0; i < list.options.length; i++) {
-        if (list.options[i].value === input.value) {
-            foundId = list.options[i].getAttribute('data-id');
-            foundType = list.options[i].getAttribute('data-type');
-            break;
-        }
-    }
-
-    if (foundId && foundType) {
-        document.getElementById('finalReferenceId').value = foundId;
-        document.getElementById('hiddenAssetType').value = foundType;
-    } else {
+    var refId = document.getElementById('finalReferenceId');
+    var locHidden = document.getElementById('locationSelect');
+    if (!refId.value) {
         e.preventDefault();
         alert('Seleziona un asset (Item o Commodity) valido dalla lista.');
         return;
     }
-
-    // Handle Location match
-    const locInput = document.getElementById('location_search_input');
-    const locList = document.getElementById('locations_list');
-    let locFoundId = null;
-    
-    for (let i = 0; i < locList.options.length; i++) {
-        // Strict matching with value output in template
-        if (locList.options[i].value === locInput.value) {
-            locFoundId = locList.options[i].getAttribute('data-id');
-            break;
-        }
-    }
-    
-    if (locFoundId) {
-        document.getElementById('locationSelect').value = locFoundId;
-    } else {
+    if (!locHidden.value) {
         e.preventDefault();
         alert('Seleziona una location valida dalla lista.');
         return;

@@ -27,16 +27,14 @@ class EventService
     {
         $stmt = $this->db->prepare("
             SELECT e.*, u.username as creator_name, ec.category as category_name,
-                   COALESCE(c.name, s.name, o.name) as location_name,
+                   l.name as location_name,
                    (SELECT status FROM discord_event_signups des 
                     WHERE des.event_id = e.id AND des.user_id = :user_id 
                     ORDER BY updated_at DESC LIMIT 1) as my_status
             FROM discord_events e 
             LEFT JOIN users u ON e.creator_id = u.id 
             LEFT JOIN discord_events_category ec ON e.category = ec.id
-            LEFT JOIN scw_locations c ON (e.location_type = 'city' AND e.location_id = c.id)
-            LEFT JOIN scw_locations s ON (e.location_type = 'station' AND e.location_id = s.id)
-            LEFT JOIN scw_locations o ON (e.location_type = 'outpost' AND e.location_id = o.id)
+            LEFT JOIN scw_locations l ON e.location_id = l.id
             WHERE e.start_time > NOW() - INTERVAL '1 DAY'
             ORDER BY e.start_time ASC
         ");
@@ -50,13 +48,11 @@ class EventService
             SELECT e.*, u.username as creator_name, ec.category as category_name, ec.channel_id,
                    ec.allow_join, ec.allow_maybe, ec.allow_decline, ec.allow_remove,
                    ec.roles as category_roles,
-                   COALESCE(c.name, s.name, o.name) as location_name
+                   l.name as location_name
             FROM discord_events e 
             LEFT JOIN users u ON e.creator_id = u.id 
             LEFT JOIN discord_events_category ec ON e.category = ec.id
-            LEFT JOIN scw_locations c ON (e.location_type = 'city' AND e.location_id = c.id)
-            LEFT JOIN scw_locations s ON (e.location_type = 'station' AND e.location_id = s.id)
-            LEFT JOIN scw_locations o ON (e.location_type = 'outpost' AND e.location_id = o.id)
+            LEFT JOIN scw_locations l ON e.location_id = l.id
             WHERE e.id = :id
         ");
         $stmt->execute(['id' => $eventId]);
@@ -82,16 +78,14 @@ class EventService
         $stmt = $this->db->prepare("
             SELECT e.*, u.username as creator_name, ec.category as category_name, ec.channel_id,
                    ec.allow_join, ec.allow_maybe, ec.allow_decline, ec.allow_remove,
-                   COALESCE(c.name, s.name, o.name) as location_name,
+                   l.name as location_name,
                    (SELECT status FROM discord_event_signups des 
                     WHERE des.event_id = e.id AND des.user_id = :user_id 
                     ORDER BY updated_at DESC LIMIT 1) as my_status
             FROM discord_events e 
             LEFT JOIN users u ON e.creator_id = u.id 
             LEFT JOIN discord_events_category ec ON e.category = ec.id
-            LEFT JOIN scw_locations c ON (e.location_type = 'city' AND e.location_id = c.id)
-            LEFT JOIN scw_locations s ON (e.location_type = 'station' AND e.location_id = s.id)
-            LEFT JOIN scw_locations o ON (e.location_type = 'outpost' AND e.location_id = o.id)
+            LEFT JOIN scw_locations l ON e.location_id = l.id
             WHERE e.id = :id
         ");
         $stmt->execute(['id' => $eventId, 'user_id' => $userId]);
@@ -502,13 +496,11 @@ class EventService
         $stmt = $this->db->prepare("
             SELECT a.user_id, u.username, u.discord_nick, u.display_name, u.discord_name,
                    v.name as vehicle_name, a.location_type, 
-                   COALESCE(c.name, s.name, o.name) as location_name
+                   l.name as location_name
             FROM discord_event_assignments a
             JOIN users u ON a.user_id = u.id
             JOIN scw_vehicles v ON a.vehicle_id = v.id
-            LEFT JOIN scw_locations c ON (a.location_type = 'city' AND a.location_id = c.id)
-            LEFT JOIN scw_locations s ON (a.location_type = 'station' AND a.location_id = s.id)
-            LEFT JOIN scw_locations o ON (a.location_type = 'outpost' AND a.location_id = o.id)
+            LEFT JOIN scw_locations l ON a.location_id = l.id
             WHERE a.event_id = ?
         ");
         $stmt->execute([$eventId]);

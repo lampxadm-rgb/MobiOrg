@@ -63,7 +63,7 @@ class EventAssignmentController extends Controller
 
         // Locations
         $scwService = new \App\Service\ScwService();
-        $locations = $scwService->getLocations();
+        $locations = $scwService->getLocations('event');
 
         require __DIR__ . '/../../templates/events/partials/assignments_list.php';
     }

@@ -44,7 +44,8 @@ class UserVehicleService
     {
         $pdo = $this->db->getConnection();
         $stmt = $pdo->prepare("
-            SELECT uv.*, v.name as vehicle_name, v.photo_url AS photo, parent_v.name as loaner_source_name
+            SELECT uv.*, v.name as vehicle_name, v.photo_url AS photo, parent_v.name as loaner_source_name,
+                   v.id AS scw_vehicle_id, v.production_status
             FROM users_vehicles uv 
             JOIN scw_vehicles v ON uv.vehicle = v.id 
             LEFT JOIN users_vehicles parent_uv ON uv.loaner_source_id = parent_uv.id
@@ -63,7 +64,19 @@ class UserVehicleService
     public function getAllVehicles(): array
     {
         $pdo = $this->db->getConnection();
-        $stmt = $pdo->query("SELECT * FROM scw_vehicles ORDER BY name ASC");
+        // DISTINCT ON (name) collapses duplicate rows (real rows vs ship-matrix stubs)
+        // into one per name, preferring: (1) rows with a UUID (real, not stub),
+        // (2) rows with the most ports, (3) rows with the most components,
+        // (4) lowest id as tiebreaker.
+        $stmt = $pdo->query("
+            SELECT DISTINCT ON (name) *
+            FROM scw_vehicles
+            ORDER BY name ASC,
+                (uuid IS NOT NULL) DESC,
+                jsonb_array_length(COALESCE(raw_json->'ports', '[]'::jsonb)) DESC,
+                jsonb_array_length(COALESCE(raw_json->'components', '[]'::jsonb)) DESC,
+                id ASC
+        ");
         
         $vehicles = [];
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {

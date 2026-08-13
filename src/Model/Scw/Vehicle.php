@@ -35,4 +35,7 @@ class Vehicle extends ScwBaseModel
     public ?string $photo_url = null;
     public ?string $raw_json = null;
     public ?string $updated_at = null;
+    public ?int $shipmatrix_id = null;
+    public ?string $production_status = null;
+    public ?string $production_note = null;
 }

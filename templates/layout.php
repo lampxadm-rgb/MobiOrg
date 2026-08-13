@@ -83,6 +83,25 @@
             border-bottom: 1px solid var(--site-base-color);
         }
 
+        /* Custom autocomplete dropdown (replaces native <datalist> inside modals) */
+        .autocomplete-dropdown {
+            display: none;
+            position: absolute;
+            top: 100%;
+            left: 0;
+            z-index: 1060;
+            border-radius: 0.375rem;
+            box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.15);
+        }
+        .autocomplete-dropdown.show {
+            display: block;
+        }
+        .autocomplete-dropdown .autocomplete-option:hover,
+        .autocomplete-dropdown .autocomplete-option.active {
+            background-color: var(--site-base-80);
+            color: var(--site-text-color);
+        }
+
         /* HTMX Indicator */
         .htmx-indicator {
             display: none;

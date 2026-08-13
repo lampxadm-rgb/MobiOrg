@@ -40,12 +40,10 @@ class EventAssignmentService
 
         $stmtA = $this->db->prepare("
             SELECT a.*, v.name as vehicle_name, 
-                   c.name as city_name, s.name as station_name, o.name as outpost_name
+                   l.name as location_name
             FROM discord_event_assignments a
             JOIN scw_vehicles v ON a.vehicle_id = v.id
-            LEFT JOIN scw_locations c ON (a.location_type = 'city' AND a.location_id = c.id)
-            LEFT JOIN scw_locations s ON (a.location_type = 'station' AND a.location_id = s.id)
-            LEFT JOIN scw_locations o ON (a.location_type = 'outpost' AND a.location_id = o.id)
+            LEFT JOIN scw_locations l ON a.location_id = l.id
             WHERE a.event_id = ? AND a.user_id IN ($in)
         ");
         
@@ -73,6 +71,7 @@ class EventAssignmentService
             FROM users_vehicles uv
             JOIN scw_vehicles v ON uv.vehicle = v.id
             WHERE uv.user_id IN ($in)
+              AND v.production_status IS DISTINCT FROM 'in-concept'
             ORDER BY v.name ASC
         ");
         

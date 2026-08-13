@@ -145,7 +145,8 @@ $container->set(\App\Service\WipeService::class, fn($c) => new \App\Service\Wipe
 // VehicleController needs constructor DI (the only controller with DI for now)
 $container->set(\App\Controller\VehicleController::class, fn($c) => new \App\Controller\VehicleController(
     new \App\Service\UserVehicleService(),
-    $c->get(\App\Service\AuthService::class)
+    $c->get(\App\Service\AuthService::class),
+    new \App\Service\VehicleLoadoutService()
 ), false); // false = not shared (new instance per request)
 
 // AdminWipeController needs constructor DI for WipeService + BackupService + SystemSettingService
@@ -310,6 +311,11 @@ $routes = [
     'POST /vehicles/add'            => [\App\Controller\VehicleController::class, 'add'],
     'POST /vehicles/delete'         => [\App\Controller\VehicleController::class, 'delete'],
     'POST /vehicles/update-loaners' => [\App\Controller\VehicleController::class, 'updateLoaners'],
+    'POST /vehicles/loadouts/save'    => [\App\Controller\VehicleController::class, 'saveLoadout'],
+    'POST /vehicles/loadouts/update'  => [\App\Controller\VehicleController::class, 'updateLoadout'],
+    'POST /vehicles/loadouts/save-as' => [\App\Controller\VehicleController::class, 'saveAsLoadout'],
+    'POST /vehicles/loadouts/select'  => [\App\Controller\VehicleController::class, 'selectLoadout'],
+    'POST /vehicles/loadouts/delete'  => [\App\Controller\VehicleController::class, 'deleteLoadout'],
 
     // --- ASSETS ---
     'GET /assets'               => [\App\Controller\AssetController::class, 'index'],
@@ -386,6 +392,11 @@ $dynamicRoutes = [
     // Vehicles: /vehicles/{id}
     '#^GET /vehicles/(\d+)$#' => [
         \App\Controller\VehicleController::class, 'view',
+        fn($m) => [(int)$m[1]],
+    ],
+    // Vehicles loadouts partial: /vehicles/{id}/loadouts (HTMX)
+    '#^GET /vehicles/(\d+)/loadouts$#' => [
+        \App\Controller\VehicleController::class, 'loadouts',
         fn($m) => [(int)$m[1]],
     ],
     // Admin loadouts: /admin/loadouts/{id}/edit

@@ -59,9 +59,17 @@ class AssetController extends Controller
 
             if ($asset->location_type !== null && $asset->location_id !== null) {
                 $locName = $this->scwService->getLocationName($asset->location_type, $asset->location_id);
-                $asset->location_name = $locName
-                    ? '[' . ucfirst($asset->location_type) . '] ' . $locName
-                    : ucfirst($asset->location_type) . ' #' . $asset->location_id;
+                if ($locName) {
+                    // Use a readable label for the location type prefix
+                    $typeLabel = match ($asset->location_type) {
+                        'landing_zone' => trans('events.form.landing_zone_group'),
+                        'outpost' => trans('events.form.outpost_group'),
+                        default => ucfirst($asset->location_type),
+                    };
+                    $asset->location_name = '[' . $typeLabel . '] ' . $locName;
+                } else {
+                    $asset->location_name = ucfirst($asset->location_type) . ' #' . $asset->location_id;
+                }
             } else {
                 $asset->location_name = null;
             }
@@ -76,9 +84,16 @@ class AssetController extends Controller
             $locationId = $op['location_id'] ?? null;
             if ($locationType !== null && $locationId !== null) {
                 $locName = $this->scwService->getLocationName($locationType, (int)$locationId);
-                $op['location_name'] = $locName
-                    ? '[' . ucfirst($locationType) . '] ' . $locName
-                    : ucfirst($locationType) . ' #' . $locationId;
+                if ($locName) {
+                    $typeLabel = match ($locationType) {
+                        'landing_zone' => trans('events.form.landing_zone_group'),
+                        'outpost' => trans('events.form.outpost_group'),
+                        default => ucfirst($locationType),
+                    };
+                    $op['location_name'] = '[' . $typeLabel . '] ' . $locName;
+                } else {
+                    $op['location_name'] = ucfirst($locationType) . ' #' . $locationId;
+                }
             } else {
                 $op['location_name'] = null;
             }
@@ -223,7 +238,7 @@ class AssetController extends Controller
              // Let's get items/commodities via ScwService (ideally we should use autocomplete, but a simple drop-down for now)
              $items = $this->scwService->getAllItems();
              $commodities = $this->scwService->getAllCommodities();
-             $locations = $this->scwService->getLocations();
+             $locations = $this->scwService->getLocations('asset');
 
              $this->renderPartial('assets/_add_modal', [
                  'roleContext' => $roleContext,
@@ -576,7 +591,7 @@ class AssetController extends Controller
         }
 
         $asset = $this->populateAssetReferences([$asset])[0];
-        $locations = $this->scwService->getLocations();
+        $locations = $this->scwService->getLocations('asset');
 
         $this->renderPartial('assets/_edit_modal', [
             'asset' => $asset,

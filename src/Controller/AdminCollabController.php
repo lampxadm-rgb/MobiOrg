@@ -893,7 +893,7 @@ class AdminCollabController extends Controller
         // The type hint is used to filter by type_name for better matching.
         $searchOrder = $hintType
             ? [[$hintType, $this->locationTypeFilter($hintType)]]
-            : [['city', 'LandingZone'], ['station', '%Station%'], ['outpost', null]];
+            : [['landing_zone', 'LandingZone'], ['outpost', null]];
 
         foreach ($searchOrder as [$type, $typeFilter]) {
             $sql = "SELECT id FROM scw_locations WHERE name ILIKE :name";
@@ -919,8 +919,7 @@ class AdminCollabController extends Controller
     private function locationTypeFilter(string $type): ?string
     {
         return match ($type) {
-            'city' => 'LandingZone',
-            'station' => '%Station%',
+            'landing_zone' => 'LandingZone',
             'outpost' => null,
             default => null,
         };

@@ -288,7 +288,7 @@ class EventController extends Controller
         }
 
         $scwService = new \App\Service\ScwService(); 
-        $locations = $scwService->getLocations();
+        $locations = $scwService->getLocations('event');
 
         $this->render('events/form', [
             'pageTitle' => trans('events.create_event'),
@@ -363,7 +363,7 @@ class EventController extends Controller
         }
 
         $scwService = new \App\Service\ScwService(); 
-        $locations = $scwService->getLocations();
+        $locations = $scwService->getLocations('event');
 
         $this->render('events/form', [
             'pageTitle' => trans('events.edit_event'),

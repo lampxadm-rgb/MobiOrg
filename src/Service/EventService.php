@@ -41,6 +41,30 @@ class EventService
         $stmt->execute(['user_id' => $userId]);
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
+
+    /**
+     * Get past events (already ended) visible to the user.
+     * Complementary to getActiveEvents(): uses end_time < NOW() so events
+     * still in progress remain in the active list.
+     */
+    public function getPastEvents(int $userId): array
+    {
+        $stmt = $this->db->prepare("
+            SELECT e.*, u.username as creator_name, ec.category as category_name,
+                   l.name as location_name,
+                   (SELECT status FROM discord_event_signups des 
+                    WHERE des.event_id = e.id AND des.user_id = :user_id 
+                    ORDER BY updated_at DESC LIMIT 1) as my_status
+            FROM discord_events e 
+            LEFT JOIN users u ON e.creator_id = u.id 
+            LEFT JOIN discord_events_category ec ON e.category = ec.id
+            LEFT JOIN scw_locations l ON e.location_id = l.id
+            WHERE e.end_time IS NOT NULL AND e.end_time < NOW()
+            ORDER BY e.start_time DESC
+        ");
+        $stmt->execute(['user_id' => $userId]);
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
     
     public function getEventById(int $eventId): ?array
     {

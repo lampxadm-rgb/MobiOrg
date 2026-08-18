@@ -57,10 +57,11 @@ class EventController extends Controller
             $this->redirect('/login');
         }
 
-        // Recupera sia eventi attivi per gli utenti normali sia gli eventi storici? 
-        // L'utente dice: "Gli utenti senza privilegi... visualizzare solo gli eventi attivi... 
-        // Gli utenti con privilegi... possono anche creare/modificare/eliminare"
-        $events = $this->eventService->getActiveEvents($user->id);
+        // Toggle eventi passati: ?past=1 mostra gli eventi già terminati (end_time < NOW())
+        $isPastView = $this->getQueryInt('past', 0) === 1;
+        $events = $isPastView
+            ? $this->eventService->getPastEvents($user->id)
+            : $this->eventService->getActiveEvents($user->id);
         
         // Filtra eventi non pubblicati (visibili solo ad admin e creatore)
         $isAdmin = user_can(SystemRole::ADMIN);
@@ -79,7 +80,8 @@ class EventController extends Controller
             'events' => $events,
             'title' => trans('events.title'),
             'manageableCategories' => $manageableCategories,
-            'manageableIds' => $manageableIds
+            'manageableIds' => $manageableIds,
+            'isPastView' => $isPastView,
         ]);
     }
 

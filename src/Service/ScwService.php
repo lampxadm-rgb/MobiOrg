@@ -184,12 +184,17 @@ class ScwService
     {
         // Map wiki classifications to the category groups used by LoadoutFpsService
         // The LoadoutFpsService groups items into: Helmets, Undersuits, Torso, Arms, Legs, Backpacks, Personal Weapons
+        //
+        // NOTE: 'Armor' type is SHIP armor (e.g. Ship.Armor.Heavy), NOT FPS armor.
+        // FPS armor is covered by Char_Armor_* types (Helmet, Backpack, Undersuit,
+        // Arms, Legs, Torso) which all have classification LIKE 'FPS.Armor%'.
+        // The previous `OR type = 'Armor'` condition was dead code — those ship
+        // armor items were caught by the query but discarded by mapItemCategory().
         $stmt = $this->db->query(
             "SELECT id, name, type, sub_type, classification
              FROM scw_items
              WHERE type = 'WeaponPersonal'
                 OR classification LIKE 'FPS.Armor%'
-                OR type = 'Armor'
              ORDER BY name ASC"
         );
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);

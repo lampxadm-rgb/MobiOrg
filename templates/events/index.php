@@ -1,6 +1,15 @@
 <div class="container">
     <div class="row mb-4 align-items-center">
         <div class="col-12 text-end">
+            <?php if ($isPastView): ?>
+                <a href="/events" class="btn btn-outline-secondary me-2">
+                    <i class="bi bi-arrow-left"></i> <?= trans('events.show_active') ?>
+                </a>
+            <?php else: ?>
+                <a href="/events?past=1" class="btn btn-outline-secondary me-2">
+                    <i class="bi bi-clock-history"></i> <?= trans('events.show_past') ?>
+                </a>
+            <?php endif; ?>
             <?php if (!empty($manageableCategories)): ?>
                 <a href="/events/create" class="btn btn-primary">
                     <i class="bi bi-plus-circle"></i> <?= trans('events.create_event') ?>
@@ -13,7 +22,7 @@
         <?php if (empty($events)): ?>
             <div class="col-12">
                 <div class="alert alert-info">
-                    <?= trans('events.no_active_events') ?>
+                    <?= $isPastView ? trans('events.no_past_events') : trans('events.no_active_events') ?>
                 </div>
             </div>
         <?php else: ?>

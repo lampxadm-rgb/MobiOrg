@@ -607,9 +607,26 @@ class AdminCollabController extends Controller
         }
 
         $shareId = $this->getInt('share_id', 0);
+        $eventId = $this->getInt('event_id', 0);
         if ($shareId <= 0) {
             $this->addFlash('danger', trans('admin_collab.event_share_withdraw_failed'));
             $this->redirect('/admin/collaboration');
+        }
+
+        // Defense-in-depth: reject withdrawal of past/expired events. The
+        // template already hides the Withdraw button when the event has ended,
+        // but this server-side guard prevents direct POST attempts on expired
+        // shared copies.
+        if ($eventId > 0) {
+            $eventService = new EventService();
+            $event = $eventService->getEventById($eventId);
+            if ($event !== null
+                && !empty($event['end_time'])
+                && strtotime((string)$event['end_time']) <= time()
+            ) {
+                $this->addFlash('danger', trans('admin_collab.event_share_withdraw_ended'));
+                $this->redirect('/events/show?id=' . $eventId);
+            }
         }
 
         $result = $this->eventCollab()->withdrawEventShare($shareId);

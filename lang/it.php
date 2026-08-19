@@ -1779,6 +1779,7 @@ return [
     'event_share_notification' => ':org ha condiviso un evento con te: :title',
     'event_share_pending_count' => 'inviti eventi',
     'event_share_withdraw' => 'Ritirati',
+    'event_share_withdraw_ended' => 'Non puoi ritirarti da un evento passato.',
     'event_share_cancel' => 'Annulla Condivisione',
     'event_share_cancel_confirm' => 'Annullare questa condivisione evento? I destinatari verranno notificati.',
     'event_share_status_pending' => 'In sospeso',

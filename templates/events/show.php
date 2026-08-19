@@ -57,7 +57,7 @@
                     <i class="bi bi-share"></i> <?= trans('admin_collab.event_share_btn') ?>
                 </button>
             <?php endif; ?>
-            <?php if ((int)($event['is_shared_copy'] ?? 0) === 1 && isset($canManageEvent) && $canManageEvent): ?>
+            <?php if ((int)($event['is_shared_copy'] ?? 0) === 1 && isset($canManageEvent) && $canManageEvent && empty($eventEnded)): ?>
                 <button class="btn btn-outline-warning" data-bs-toggle="modal" data-bs-target="#withdrawEventModal" title="<?= trans('admin_collab.event_share_withdraw') ?>">
                     <i class="bi bi-box-arrow-right"></i> <?= trans('admin_collab.event_share_withdraw') ?>
                 </button>
@@ -794,7 +794,7 @@ if (!empty($discoveryOrgs)) {
 <?php endif; ?>
 
 <!-- ===================== WITHDRAW EVENT MODAL ===================== -->
-<?php if ((int)($event['is_shared_copy'] ?? 0) === 1 && !empty($event['collab_share_id']) && isset($canManageEvent) && $canManageEvent): ?>
+<?php if ((int)($event['is_shared_copy'] ?? 0) === 1 && !empty($event['collab_share_id']) && isset($canManageEvent) && $canManageEvent && empty($eventEnded)): ?>
 <div class="modal fade" id="withdrawEventModal" tabindex="-1" aria-labelledby="withdrawEventModalLabel" aria-hidden="true">
   <div class="modal-dialog">
     <div class="modal-content">
@@ -810,6 +810,7 @@ if (!empty($discoveryOrgs)) {
         <form action="/admin/collaboration/events/withdraw" method="POST" class="d-inline" id="withdrawForm">
           <?= csrf_field() ?>
           <input type="hidden" name="share_id" value="<?= (int)$event['collab_share_id'] ?>">
+          <input type="hidden" name="event_id" value="<?= (int)$event['id'] ?>">
           <button type="submit" class="btn btn-warning" id="btnConfirmWithdraw">
             <i class="bi bi-box-arrow-right"></i> <?= trans('admin_collab.event_share_withdraw') ?>
           </button>

@@ -49,6 +49,7 @@ $postOnlyRoutes = [
     // '/admin/settings/update',  ← removed (API config moved to portal)
     '/admin/bank/update',
     '/admin/theme/save',
+    '/admin/theme/refresh-branding',
     '/admin/roles/update',
     '/admin/homepage/update',
     '/admin/events/save',
@@ -198,6 +199,7 @@ $routes = [
     'POST /admin/bank/update'     => [\App\Controller\AdminController::class, 'updateBankSettings'],
     'GET /admin/theme'            => [\App\Controller\AdminController::class, 'siteTheme'],
     'POST /admin/theme/save'      => [\App\Controller\AdminController::class, 'saveSiteTheme'],
+    'POST /admin/theme/refresh-branding' => [\App\Controller\AdminController::class, 'refreshBranding'],
     'GET /admin/roles'            => [\App\Controller\AdminController::class, 'rolesConfig'],
     'POST /admin/roles/update'    => [\App\Controller\AdminController::class, 'updateRole'],
     'GET /admin/homepage'         => [\App\Controller\AdminController::class, 'homepageConfig'],

@@ -74,6 +74,7 @@ class AdminCollabController extends Controller
         $settings     = $this->collab->getSettings();
         $friends      = $this->collab->listFriends();
         $discovery    = $this->collab->discovery();
+        $invitable    = $this->collab->invitableOrgs();
         $incoming     = $this->collab->listIncomingRequests(false);
         $outgoing     = $this->collab->listOutgoingRequests();
         $pendingCount = $this->collab->countPendingRequests();
@@ -96,6 +97,7 @@ class AdminCollabController extends Controller
             'settings'     => $settings,
             'friends'      => $friends['friends'] ?? [],
             'discovery'    => $discovery['orgs'] ?? [],
+            'invitable'    => $invitable['orgs'] ?? [],
             'incoming'     => $incoming['requests'] ?? [],
             'outgoing'     => $outgoing['requests'] ?? [],
             'pendingCount' => $pendingCount,

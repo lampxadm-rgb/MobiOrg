@@ -33,6 +33,52 @@
             </div>
         </div>
 
+        <div class="card shadow-sm mt-4">
+            <div class="card-header py-2 d-flex justify-content-between align-items-center">
+                <h5 class="mb-0"><?= trans('theme.branding_title') ?></h5>
+            </div>
+            <div class="card-body">
+                <?php
+                    $orgSlug = strtolower($_ENV['ORG_SLUG'] ?? '');
+                    $logoPath = dirname(__DIR__, 2) . '/public/uploads/org/org_logo_' . $orgSlug . '.png';
+                    $hasLogo = $orgSlug !== '' && is_file($logoPath);
+                    $logoUrl = $hasLogo ? ('/uploads/org/org_logo_' . $orgSlug . '.png?v=' . time()) : '';
+                    $faviconUrl = is_file(dirname(__DIR__, 2) . '/public/favicon.ico') ? ('/favicon.ico?v=' . time()) : '';
+                ?>
+                <div class="row mb-3">
+                    <div class="col-md-6 text-center">
+                        <div class="form-label"><?= trans('theme.current_logo') ?></div>
+                        <?php if ($hasLogo): ?>
+                            <img src="<?= htmlspecialchars($logoUrl) ?>" alt="Logo" class="img-thumbnail" style="max-height:80px;">
+                        <?php else: ?>
+                            <span class="text-muted"><?= trans('theme.no_logo') ?></span>
+                        <?php endif; ?>
+                    </div>
+                    <div class="col-md-6 text-center">
+                        <div class="form-label"><?= trans('theme.current_favicon') ?></div>
+                        <?php if ($faviconUrl !== ''): ?>
+                            <img src="<?= htmlspecialchars($faviconUrl) ?>" alt="Favicon" style="width:48px;height:48px;">
+                        <?php else: ?>
+                            <span class="text-muted"><?= trans('theme.no_logo') ?></span>
+                        <?php endif; ?>
+                    </div>
+                </div>
+
+                <div class="form-text mb-3"><?= trans('theme.branding_help', ['slug' => htmlspecialchars($orgSlug)]) ?></div>
+
+                <form action="/admin/theme/refresh-branding" method="post" id="refresh-branding-form">
+                    <?= csrf_field() ?>
+                    <div class="d-grid">
+                        <button type="submit" class="btn btn-primary" id="refresh-branding-btn">
+                            <span class="btn-label"><?= trans('theme.refresh_branding') ?></span>
+                            <span class="spinner-grow spinner-grow-sm ms-2 d-none" role="status" aria-hidden="true"></span>
+                            <span class="refreshing-label d-none ms-1"><?= trans('theme.branding_refreshing') ?></span>
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
         <div class="card mt-4" id="theme-preview-card" style="
             --site-base-color: <?= htmlspecialchars($settings['site_base_color'] ?? '#343a40') ?>;
             --site-text-color: <?= htmlspecialchars($settings['site_text_color'] ?? '#ffffff') ?>;
@@ -83,5 +129,17 @@
 
         baseColorInput.addEventListener('input', updatePreview);
         textColorInput.addEventListener('input', updatePreview);
+
+        // Branding refresh: show spinner + disable button during the (slow) download.
+        const brandingForm = document.getElementById('refresh-branding-form');
+        const brandingBtn = document.getElementById('refresh-branding-btn');
+        if (brandingForm && brandingBtn) {
+            brandingForm.addEventListener('submit', function() {
+                brandingBtn.disabled = true;
+                brandingBtn.querySelector('.btn-label').classList.add('d-none');
+                brandingBtn.querySelector('.spinner-grow').classList.remove('d-none');
+                brandingBtn.querySelector('.refreshing-label').classList.remove('d-none');
+            });
+        }
     });
 </script>

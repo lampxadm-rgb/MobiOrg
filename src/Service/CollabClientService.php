@@ -144,6 +144,22 @@ class CollabClientService
         return $this->get('/collab/friends/' . $orgId);
     }
 
+    /**
+     * List orgs available to invite as a friend.
+     *
+     * Portal-side filter: visibility IN ('open', 'friends_only') AND not
+     * already in the current org's friend list (any direction, any status).
+     * Returns ['orgs' => [{id, slug, name}, ...]] or null on failure.
+     */
+    public function invitableOrgs(): ?array
+    {
+        $orgId = $this->getOrgId();
+        if ($orgId === null) {
+            return null;
+        }
+        return $this->get('/collab/friends/' . $orgId . '/invitable');
+    }
+
     public function inviteFriendBySlug(string $slug): ?array
     {
         $orgId = $this->getOrgId();

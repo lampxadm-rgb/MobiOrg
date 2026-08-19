@@ -4,6 +4,7 @@
  * @var array|null $settings         Collaboration settings (or null if portal unreachable)
  * @var array  $friends              List of friend entries
  * @var array  $discovery            List of discoverable orgs
+ * @var array  $invitable            List of orgs available to invite as a friend (open/friends_only, not already a friend)
  * @var array  $incoming             List of incoming requests
  * @var array  $outgoing             List of outgoing requests
  * @var int    $pendingCount         Number of pending requests
@@ -152,14 +153,26 @@ use App\Enum\SystemRole;
                     <form method="post" action="/admin/collaboration/friends/invite" class="mb-4">
                         <?= csrf_field() ?>
                         <label class="form-label fw-bold"><?= trans('admin_collab.invite_friend') ?></label>
-                        <div class="input-group">
-                            <input type="text" class="form-control" name="friend_slug"
-                                placeholder="<?= trans('admin_collab.invite_friend_placeholder') ?>"
-                                pattern="[A-Za-z0-9_-]+" maxlength="50" required>
+                        <?php if (!empty($invitable)): ?>
+                            <select class="form-select mb-2" name="friend_slug" required>
+                                <option value=""><?= trans('admin_collab.invite_friend_select') ?></option>
+                                <?php foreach ($invitable as $org): ?>
+                                    <option value="<?= htmlspecialchars($org['slug'] ?? '') ?>">
+                                        <?= htmlspecialchars($org['name'] ?? '') ?> (@<?= htmlspecialchars($org['slug'] ?? '') ?>)
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
                             <button type="submit" class="btn btn-outline-primary">
                                 <i class="bi bi-send"></i> <?= trans('admin_collab.invite') ?>
                             </button>
-                        </div>
+                        <?php else: ?>
+                            <select class="form-select mb-2" name="friend_slug" disabled required>
+                                <option value=""><?= trans('admin_collab.invite_friend_none') ?></option>
+                            </select>
+                            <button type="submit" class="btn btn-outline-primary" disabled>
+                                <i class="bi bi-send"></i> <?= trans('admin_collab.invite') ?>
+                            </button>
+                        <?php endif; ?>
                         <div class="form-text"><?= trans('admin_collab.invite_friend_desc') ?></div>
                     </form>
 

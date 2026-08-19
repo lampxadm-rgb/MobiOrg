@@ -208,6 +208,45 @@ class AdminController extends Controller
              $this->redirect('/admin/theme');
         }
     }
+
+    /**
+     * Refresh the org logo and favicon from the Star Citizen API.
+     *
+     * In-container equivalent of portal ProvisioningService::applyBranding().
+     * Delegates to StarCitizenService::refreshBranding(), which downloads the
+     * logo and writes it (plus a generated favicon) directly to public/.
+     *
+     * POST /admin/theme/refresh-branding  (admin-only, POST-only via $postOnlyRoutes)
+     */
+    public function refreshBranding()
+    {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            $this->redirect('/admin/theme');
+            return;
+        }
+
+        $logger = new \App\Service\LoggerService();
+        $service = new \App\Service\StarCitizenService();
+        $result = $service->refreshBranding();
+
+        $logger->info('ADMIN', 'Refreshed branding from Star Citizen', [
+            'success' => $result['success'],
+            'org_name' => $result['org_name'],
+            'message' => $result['message'],
+        ]);
+
+        if ($result['success']) {
+            if ($result['org_name'] !== '') {
+                $this->addFlash('success', trans('theme.branding_refreshed', ['name' => $result['org_name']]));
+            } else {
+                $this->addFlash('success', trans('theme.branding_refreshed_no_name'));
+            }
+        } else {
+            $this->addFlash('danger', trans('theme.branding_refresh_failed', ['error' => $result['message']]));
+        }
+
+        $this->redirect('/admin/theme');
+    }
     public function rolesConfig()
     {
         // HTMX Handling

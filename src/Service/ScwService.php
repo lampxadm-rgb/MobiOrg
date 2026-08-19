@@ -74,14 +74,19 @@ class ScwService
 
         // Context-specific amenity filtering via JSONB containment
         if ($context === 'event') {
-            // Locations with hangars or landing pads (for ship spawn assignment)
+            // Locations with hangars or landing pads (for ship spawn assignment).
+            // Amenity names verified against SCW API detail pages:
+            //   Hangar L, Hangar XL, Landing Pad L, Landing Pad M, Landing Pad S,
+            //   Landing Pad XL, Docking.
+            // NOTE: "Hangar M" and "Hangar S" do NOT exist in the SCW API — no
+            // location has them. "Landing Pad XL" exists (e.g. Levski) and was
+            // previously missing from this filter.
             $sql .= " AND (amenities @> '\"Hangar L\"'::jsonb
                       OR amenities @> '\"Hangar XL\"'::jsonb
-                      OR amenities @> '\"Hangar M\"'::jsonb
-                      OR amenities @> '\"Hangar S\"'::jsonb
                       OR amenities @> '\"Landing Pad L\"'::jsonb
                       OR amenities @> '\"Landing Pad M\"'::jsonb
                       OR amenities @> '\"Landing Pad S\"'::jsonb
+                      OR amenities @> '\"Landing Pad XL\"'::jsonb
                       OR amenities @> '\"Docking\"'::jsonb)";
         } elseif ($context === 'asset') {
             // Locations with commodity trading terminals (for asset storage)

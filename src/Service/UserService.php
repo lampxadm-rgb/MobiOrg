@@ -116,7 +116,7 @@ class UserService
             // Update
             $stmt = $this->db->prepare("
                 UPDATE users 
-                SET username = ?, password = ?, discord_name = ?, display_name = ?, discord_nick = ?, discord_roles = ?, locked = ?, last_date = NOW() 
+                SET username = ?, password = ?, discord_name = ?, display_name = ?, discord_nick = ?, discord_roles = ?, locked = ?, sc_handle = ?, last_date = NOW() 
                 WHERE id = ?
             ");
             return $stmt->execute([
@@ -127,6 +127,7 @@ class UserService
                 $user->discord_nick,
                 $user->discord_roles,
                 $user->locked ? 1 : 0, 
+                $user->sc_handle,
                 $user->id
             ]);
         } else {
@@ -172,6 +173,26 @@ class UserService
         return false;
     }
 
+    /**
+     * Update only the Star Citizen handle for a user.
+     * Pass null to clear the handle.
+     */
+    public function updateScHandle(int $userId, ?string $handle): bool
+    {
+        // Validate: alphanumeric + underscore, max 64 chars (SC handle format)
+        if ($handle !== null) {
+            $handle = trim($handle);
+            if ($handle === '') {
+                $handle = null;
+            } elseif (!preg_match('/^[a-zA-Z0-9_]{1,64}$/', $handle)) {
+                return false;
+            }
+        }
+
+        $stmt = $this->db->prepare("UPDATE users SET sc_handle = ? WHERE id = ?");
+        return $stmt->execute([$handle, $userId]);
+    }
+
     private function hydrate(array $data): User
     {
         $user = new User();
@@ -185,6 +206,7 @@ class UserService
         $user->discord_roles = $data['discord_roles'] ?? '[]';
         $user->locked = (bool)$data['locked'];
         $user->theme_mode = $data['theme_mode'] ?? 'auto';
+        $user->sc_handle = $data['sc_handle'] ?? null;
         $user->init_date = $data['init_date'];
         $user->last_date = $data['last_date'];
         return $user;

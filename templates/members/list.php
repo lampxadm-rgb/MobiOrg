@@ -20,11 +20,23 @@
             <?= trans('members.no_members') ?>
         </div>
     <?php else: ?>
+        <?php if ($isAdmin): ?>
+        <div class="d-flex justify-content-end mb-3">
+            <form action="/members/sync-roster" method="POST">
+                <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                <button type="submit" class="btn btn-sm btn-outline-primary">
+                    <i class="bi bi-arrow-repeat"></i>
+                    <?= trans('members.sync_roster') ?>
+                </button>
+            </form>
+        </div>
+        <?php endif; ?>
         <div class="table-responsive">
             <table class="table table-hover align-middle">
                 <thead>
                     <tr>
                         <th scope="col"><?= trans('members.username') ?></th>
+                        <th scope="col"><?= trans('members.sc_handle') ?></th>
                         <th scope="col"><?= trans('members.discord_name') ?></th>
                         <th scope="col"><?= trans('members.display_name') ?></th>
                         <th scope="col"><?= trans('members.nick') ?></th>
@@ -47,12 +59,25 @@
                         ?>
                         <tr>
                             <td>
-                                <strong><?= htmlspecialchars($user->username) ?></strong>
+                                <?php if ($isAdmin): ?>
+                                    <a href="/profile?user_id=<?= $user->id ?>" class="text-decoration-none fw-bold">
+                                        <?= htmlspecialchars($user->username) ?>
+                                    </a>
+                                <?php else: ?>
+                                    <strong><?= htmlspecialchars($user->username) ?></strong>
+                                <?php endif; ?>
                                 <?php if ($row['is_owner']): ?>
                                     <span class="badge text-bg-warning ms-1"><?= trans('members.is_owner') ?></span>
                                 <?php endif; ?>
                                 <?php if (!$row['in_discord']): ?>
                                     <span class="badge text-bg-secondary ms-1"><?= trans('members.not_in_discord') ?></span>
+                                <?php endif; ?>
+                            </td>
+                            <td>
+                                <?php if (!empty($user->sc_handle)): ?>
+                                    <?= htmlspecialchars($user->sc_handle) ?>
+                                <?php else: ?>
+                                    <span class="text-muted">—</span>
                                 <?php endif; ?>
                             </td>
                             <td><?= htmlspecialchars($row['discord_name'] ?? '') ?></td>
@@ -123,6 +148,7 @@
                                     <span class="badge text-bg-warning ms-1"><?= trans('members.is_owner') ?></span>
                                 <?php endif; ?>
                             </td>
+                            <td><span class="text-muted">—</span></td>
                             <td><?= htmlspecialchars($row['discord_name'] ?? '') ?></td>
                             <td><?= htmlspecialchars($row['discord_display_name'] ?? '') ?></td>
                             <td><?= htmlspecialchars($row['discord_nick'] ?? '') ?></td>

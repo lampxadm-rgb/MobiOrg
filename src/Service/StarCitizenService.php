@@ -58,4 +58,42 @@ class StarCitizenService
             return false;
         }
     }
+
+    /**
+     * Fetch the full org member roster from the Star Citizen API.
+     *
+     * Endpoint: GET {apiId}/v1/live/organization_members/{orgSid}
+     * Response: {"success": 1, "data": [{display, handle, image, rank, roles: [...], stars}, ...]}
+     *
+     * @return array|null Array of member objects, or null on failure.
+     */
+    public function fetchOrganizationMembers(): ?array
+    {
+        $orgSid = $_ENV['ORG_SLUG'] ?? '';
+        $apiId  = $_ENV['STAR_CITIZEN_API_ID'] ?? '';
+
+        if (!$orgSid || !$apiId) {
+            return null;
+        }
+
+        try {
+            $response = $this->client->get("{$apiId}/v1/live/organization_members/{$orgSid}");
+            $body = (string) $response->getBody();
+            $decoded = json_decode($body, true);
+
+            if (!isset($decoded['success']) || $decoded['success'] != 1) {
+                return null;
+            }
+
+            $members = $decoded['data'] ?? null;
+            if (!is_array($members)) {
+                return null;
+            }
+
+            return $members;
+        } catch (\Exception $e) {
+            error_log("StarCitizen API Error (organization_members): " . $e->getMessage());
+            return null;
+        }
+    }
 }

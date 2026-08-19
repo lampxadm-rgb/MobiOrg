@@ -19,7 +19,7 @@
         <?php endif; ?>
     </div>
     <div class="card-footer text-center">
-        <a href="/profile/credits" class="btn btn-sm btn-outline-primary">
+        <a href="/profile/credits<?= !empty($viewUserId) ? '?user_id=' . (int)$viewUserId : '' ?>" class="btn btn-sm btn-outline-primary">
             <i class="bi bi-clock-history me-1"></i> <?= trans('credits.view_history') ?>
         </a>
     </div>

@@ -17,6 +17,7 @@ class User
     public string $discord_roles = '[]';  // Stringa JSON o CSV come da DB vecchio
     public bool $locked = false;
     public string $theme_mode = 'auto';   // User theme preference
+    public ?string $sc_handle = null;      // Star Citizen in-game handle
     public ?string $init_date = null;
     public ?string $last_date = null;
 

@@ -70,6 +70,8 @@ $postOnlyRoutes = [
     '/events/assignments/remove',
     // Profile
     '/profile/theme',
+    '/profile/sc-handle',
+    '/profile/sc-handle/refresh',
     // Vehicles
     '/vehicles/add',
     '/vehicles/delete',
@@ -91,6 +93,8 @@ $postOnlyRoutes = [
     '/api/notifications/subscribe',
     '/api/notifications/mark-read',
     '/api/notifications/mark-all-read',
+    // Members (admin state-changing)
+    '/members/sync-roster',
 ];
 
 // Rotte POST-only dinamiche (regex => true). Controllate con preg_match.
@@ -267,6 +271,7 @@ $routes = [
     'GET /api/notifications'              => [\App\Controller\Api\NotificationController::class, 'getLatest'],
     'POST /api/notifications/mark-read'   => [\App\Controller\Api\NotificationController::class, 'markRead'],
     'POST /api/notifications/mark-all-read' => [\App\Controller\Api\NotificationController::class, 'markAllRead'],
+    'GET /api/sc/check-handle'             => [\App\Controller\Api\StarCitizenController::class, 'checkHandle'],
 
     // --- API: CHANNELS ---
     'GET /api/channels' => [\App\Controller\Api\EventApiController::class, 'getDiscordChannels'],
@@ -301,6 +306,8 @@ $routes = [
     // --- PROFILE ---
     'GET /profile'             => [\App\Controller\ProfileController::class, 'index'],
     'POST /profile/theme'      => [\App\Controller\ProfileController::class, 'updateTheme'],
+    'POST /profile/sc-handle'         => [\App\Controller\ProfileController::class, 'updateScHandle'],
+    'POST /profile/sc-handle/refresh' => [\App\Controller\ProfileController::class, 'refreshScHandle'],
     'GET /profile/credits'     => [\App\Controller\ProfileController::class, 'credits'],
     'GET /profile/credits-widget' => [\App\Controller\ProfileController::class, 'creditsWidget'],
     'GET /profile/notifications'  => [\App\Controller\ProfileController::class, 'notifications'],
@@ -383,8 +390,9 @@ $routes = [
     'POST /admin/loadouts/save'  => [\App\Controller\AdminLoadoutFpsController::class, 'save'],
 
     // --- MEMBERS ---
-    'GET /members'      => [\App\Controller\UserController::class, 'index'],
-    'GET /members/list' => [\App\Controller\UserController::class, 'renderList'],
+    'GET /members'           => [\App\Controller\UserController::class, 'index'],
+    'GET /members/list'      => [\App\Controller\UserController::class, 'renderList'],
+    'POST /members/sync-roster' => [\App\Controller\UserController::class, 'syncRoster'],
 ];
 
 // Dynamic routes (regex-based): pattern => [Controller::class, 'method', paramMapClosure]

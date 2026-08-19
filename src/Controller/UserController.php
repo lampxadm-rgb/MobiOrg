@@ -8,7 +8,9 @@ use App\Core\Controller;
 use App\Service\AuthService;
 use App\Service\CreditService;
 use App\Service\DiscordService;
+use App\Service\ScMembersSyncService;
 use App\Service\UserService;
+use App\Enum\SystemRole;
 
 /**
  * Controller for the Organization Members page.
@@ -20,6 +22,7 @@ class UserController extends Controller
     private UserService $userService;
     private DiscordService $discordService;
     private CreditService $creditService;
+    private ScMembersSyncService $scMembersSyncService;
 
     public function __construct()
     {
@@ -27,6 +30,7 @@ class UserController extends Controller
         $this->userService = new UserService();
         $this->discordService = new DiscordService();
         $this->creditService = new CreditService();
+        $this->scMembersSyncService = new ScMembersSyncService();
 
         if (!$this->auth->isAuthenticated()) {
             $this->redirect('/login');
@@ -143,14 +147,36 @@ class UserController extends Controller
         }
 
         // Check if current user is admin (for adjust link)
-        $isAdmin = function_exists('user_can') && user_can(\App\Enum\SystemRole::ADMIN);
+        $isAdmin = function_exists('user_can') && user_can(SystemRole::ADMIN);
 
         $this->renderPartial('members/list', [
-            'registeredRows' => $registeredRows,
+            'registeredRows'   => $registeredRows,
             'unregisteredRows' => $unregisteredRows,
-            'botReachable' => $botReachable,
-            'creditBalances' => $creditBalances,
-            'isAdmin' => $isAdmin,
+            'botReachable'     => $botReachable,
+            'creditBalances'   => $creditBalances,
+            'isAdmin'          => $isAdmin,
         ]);
+    }
+
+    /**
+     * POST /members/sync-roster — Admin-only: sync the full org roster from the SC API.
+     * Triggers ScMembersSyncService::syncAll() and re-links all users.
+     */
+    public function syncRoster(): void
+    {
+        if (!function_exists('user_can') || !user_can(SystemRole::ADMIN)) {
+            $this->addFlash('danger', trans('messages.unauthorized'));
+            $this->redirect('/members');
+        }
+
+        $count = $this->scMembersSyncService->syncAll();
+
+        if ($count > 0) {
+            $this->addFlash('success', trans('members.sync_roster_success', ['count' => $count]));
+        } else {
+            $this->addFlash('danger', trans('members.sync_roster_failed'));
+        }
+
+        $this->redirect('/members');
     }
 }

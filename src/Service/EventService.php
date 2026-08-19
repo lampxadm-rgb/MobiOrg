@@ -11,11 +11,61 @@ use PDO;
 
 class EventService
 {
+    /**
+     * Minimum number of minutes the event start_time must be in the future
+     * for a first publish to Discord.  Discord's scheduled-event API rejects
+     * start times that are in the past or too close to "now"; 10 minutes is a
+     * safe buffer that accounts for bot processing + network latency.
+     */
+    public const PUBLISH_MIN_FUTURE_MINUTES = 10;
+
     private PDO $db;
 
     public function __construct()
     {
         $this->db = Database::getInstance()->getConnection();
+    }
+
+    /**
+     * Validate that an event's start_time is far enough in the future for
+     * Discord to accept a new scheduled-event creation.
+     *
+     * Throws an Exception with a user-facing, i18n-translated message when:
+     *   - start_time is in the past (or exactly now)
+     *   - start_time is fewer than PUBLISH_MIN_FUTURE_MINUTES minutes ahead
+     *
+     * This check is intended for FIRST publish only — re-syncing an
+     * already-published event (which may be in-progress or just ended) is
+     * always permitted because Discord allows editing existing events.
+     *
+     * @param array $event  Event row (must contain 'start_time')
+     * @throws \Exception  When the start_time is past or too close to now.
+     */
+    public function validatePublishTime(array $event): void
+    {
+        if (empty($event['start_time'])) {
+            throw new \Exception(trans('events.messages.publish_no_start_time'));
+        }
+
+        $startTs = strtotime($event['start_time']);
+        if ($startTs === false) {
+            throw new \Exception(trans('events.messages.publish_invalid_start_time'));
+        }
+
+        $now = time();
+        $minFuture = $now + (self::PUBLISH_MIN_FUTURE_MINUTES * 60);
+
+        if ($startTs <= $now) {
+            throw new \Exception(trans('events.messages.publish_start_in_past', [
+                'minutes' => self::PUBLISH_MIN_FUTURE_MINUTES,
+            ]));
+        }
+
+        if ($startTs < $minFuture) {
+            throw new \Exception(trans('events.messages.publish_start_too_close', [
+                'minutes' => self::PUBLISH_MIN_FUTURE_MINUTES,
+            ]));
+        }
     }
 
     /**

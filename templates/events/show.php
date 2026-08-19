@@ -6,19 +6,28 @@
         <div class="col-6 text-end">
             <?php if (isset($canManageEvent) && $canManageEvent): ?>
                 <div class="btn-group me-2">
-                    <a href="/events/squads?id=<?= $event['id'] ?>" class="btn btn-outline-info" title="<?= trans('events.show.manage_squads_title') ?>">
-                        <i class="bi bi-shield"></i>
-                    </a>
-                    <a href="/events/assignments?id=<?= $event['id'] ?>" class="btn btn-outline-info" title="<?= trans('events.show.manage_assignments_title') ?>">
-                        <i class="bi bi-car-front"></i>
-                    </a>
+                    <?php if (!empty($eventEnded)): ?>
+                        <span class="btn btn-outline-info disabled" title="<?= trans('events.show.manage_squads_title') ?>" aria-disabled="true">
+                            <i class="bi bi-shield"></i>
+                        </span>
+                        <span class="btn btn-outline-info disabled" title="<?= trans('events.show.manage_assignments_title') ?>" aria-disabled="true">
+                            <i class="bi bi-car-front"></i>
+                        </span>
+                    <?php else: ?>
+                        <a href="/events/squads?id=<?= $event['id'] ?>" class="btn btn-outline-info" title="<?= trans('events.show.manage_squads_title') ?>">
+                            <i class="bi bi-shield"></i>
+                        </a>
+                        <a href="/events/assignments?id=<?= $event['id'] ?>" class="btn btn-outline-info" title="<?= trans('events.show.manage_assignments_title') ?>">
+                            <i class="bi bi-car-front"></i>
+                        </a>
+                    <?php endif; ?>
                     <?php if (empty($event['discord_event_id'])): ?>
-                        <?php if (isset($canEditEvent) && $canEditEvent): ?>
+                        <?php if (isset($canEditEvent) && $canEditEvent && empty($eventEnded)): ?>
                             <button class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#publishEventModal" title="<?= trans('events.show.publish_discord_title') ?>">
                                 <i class="bi bi-discord"></i> Pubblica
                             </button>
                         <?php endif; ?>
-                    <?php elseif (!empty($hasUnsyncedChanges)): ?>
+                    <?php elseif (!empty($hasUnsyncedChanges) && empty($eventEnded)): ?>
                         <button class="btn btn-warning" data-bs-toggle="modal" data-bs-target="#publishEventModal" title="<?= trans('events.show.sync_discord_title') ?>">
                             <i class="bi bi-arrow-repeat"></i> Aggiorna
                         </button>
@@ -28,9 +37,15 @@
                         </span>
                     <?php endif; ?>
                     <?php if (isset($canEditEvent) && $canEditEvent): ?>
-                        <a href="/events/edit?id=<?= $event['id'] ?>" class="btn btn-outline-secondary" title="<?= trans('events.show.edit_title') ?>">
-                            <i class="bi bi-pencil"></i>
-                        </a>
+                        <?php if (empty($eventEnded)): ?>
+                            <a href="/events/edit?id=<?= $event['id'] ?>" class="btn btn-outline-secondary" title="<?= trans('events.show.edit_title') ?>">
+                                <i class="bi bi-pencil"></i>
+                            </a>
+                        <?php else: ?>
+                            <span class="btn btn-outline-secondary disabled" title="<?= trans('events.show.edit_title') ?>" aria-disabled="true">
+                                <i class="bi bi-pencil"></i>
+                            </span>
+                        <?php endif; ?>
                         <button type="button" class="btn btn-outline-danger" data-bs-toggle="modal" data-bs-target="#deleteEventModal" title="<?= trans('events.show.remove_event_title') ?>">
                             <i class="bi bi-trash"></i>
                         </button>

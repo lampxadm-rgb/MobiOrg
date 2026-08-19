@@ -249,6 +249,7 @@ class EventController extends Controller
             'discoveryOrgs' => $discoveryOrgs,
             'starcommsLaunchers' => $starcommsLaunchers,
             'eventId' => $eventId,
+            'eventEnded' => $eventEnded,
         ]);
     }
 
@@ -523,6 +524,14 @@ class EventController extends Controller
             try {
                 // Determine if this is the first publication (not a re-sync/update)
                 $isFirstPublish = empty($event['discord_event_id']);
+
+                // Pre-publish validation: Discord rejects scheduled events whose
+                // start time is in the past or too close to "now".  Only checked
+                // on first publish — re-syncing an already-published event (which
+                // may be in-progress) remains permitted.
+                if ($isFirstPublish) {
+                    $this->eventService->validatePublishTime($event);
+                }
 
                 $this->eventService->publishEventToDiscord($id);
                 $this->addFlash('success', trans('events.messages.published_success'));

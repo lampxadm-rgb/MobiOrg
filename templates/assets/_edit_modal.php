@@ -26,17 +26,43 @@ $step = ($asset->asset_type === \App\Enum\AssetType::ITEM) ? '1' : '0.001';
                         <input type="number" class="form-control" name="quantity" min="0" step="<?= $step ?>" value="<?= $asset->quantity ?>" required>
                     </div>
 
+                    <?php
+                    // Pre-select the asset's current location
+                    $currentLocLabel = '';
+                    $currentLocVal = '';
+                    if ($asset->location_type && $asset->location_id) {
+                        $currentLocVal = $asset->location_type . '-' . $asset->location_id;
+                        foreach ($locations as $loc) {
+                            if ($asset->location_type === $loc['type'] && (int)$asset->location_id === (int)$loc['id']) {
+                                $currentLocLabel = \App\Service\ScwService::formatLocationLabel($loc['name'], $loc['parent_name'] ?? '');
+                                break;
+                            }
+                        }
+                    }
+                    ?>
                     <div class="mb-3">
                         <label class="form-label fw-bold"><?= trans('assets.location') ?></label>
-                        <select class="form-select" name="location">
-                            <option value=""><?= trans('assets.no_location_option') ?></option>
-                            <?php foreach ($locations as $loc): ?>
-                                <?php $locVal = $loc['type'] . '-' . $loc['id']; ?>
-                                <option value="<?= htmlspecialchars($locVal) ?>" <?= ($asset->location_type === $loc['type'] && (int)$asset->location_id === (int)$loc['id']) ? 'selected' : '' ?>>
-                                    [<?= htmlspecialchars($loc['group_label'] ?? ucfirst($loc['type'])) ?>] <?= htmlspecialchars($loc['name']) ?>
-                                </option>
-                            <?php endforeach; ?>
-                        </select>
+                        <div class="position-relative autocomplete-wrap">
+                            <input type="text" class="form-control autocomplete-input" id="edit_location_search_input"
+                                   placeholder="<?= trans('assets.search_location') ?>" autocomplete="off"
+                                   value="<?= htmlspecialchars($currentLocLabel) ?>"
+                                   data-dropdown="#edit_locations_dropdown" data-hidden="#edit_locationSelect">
+                            <input type="hidden" name="location" id="edit_locationSelect" value="<?= htmlspecialchars($currentLocVal) ?>">
+                            <button type="button" class="btn btn-link btn-sm position-absolute end-0 top-0 p-1 text-muted" id="edit_location_clear" title="<?= trans('assets.no_location_option') ?>" style="z-index:5;">
+                                <i class="bi bi-x-circle"></i>
+                            </button>
+                            <div class="dropdown-menu autocomplete-dropdown" id="edit_locations_dropdown"
+                                 style="max-height: 250px; overflow-y: auto;">
+                                <?php foreach ($locations as $loc): ?>
+                                    <?php $locLabel = \App\Service\ScwService::formatLocationLabel($loc['name'], $loc['parent_name'] ?? ''); ?>
+                                    <a href="#" class="dropdown-item autocomplete-option py-1"
+                                       data-id="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>"
+                                       data-name="<?= htmlspecialchars($locLabel) ?>">
+                                        <?= htmlspecialchars($locLabel) ?>
+                                    </a>
+                                <?php endforeach; ?>
+                            </div>
+                        </div>
                     </div>
                 </div>
                 <div class="modal-footer">
@@ -50,3 +76,96 @@ $step = ($asset->asset_type === \App\Enum\AssetType::ITEM) ? '1' : '0.001';
         </div>
     </div>
 </div>
+
+<script>
+// Custom autocomplete for location search in edit asset modal
+(function() {
+    var input = document.getElementById('edit_location_search_input');
+    if (!input) return;
+    var ddSelector = input.getAttribute('data-dropdown');
+    var hiddenSelector = input.getAttribute('data-hidden');
+    var dropdown = document.querySelector(ddSelector);
+    var hiddenInput = document.querySelector(hiddenSelector);
+    var options = dropdown.querySelectorAll('.autocomplete-option');
+    var justSelected = false;
+
+    function filterAndShow() {
+        if (justSelected) { justSelected = false; return; }
+        var val = (input.value || '').toLowerCase().trim();
+        options.forEach(function(opt) {
+            var name = (opt.getAttribute('data-name') || '').toLowerCase();
+            opt.style.display = name.indexOf(val) !== -1 ? '' : 'none';
+        });
+        // Use position: fixed to escape overflow containers (e.g. .modal-body)
+        var rect = input.getBoundingClientRect();
+        dropdown.style.position = 'fixed';
+        dropdown.style.top = rect.bottom + 'px';
+        dropdown.style.left = rect.left + 'px';
+        dropdown.style.width = rect.width + 'px';
+        dropdown.style.zIndex = '1060';
+        dropdown.classList.add('show');
+    }
+    function hideDropdown() { dropdown.classList.remove('show'); }
+
+    // Hide on scroll/resize (position: fixed doesn't follow the input)
+    function hideOnScroll(e) {
+        if (dropdown.contains(e.target)) return;
+        hideDropdown();
+    }
+    window.addEventListener('scroll', hideOnScroll, true);
+    window.addEventListener('resize', hideDropdown);
+
+    input.addEventListener('focus', filterAndShow);
+    input.addEventListener('click', filterAndShow);
+    input.addEventListener('input', filterAndShow);
+    input.addEventListener('input', function() {
+        var currentText = input.value.trim();
+        var matched = false;
+        options.forEach(function(opt) {
+            if (opt.getAttribute('data-name') === currentText) { matched = true; }
+        });
+        if (!matched) { hiddenInput.value = ''; }
+    });
+
+    options.forEach(function(opt) {
+        opt.addEventListener('click', function(e) {
+            e.preventDefault();
+            input.value = opt.getAttribute('data-name');
+            hiddenInput.value = opt.getAttribute('data-id');
+            justSelected = true;
+            hideDropdown();
+            input.focus();
+        });
+    });
+
+    document.addEventListener('click', function(e) {
+        if (!input.contains(e.target) && !dropdown.contains(e.target)) hideDropdown();
+    });
+
+    input.addEventListener('keydown', function(e) {
+        if (e.key === 'Escape') { hideDropdown(); }
+        else if (e.key === 'Enter') {
+            var firstVisible = null;
+            options.forEach(function(opt) {
+                if (opt.style.display !== 'none' && !firstVisible) firstVisible = opt;
+            });
+            if (firstVisible && dropdown.classList.contains('show')) {
+                e.preventDefault();
+                firstVisible.click();
+            }
+        }
+    });
+
+    // Clear button — empties both visible input and hidden value
+    var clearBtn = document.getElementById('edit_location_clear');
+    if (clearBtn) {
+        clearBtn.addEventListener('click', function(e) {
+            e.preventDefault();
+            input.value = '';
+            hiddenInput.value = '';
+            filterAndShow();
+            input.focus();
+        });
+    }
+})();
+</script>

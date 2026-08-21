@@ -72,7 +72,8 @@
                             <p class="card-text small mt-3">
                                 <i class="bi bi-calendar text-muted"></i> <?= htmlspecialchars(date('d/m/Y H:i', strtotime($event['start_time']))) ?><br>
                                 <?php if ($event['location_name']): ?>
-                                    <i class="bi bi-geo-alt text-muted"></i> <?= htmlspecialchars($event['location_name']) ?>
+                                    <?php $locLabel = \App\Service\ScwService::formatLocationLabel($event['location_name'], $event['location_parent'] ?? ''); ?>
+                                    <i class="bi bi-geo-alt text-muted"></i> <?= htmlspecialchars($locLabel) ?>
                                 <?php endif; ?>
                             </p>
                             

@@ -27,7 +27,7 @@
                                    data-dropdown="#assets_dropdown" data-hidden="#finalReferenceId">
                             <input type="hidden" name="reference_id" id="finalReferenceId" value="">
                             <input type="hidden" name="asset_type" id="hiddenAssetType" value="">
-                            <div class="dropdown-menu autocomplete-dropdown w-100" id="assets_dropdown"
+                            <div class="dropdown-menu autocomplete-dropdown" id="assets_dropdown"
                                  style="max-height: 250px; overflow-y: auto;">
                                 <?php foreach ($items as $item): ?>
                                     <a href="#" class="dropdown-item autocomplete-option py-1"
@@ -69,13 +69,14 @@
                                    placeholder="Cerca location..." autocomplete="off" required
                                    data-dropdown="#locations_dropdown" data-hidden="#locationSelect">
                             <input type="hidden" name="location" id="locationSelect">
-                            <div class="dropdown-menu autocomplete-dropdown w-100" id="locations_dropdown"
+                            <div class="dropdown-menu autocomplete-dropdown" id="locations_dropdown"
                                  style="max-height: 250px; overflow-y: auto;">
                                 <?php foreach ($locations as $loc): ?>
+                                    <?php $locLabel = \App\Service\ScwService::formatLocationLabel($loc['name'], $loc['parent_name'] ?? ''); ?>
                                     <a href="#" class="dropdown-item autocomplete-option py-1"
                                        data-id="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>"
-                                       data-name="<?= htmlspecialchars('['.$loc['group_label'].'] ' . $loc['name']) ?>">
-                                        <?= htmlspecialchars('['.$loc['group_label'].'] ' . $loc['name']) ?>
+                                       data-name="<?= htmlspecialchars($locLabel) ?>">
+                                        <?= htmlspecialchars($locLabel) ?>
                                     </a>
                                 <?php endforeach; ?>
                             </div>
@@ -124,12 +125,27 @@
                 opt.style.display = 'none';
             }
         });
+        // Use position: fixed to escape overflow containers (e.g. .modal-body)
+        var rect = input.getBoundingClientRect();
+        dropdown.style.position = 'fixed';
+        dropdown.style.top = rect.bottom + 'px';
+        dropdown.style.left = rect.left + 'px';
+        dropdown.style.width = rect.width + 'px';
+        dropdown.style.zIndex = '1060';
         dropdown.classList.add('show');
     }
 
     function hideDropdown() {
         dropdown.classList.remove('show');
     }
+
+    // Hide on scroll/resize (position: fixed doesn't follow the input)
+    function hideOnScroll(e) {
+        if (dropdown.contains(e.target)) return;
+        hideDropdown();
+    }
+    window.addEventListener('scroll', hideOnScroll, true);
+    window.addEventListener('resize', hideDropdown);
 
     function handleAssetType(type) {
         if (type === 'ITEM') {
@@ -214,12 +230,27 @@
                 opt.style.display = 'none';
             }
         });
+        // Use position: fixed to escape overflow containers (e.g. .modal-body)
+        var rect = input.getBoundingClientRect();
+        dropdown.style.position = 'fixed';
+        dropdown.style.top = rect.bottom + 'px';
+        dropdown.style.left = rect.left + 'px';
+        dropdown.style.width = rect.width + 'px';
+        dropdown.style.zIndex = '1060';
         dropdown.classList.add('show');
     }
 
     function hideDropdown() {
         dropdown.classList.remove('show');
     }
+
+    // Hide on scroll/resize (position: fixed doesn't follow the input)
+    function hideOnScroll(e) {
+        if (dropdown.contains(e.target)) return;
+        hideDropdown();
+    }
+    window.addEventListener('scroll', hideOnScroll, true);
+    window.addEventListener('resize', hideDropdown);
 
     input.addEventListener('focus', filterAndShow);
     input.addEventListener('click', filterAndShow);

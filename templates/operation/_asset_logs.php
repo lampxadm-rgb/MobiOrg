@@ -180,8 +180,13 @@ if ($firstTransferLog?->asset_id) {
 }
 if ($sourceAsset && $sourceAsset->location_type && $sourceAsset->location_id) {
     $sourceAssetLocationValue = $sourceAsset->location_type . '-' . $sourceAsset->location_id;
-    $sourceAssetLocationName = (new \App\Service\ScwService())->getLocationName($sourceAsset->location_type, $sourceAsset->location_id);
+    $sourceAssetLocationName = (new \App\Service\ScwService())->getLocationLabel($sourceAsset->location_type, $sourceAsset->location_id);
 }
+
+// Hoist locations query — used by up to 4 confirm/accept forms below.
+// Avoids repeated DB calls (one per form) since the partial can render
+// multiple pending operations on the same page.
+$assetLocations = (new \App\Service\ScwService())->getLocations('asset');
 
 $showActionsCol = ($isPendingOp && $canManageAsset) || $isAdmin;
 
@@ -424,19 +429,29 @@ $statusColors = [
                                         <input type="hidden" name="action" value="asset_confirm_transfer">
                                         <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
                                         <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
-                                        <select name="location" class="form-select form-select-sm" style="width:auto;">
-                                            <?php if ($sourceAssetLocationValue): ?>
-                                            <option value=""><?= trans('assets.same_as_source') ?> (<?= htmlspecialchars($sourceAssetLocationName ?? '') ?>)</option>
-                                            <?php else: ?>
-                                            <option value=""><?= trans('assets.select_location') ?>…</option>
-                                            <?php endif; ?>
-                                            <?php foreach ((new \App\Service\ScwService())->getLocations('asset') as $loc): ?>
-                                                <option value="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>" <?= ($sourceAssetLocationValue === $loc['type'] . '-' . $loc['id']) ? 'selected' : '' ?>>
-                                                    [<?= htmlspecialchars($loc['group_label'] ?? ucfirst($loc['type'])) ?>]
-                                                    <?= htmlspecialchars($loc['name']) ?>
-                                                </option>
-                                            <?php endforeach; ?>
-                                        </select>
+                                        <div class="position-relative autocomplete-wrap" style="min-width: 180px;">
+                                            <input type="text" class="form-control form-control-sm autocomplete-input loc-autocomplete-input" id="loc_search_ct_<?= (int)$operation->id ?>"
+                                                   placeholder="<?= trans('assets.search_location') ?>" autocomplete="off"
+                                                   value="<?= $sourceAssetLocationValue ? htmlspecialchars(trans('assets.same_as_source') . ' (' . ($sourceAssetLocationName ?? '') . ')') : '' ?>"
+                                                   data-dropdown="#loc_dropdown_ct_<?= (int)$operation->id ?>" data-hidden="#loc_hidden_ct_<?= (int)$operation->id ?>">
+                                            <input type="hidden" name="location" id="loc_hidden_ct_<?= (int)$operation->id ?>" value="">
+                                            <div class="dropdown-menu autocomplete-dropdown" id="loc_dropdown_ct_<?= (int)$operation->id ?>"
+                                                 style="max-height: 250px; overflow-y: auto;">
+                                                <a href="#" class="dropdown-item autocomplete-option py-1"
+                                                   data-id=""
+                                                   data-name="<?= htmlspecialchars(trans('assets.same_as_source') . ' (' . ($sourceAssetLocationName ?? '') . ')') ?>">
+                                                    <?= htmlspecialchars(trans('assets.same_as_source') . ' (' . ($sourceAssetLocationName ?? '') . ')') ?>
+                                                </a>
+                                                <?php foreach ($assetLocations as $loc): ?>
+                                                    <?php $locLabel = \App\Service\ScwService::formatLocationLabel($loc['name'], $loc['parent_name'] ?? ''); ?>
+                                                    <a href="#" class="dropdown-item autocomplete-option py-1"
+                                                       data-id="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>"
+                                                       data-name="<?= htmlspecialchars($locLabel) ?>">
+                                                        <?= htmlspecialchars($locLabel) ?>
+                                                    </a>
+                                                <?php endforeach; ?>
+                                            </div>
+                                        </div>
                                         <button type="submit" class="btn btn-sm btn-success">
                                             <span class="spinner-grow spinner-grow-sm me-1 d-none" aria-hidden="true"></span>
                                             <i class="bi bi-check2-all me-1"></i><?= trans('assets.confirm_receipt') ?>
@@ -451,9 +466,13 @@ $statusColors = [
                                 // ─────────────────────────────────────────────────────────
                                 elseif ($workflowType === AssetRequestType::TRANSFER_OFFER->value && $workflowStatus === AssetStatus::PENDING->value
                                     && $logActionVal === AssetAction::TRANSFER_OFFER->value):
-                                    // Sender role: Cancel transfer (only on sender's role page)
-                                    if ($viewContext === 'role' && $hasActiveRole && $activeRoleContext !== null
-                                        && strtolower($activeRoleContext) === strtolower($senderRoleContext)):
+                                    // Sender: Cancel transfer (sender's role page, OR personal page
+                                    // when the transfer originated from a personal hangar)
+                                    $isSenderCancelEligible = ($viewContext === 'role' && $hasActiveRole && $activeRoleContext !== null
+                                        && strtolower($activeRoleContext) === strtolower($senderRoleContext))
+                                        || ($viewContext === 'personal' && $isSender
+                                            && in_array($senderRoleContext, ['', SystemRole::UNIT_ROLE->value], true));
+                                    if ($isSenderCancelEligible):
                             ?>
                                     <form method="post" action="/operation/manage" class="d-inline">
                                         <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
@@ -468,16 +487,43 @@ $statusColors = [
                                     </form>
                             <?php
                                     endif;
-                                    // Target role: Accept / Deny (only on target's role page)
-                                    if ($viewContext === 'role' && $hasActiveRole && $activeRoleContext !== null
-                                        && strtolower($activeRoleContext) === strtolower((string)($firstTransferLog->target_role_context ?? ''))):
+                                    // Target: Accept / Deny (target's role page, OR personal page
+                                    // when the transfer targets a personal hangar)
+                                    $isTargetAcceptEligible = ($viewContext === 'role' && $hasActiveRole && $activeRoleContext !== null
+                                        && strtolower($activeRoleContext) === strtolower((string)($firstTransferLog->target_role_context ?? '')))
+                                        || ($viewContext === 'personal' && $isTarget
+                                            && in_array((string)($firstTransferLog->target_role_context ?? ''), ['', SystemRole::UNIT_ROLE->value], true));
+                                    if ($isTargetAcceptEligible):
                             ?>
-                                    <form method="post" action="/operation/manage" class="d-inline ms-1">
+                                    <form method="post" action="/operation/manage" class="d-inline-flex gap-2 align-items-center flex-wrap ms-1">
                                         <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                                         <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
                                         <input type="hidden" name="action" value="asset_accept_transfer">
                                         <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
                                         <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                                        <div class="position-relative autocomplete-wrap" style="min-width: 180px;">
+                                            <input type="text" class="form-control form-control-sm autocomplete-input loc-autocomplete-input" id="loc_search_at_<?= (int)$operation->id ?>"
+                                                   placeholder="<?= trans('assets.search_location') ?>" autocomplete="off"
+                                                   value="<?= $sourceAssetLocationValue ? htmlspecialchars(trans('assets.same_as_source') . ' (' . ($sourceAssetLocationName ?? '') . ')') : '' ?>"
+                                                   data-dropdown="#loc_dropdown_at_<?= (int)$operation->id ?>" data-hidden="#loc_hidden_at_<?= (int)$operation->id ?>">
+                                            <input type="hidden" name="location" id="loc_hidden_at_<?= (int)$operation->id ?>" value="">
+                                            <div class="dropdown-menu autocomplete-dropdown" id="loc_dropdown_at_<?= (int)$operation->id ?>"
+                                                 style="max-height: 250px; overflow-y: auto;">
+                                                <a href="#" class="dropdown-item autocomplete-option py-1"
+                                                   data-id=""
+                                                   data-name="<?= htmlspecialchars(trans('assets.same_as_source') . ' (' . ($sourceAssetLocationName ?? '') . ')') ?>">
+                                                    <?= htmlspecialchars(trans('assets.same_as_source') . ' (' . ($sourceAssetLocationName ?? '') . ')') ?>
+                                                </a>
+                                                <?php foreach ($assetLocations as $loc): ?>
+                                                    <?php $locLabel = \App\Service\ScwService::formatLocationLabel($loc['name'], $loc['parent_name'] ?? ''); ?>
+                                                    <a href="#" class="dropdown-item autocomplete-option py-1"
+                                                       data-id="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>"
+                                                       data-name="<?= htmlspecialchars($locLabel) ?>">
+                                                        <?= htmlspecialchars($locLabel) ?>
+                                                    </a>
+                                                <?php endforeach; ?>
+                                            </div>
+                                        </div>
                                         <button type="submit" class="btn btn-sm btn-success">
                                             <span class="spinner-grow spinner-grow-sm me-1 d-none" aria-hidden="true"></span>
                                             <i class="bi bi-check-lg me-1"></i><?= trans('assets.accept') ?>
@@ -497,63 +543,6 @@ $statusColors = [
                             <?php
                                     endif;
 
-                                // ─────────────────────────────────────────────────────────
-                                // TRANSFER_OFFER — CLAIMED, TRANSFER_OFFER row → Cancel transfer (sender)
-                                // ─────────────────────────────────────────────────────────
-                                elseif ($workflowType === AssetRequestType::TRANSFER_OFFER->value && $workflowStatus === AssetStatus::CLAIMED->value
-                                    && $logActionVal === AssetAction::TRANSFER_OFFER->value):
-                                    // Sender role: Cancel transfer (only on sender's role page)
-                                    if ($viewContext === 'role' && $hasActiveRole && $activeRoleContext !== null
-                                        && strtolower($activeRoleContext) === strtolower($senderRoleContext)):
-                            ?>
-                                    <form method="post" action="/operation/manage" class="d-inline">
-                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
-                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
-                                        <input type="hidden" name="action" value="asset_cancel_transfer">
-                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
-                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
-                                        <button type="submit" class="btn btn-sm btn-outline-warning"
-                                            data-confirm="<?= trans('assets.confirm_cancel_transfer') ?>" data-confirm-btn-class="btn-warning" data-confirm-btn-text="<?= trans('assets.cancel_transfer') ?>" data-confirm-title="<?= trans('assets.cancel_transfer') ?>">
-                                            <i class="bi bi-x-circle me-1"></i><?= trans('assets.cancel_transfer') ?>
-                                        </button>
-                                    </form>
-                            <?php
-                                    endif;
-
-                                // ─────────────────────────────────────────────────────────
-                                // TRANSFER_OFFER — CLAIMED (APPROVE row) → Confirm Receipt
-                                // ─────────────────────────────────────────────────────────
-                                elseif ($workflowType === AssetRequestType::TRANSFER_OFFER->value && $workflowStatus === AssetStatus::CLAIMED->value
-                                    && $logActionVal === AssetAction::APPROVE->value && $logStatus === AssetStatus::CLAIMED->value
-                                    && (($viewContext === 'role' && $hasActiveRole && $activeRoleContext !== null
-                                        && strtolower($activeRoleContext) === strtolower((string)($firstTransferLog->target_role_context ?? '')))
-                                        || ($viewContext === 'personal' && $isTarget))):
-                            ?>
-                                    <form method="post" action="/operation/manage" class="d-inline-flex gap-2 align-items-center flex-wrap">
-                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
-                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
-                                        <input type="hidden" name="action" value="asset_confirm_transfer">
-                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
-                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
-                                        <select name="location" class="form-select form-select-sm" style="width:auto;">
-                                            <?php if ($sourceAssetLocationValue): ?>
-                                            <option value=""><?= trans('assets.same_as_source') ?> (<?= htmlspecialchars($sourceAssetLocationName ?? '') ?>)</option>
-                                            <?php else: ?>
-                                            <option value=""><?= trans('assets.select_location') ?>…</option>
-                                            <?php endif; ?>
-                                            <?php foreach ((new \App\Service\ScwService())->getLocations('asset') as $loc): ?>
-                                                <option value="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>" <?= ($sourceAssetLocationValue === $loc['type'] . '-' . $loc['id']) ? 'selected' : '' ?>>
-                                                    [<?= htmlspecialchars($loc['group_label'] ?? ucfirst($loc['type'])) ?>]
-                                                    <?= htmlspecialchars($loc['name']) ?>
-                                                </option>
-                                            <?php endforeach; ?>
-                                        </select>
-                                        <button type="submit" class="btn btn-sm btn-success">
-                                            <span class="spinner-grow spinner-grow-sm me-1 d-none" aria-hidden="true"></span>
-                                            <i class="bi bi-check2-all me-1"></i><?= trans('assets.confirm_receipt') ?>
-                                        </button>
-                                    </form>
-                            <?php
                                 // ─────────────────────────────────────────────────────────
                                 // SHARED_REQUEST — PENDING (REQUEST row)
                                 // ─────────────────────────────────────────────────────────
@@ -636,24 +625,34 @@ $statusColors = [
                                         <input type="hidden" name="use_immediately" id="use_immediately_<?= (int)$operation->id ?>" value="0">
 
                                         <div class="form-check form-switch me-2">
-                                            <input class="form-check-input" type="checkbox" role="switch" id="use_immediately_switch_<?= (int)$operation->id ?>" onchange="var locSelect = document.getElementById('location_select_<?= (int)$operation->id ?>'); document.getElementById('use_immediately_<?= (int)$operation->id ?>').value = this.checked ? '1' : '0'; locSelect.closest('.location-group').style.display = this.checked ? 'none' : '';">
+                                            <input class="form-check-input" type="checkbox" role="switch" id="use_immediately_switch_<?= (int)$operation->id ?>" onchange="var locGroup = document.getElementById('loc_group_sr_<?= (int)$operation->id ?>'); document.getElementById('use_immediately_<?= (int)$operation->id ?>').value = this.checked ? '1' : '0'; locGroup.style.display = this.checked ? 'none' : '';">
                                             <label class="form-check-label small" for="use_immediately_switch_<?= (int)$operation->id ?>"><?= trans('assets.use_immediately') ?? 'Use Immediately' ?></label>
                                         </div>
 
-                                        <div class="location-group">
-                                            <select name="location" id="location_select_<?= (int)$operation->id ?>" class="form-select form-select-sm" style="width:auto;">
-                                                <?php if ($sourceAssetLocationValue): ?>
-                                                <option value=""><?= trans('assets.same_as_source') ?> (<?= htmlspecialchars($sourceAssetLocationName ?? '') ?>)</option>
-                                                <?php else: ?>
-                                                <option value=""><?= trans('assets.select_location') ?>…</option>
-                                                <?php endif; ?>
-                                                <?php foreach ((new \App\Service\ScwService())->getLocations('asset') as $loc): ?>
-                                                    <option value="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>" <?= ($sourceAssetLocationValue === $loc['type'] . '-' . $loc['id']) ? 'selected' : '' ?>>
-                                                        [<?= htmlspecialchars($loc['group_label'] ?? ucfirst($loc['type'])) ?>]
-                                                        <?= htmlspecialchars($loc['name']) ?>
-                                                    </option>
-                                                <?php endforeach; ?>
-                                            </select>
+                                        <div class="location-group" id="loc_group_sr_<?= (int)$operation->id ?>">
+                                            <div class="position-relative autocomplete-wrap" style="min-width: 180px;">
+                                                <input type="text" class="form-control form-control-sm autocomplete-input loc-autocomplete-input" id="loc_search_sr_<?= (int)$operation->id ?>"
+                                                       placeholder="<?= trans('assets.search_location') ?>" autocomplete="off"
+                                                       value="<?= $sourceAssetLocationValue ? htmlspecialchars(trans('assets.same_as_source') . ' (' . ($sourceAssetLocationName ?? '') . ')') : '' ?>"
+                                                       data-dropdown="#loc_dropdown_sr_<?= (int)$operation->id ?>" data-hidden="#loc_hidden_sr_<?= (int)$operation->id ?>">
+                                                <input type="hidden" name="location" id="loc_hidden_sr_<?= (int)$operation->id ?>" value="">
+                                                <div class="dropdown-menu autocomplete-dropdown" id="loc_dropdown_sr_<?= (int)$operation->id ?>"
+                                                     style="max-height: 250px; overflow-y: auto;">
+                                                    <a href="#" class="dropdown-item autocomplete-option py-1"
+                                                       data-id=""
+                                                       data-name="<?= htmlspecialchars(trans('assets.same_as_source') . ' (' . ($sourceAssetLocationName ?? '') . ')') ?>">
+                                                        <?= htmlspecialchars(trans('assets.same_as_source') . ' (' . ($sourceAssetLocationName ?? '') . ')') ?>
+                                                    </a>
+                                                    <?php foreach ($assetLocations as $loc): ?>
+                                                        <?php $locLabel = \App\Service\ScwService::formatLocationLabel($loc['name'], $loc['parent_name'] ?? ''); ?>
+                                                        <a href="#" class="dropdown-item autocomplete-option py-1"
+                                                           data-id="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>"
+                                                           data-name="<?= htmlspecialchars($locLabel) ?>">
+                                                            <?= htmlspecialchars($locLabel) ?>
+                                                        </a>
+                                                    <?php endforeach; ?>
+                                                </div>
+                                            </div>
                                         </div>
                                         <button type="submit" class="btn btn-sm btn-success" id="shared-receipt-btn-<?= (int)$operation->id ?>">
                                             <span class="spinner-grow spinner-grow-sm me-1 d-none" aria-hidden="true"></span>
@@ -767,24 +766,34 @@ $statusColors = [
                                         <input type="hidden" name="use_immediately" id="purchase_use_immediately_<?= (int)$operation->id ?>" value="0">
 
                                         <div class="form-check form-switch me-2">
-                                            <input class="form-check-input" type="checkbox" role="switch" id="purchase_use_immediately_switch_<?= (int)$operation->id ?>" onchange="var locSelect = document.getElementById('purchase_location_select_<?= (int)$operation->id ?>'); document.getElementById('purchase_use_immediately_<?= (int)$operation->id ?>').value = this.checked ? '1' : '0'; locSelect.closest('.purchase-location-group').style.display = this.checked ? 'none' : '';">
+                                            <input class="form-check-input" type="checkbox" role="switch" id="purchase_use_immediately_switch_<?= (int)$operation->id ?>" onchange="var locGroup = document.getElementById('loc_group_pr_<?= (int)$operation->id ?>'); document.getElementById('purchase_use_immediately_<?= (int)$operation->id ?>').value = this.checked ? '1' : '0'; locGroup.style.display = this.checked ? 'none' : '';">
                                             <label class="form-check-label small" for="purchase_use_immediately_switch_<?= (int)$operation->id ?>"><?= trans('assets.use_immediately') ?? 'Use Immediately' ?></label>
                                         </div>
 
-                                        <div class="purchase-location-group">
-                                            <select name="location" id="purchase_location_select_<?= (int)$operation->id ?>" class="form-select form-select-sm" style="width:auto;">
-                                                <?php if ($sourceAssetLocationValue): ?>
-                                                <option value=""><?= trans('assets.same_as_source') ?? 'Same as source' ?> (<?= htmlspecialchars($sourceAssetLocationName ?? '') ?>)</option>
-                                                <?php else: ?>
-                                                <option value=""><?= trans('assets.select_location') ?? 'Select location' ?>…</option>
-                                                <?php endif; ?>
-                                                <?php foreach ((new \App\Service\ScwService())->getLocations('asset') as $loc): ?>
-                                                    <option value="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>" <?= ($sourceAssetLocationValue === $loc['type'] . '-' . $loc['id']) ? 'selected' : '' ?>>
-                                                        [<?= htmlspecialchars($loc['group_label'] ?? ucfirst($loc['type'])) ?>]
-                                                        <?= htmlspecialchars($loc['name']) ?>
-                                                    </option>
-                                                <?php endforeach; ?>
-                                            </select>
+                                        <div class="purchase-location-group" id="loc_group_pr_<?= (int)$operation->id ?>">
+                                            <div class="position-relative autocomplete-wrap" style="min-width: 180px;">
+                                                <input type="text" class="form-control form-control-sm autocomplete-input loc-autocomplete-input" id="loc_search_pr_<?= (int)$operation->id ?>"
+                                                       placeholder="<?= trans('assets.search_location') ?>" autocomplete="off"
+                                                       value="<?= $sourceAssetLocationValue ? htmlspecialchars(trans('assets.same_as_source') . ' (' . ($sourceAssetLocationName ?? '') . ')') : '' ?>"
+                                                       data-dropdown="#loc_dropdown_pr_<?= (int)$operation->id ?>" data-hidden="#loc_hidden_pr_<?= (int)$operation->id ?>">
+                                                <input type="hidden" name="location" id="loc_hidden_pr_<?= (int)$operation->id ?>" value="">
+                                                <div class="dropdown-menu autocomplete-dropdown" id="loc_dropdown_pr_<?= (int)$operation->id ?>"
+                                                     style="max-height: 250px; overflow-y: auto;">
+                                                    <a href="#" class="dropdown-item autocomplete-option py-1"
+                                                       data-id=""
+                                                       data-name="<?= htmlspecialchars(trans('assets.same_as_source') . ' (' . ($sourceAssetLocationName ?? '') . ')') ?>">
+                                                        <?= htmlspecialchars(trans('assets.same_as_source') . ' (' . ($sourceAssetLocationName ?? '') . ')') ?>
+                                                    </a>
+                                                    <?php foreach ($assetLocations as $loc): ?>
+                                                        <?php $locLabel = \App\Service\ScwService::formatLocationLabel($loc['name'], $loc['parent_name'] ?? ''); ?>
+                                                        <a href="#" class="dropdown-item autocomplete-option py-1"
+                                                           data-id="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>"
+                                                           data-name="<?= htmlspecialchars($locLabel) ?>">
+                                                            <?= htmlspecialchars($locLabel) ?>
+                                                        </a>
+                                                    <?php endforeach; ?>
+                                                </div>
+                                            </div>
                                         </div>
                                         <button type="submit" class="btn btn-sm btn-success">
                                             <span class="spinner-grow spinner-grow-sm me-1 d-none" aria-hidden="true"></span>
@@ -915,3 +924,86 @@ $statusColors = [
         <?php endif; ?>
     </div>
 </div>
+
+<script>
+// Class-based autocomplete for all location search inputs in this partial.
+// Each input carries data-dropdown and data-hidden attributes pointing to
+// its associated dropdown menu and hidden value field. Multiple instances
+// (one per pending operation / per form type) are wired independently.
+document.querySelectorAll('.loc-autocomplete-input').forEach(function(input) {
+    var ddSelector = input.getAttribute('data-dropdown');
+    var hiddenSelector = input.getAttribute('data-hidden');
+    var dropdown = document.querySelector(ddSelector);
+    var hiddenInput = document.querySelector(hiddenSelector);
+    if (!dropdown || !hiddenInput) return;
+    var options = dropdown.querySelectorAll('.autocomplete-option');
+    var justSelected = false;
+
+    function filterAndShow() {
+        if (justSelected) { justSelected = false; return; }
+        var val = (input.value || '').toLowerCase().trim();
+        options.forEach(function(opt) {
+            var name = (opt.getAttribute('data-name') || '').toLowerCase();
+            opt.style.display = name.indexOf(val) !== -1 ? '' : 'none';
+        });
+        // Use position: fixed to escape overflow containers (e.g. .table-responsive)
+        var rect = input.getBoundingClientRect();
+        dropdown.style.position = 'fixed';
+        dropdown.style.top = rect.bottom + 'px';
+        dropdown.style.left = rect.left + 'px';
+        dropdown.style.width = rect.width + 'px';
+        dropdown.style.zIndex = '1060';
+        dropdown.classList.add('show');
+    }
+    function hideDropdown() { dropdown.classList.remove('show'); }
+
+    // Hide on scroll/resize (position: fixed doesn't follow the input)
+    function hideOnScroll(e) {
+        if (dropdown.contains(e.target)) return;
+        hideDropdown();
+    }
+    window.addEventListener('scroll', hideOnScroll, true);
+    window.addEventListener('resize', hideDropdown);
+
+    input.addEventListener('focus', filterAndShow);
+    input.addEventListener('click', filterAndShow);
+    input.addEventListener('input', filterAndShow);
+    input.addEventListener('input', function() {
+        var currentText = input.value.trim();
+        var matched = false;
+        options.forEach(function(opt) {
+            if (opt.getAttribute('data-name') === currentText) { matched = true; }
+        });
+        if (!matched) { hiddenInput.value = ''; }
+    });
+
+    options.forEach(function(opt) {
+        opt.addEventListener('click', function(e) {
+            e.preventDefault();
+            input.value = opt.getAttribute('data-name');
+            hiddenInput.value = opt.getAttribute('data-id');
+            justSelected = true;
+            hideDropdown();
+            input.focus();
+        });
+    });
+
+    document.addEventListener('click', function(e) {
+        if (!input.contains(e.target) && !dropdown.contains(e.target)) hideDropdown();
+    });
+
+    input.addEventListener('keydown', function(e) {
+        if (e.key === 'Escape') { hideDropdown(); }
+        else if (e.key === 'Enter') {
+            var firstVisible = null;
+            options.forEach(function(opt) {
+                if (opt.style.display !== 'none' && !firstVisible) firstVisible = opt;
+            });
+            if (firstVisible && dropdown.classList.contains('show')) {
+                e.preventDefault();
+                firstVisible.click();
+            }
+        }
+    });
+});
+</script>

@@ -1292,6 +1292,88 @@ class AssetService
     }
 
     /**
+     * Accept a TRANSFER_OFFER and complete the transfer in a single step (PENDING → COMPLETED).
+     *
+     * Combines acceptTransferOfferByOperation + confirmTransferReceiptByOperation(TRANSFER_OFFER)
+     * into one transaction, bypassing the intermediate CLAIMED state entirely.
+     * The location defaults to the source asset's location if not provided.
+     */
+    public function acceptTransferWithLocation(int $operationId, int $userId, ?string $locationType, ?int $locationId): void
+    {
+        $log = $this->getLatestWorkflowLog($operationId);
+        if (!$log || $log['request_type'] !== AssetRequestType::TRANSFER_OFFER->value || $log['status'] !== AssetStatus::PENDING->value) {
+            throw new \RuntimeException(trans('assets.errors.transfer_not_pending'));
+        }
+        if ((int)$log['target_id'] !== $userId) {
+            throw new \RuntimeException(trans('assets.errors.unauthorized'));
+        }
+
+        $first    = $this->getFirstWorkflowLog($operationId, AssetRequestType::TRANSFER_OFFER);
+        $asset    = $this->getAssetById((int)$first['asset_id']);
+        if (!$asset) {
+            throw new \RuntimeException(trans('assets.errors.not_found'));
+        }
+
+        // Default to source asset location if none provided
+        if ($locationType === null || $locationId === null) {
+            $locationType = $asset->location_type;
+            $locationId   = $asset->location_id;
+        }
+
+        $receiverId   = (int)$first['target_id'];
+        $receiverRole = $first['target_role_context'];
+
+        $this->db->beginTransaction();
+        try {
+            // 1. Log APPROVE action with COMPLETED status (not CLAIMED — single-step transfer)
+            $this->logAction(
+                (int)$first['asset_id'], $userId, $receiverRole,
+                (int)$first['initiator_id'], $first['initiator_role_context'],
+                AssetAction::APPROVE, (float)$first['quantity'],
+                'Transfer accepted and completed',
+                $operationId, AssetRequestType::TRANSFER_OFFER, AssetStatus::COMPLETED, true
+            );
+
+            // 2. Log TRANSFER as PENDING (intermediate log for the actual asset move)
+            $this->logAction(
+                (int)$first['asset_id'], $receiverId, $receiverRole,
+                (int)$first['initiator_id'], $first['initiator_role_context'],
+                AssetAction::TRANSFER, (float)$first['quantity'],
+                'Transfer receipt confirmed',
+                $operationId, AssetRequestType::TRANSFER_OFFER, AssetStatus::PENDING, true
+            );
+
+            // 3. Add asset to receiver hangar (creates ADD log with COMPLETED)
+            // is_shared is NOT inherited during transfer — receiver gets DB default (false)
+            $this->addAsset(
+                $receiverId, $receiverRole,
+                $asset->reference_id, $asset->asset_type,
+                (float)$first['quantity'], $asset->quality,
+                'Transfer Receipt Confirmed', $locationType, $locationId, $operationId,
+                null,
+                (int)$first['asset_id']
+            );
+
+            // 4. Update TRANSFER log to COMPLETED
+            $this->updateLatestWorkflowLogStatus($operationId, AssetStatus::COMPLETED->value);
+
+            // 5. Update original TRANSFER_OFFER log to COMPLETED
+            $this->updateFirstWorkflowLogStatus($operationId, AssetRequestType::TRANSFER_OFFER, AssetStatus::COMPLETED->value);
+
+            // 6. Mark operation as completed
+            $this->getOperationService()->updateOperationStatus(
+                $operationId,
+                \App\Enum\OperationStatus::COMPLETED
+            );
+
+            $this->db->commit();
+        } catch (\Exception $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    /**
      * Deny/cancel the active workflow identified by operation_id.
      */
     public function denyWorkflowByOperation(int $operationId, int $userId): void

@@ -77,7 +77,7 @@ class EventService
     {
         $stmt = $this->db->prepare("
             SELECT e.*, u.username as creator_name, ec.category as category_name,
-                   l.name as location_name,
+                   l.name as location_name, l.parent_name as location_parent,
                    (SELECT status FROM discord_event_signups des 
                     WHERE des.event_id = e.id AND des.user_id = :user_id 
                     ORDER BY updated_at DESC LIMIT 1) as my_status
@@ -101,7 +101,7 @@ class EventService
     {
         $stmt = $this->db->prepare("
             SELECT e.*, u.username as creator_name, ec.category as category_name,
-                   l.name as location_name,
+                   l.name as location_name, l.parent_name as location_parent,
                    (SELECT status FROM discord_event_signups des 
                     WHERE des.event_id = e.id AND des.user_id = :user_id 
                     ORDER BY updated_at DESC LIMIT 1) as my_status
@@ -122,7 +122,7 @@ class EventService
             SELECT e.*, u.username as creator_name, ec.category as category_name, ec.channel_id,
                    ec.allow_join, ec.allow_maybe, ec.allow_decline, ec.allow_remove,
                    ec.roles as category_roles,
-                   l.name as location_name
+                   l.name as location_name, l.parent_name as location_parent
             FROM discord_events e 
             LEFT JOIN users u ON e.creator_id = u.id 
             LEFT JOIN discord_events_category ec ON e.category = ec.id
@@ -152,7 +152,7 @@ class EventService
         $stmt = $this->db->prepare("
             SELECT e.*, u.username as creator_name, ec.category as category_name, ec.channel_id,
                    ec.allow_join, ec.allow_maybe, ec.allow_decline, ec.allow_remove,
-                   l.name as location_name,
+                   l.name as location_name, l.parent_name as location_parent,
                    (SELECT status FROM discord_event_signups des 
                     WHERE des.event_id = e.id AND des.user_id = :user_id 
                     ORDER BY updated_at DESC LIMIT 1) as my_status
@@ -570,7 +570,7 @@ class EventService
         $stmt = $this->db->prepare("
             SELECT a.user_id, u.username, u.discord_nick, u.display_name, u.discord_name,
                    v.name as vehicle_name, a.location_type, 
-                   l.name as location_name
+                   l.name as location_name, l.parent_name as location_parent
             FROM discord_event_assignments a
             JOIN users u ON a.user_id = u.id
             JOIN scw_vehicles v ON a.vehicle_id = v.id
@@ -584,7 +584,8 @@ class EventService
             $assignments[] = [
                 'user_name' => $a['username'] ?: ($a['discord_nick'] ?: ($a['display_name'] ?: $a['discord_name'])),
                 'vehicle_name' => $a['vehicle_name'],
-                'location_name' => $a['location_name']
+                'location_name' => $a['location_name'],
+                'location_parent' => $a['location_parent'] ?? null,
             ];
         }
         

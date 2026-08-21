@@ -40,7 +40,7 @@ class EventAssignmentService
 
         $stmtA = $this->db->prepare("
             SELECT a.*, v.name as vehicle_name, 
-                   l.name as location_name
+                   l.name as location_name, l.parent_name as location_parent
             FROM discord_event_assignments a
             JOIN scw_vehicles v ON a.vehicle_id = v.id
             LEFT JOIN scw_locations l ON a.location_id = l.id

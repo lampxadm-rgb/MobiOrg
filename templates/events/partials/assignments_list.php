@@ -3,11 +3,29 @@
 $groupedLocations = [];
 foreach (($locations ?? []) as $loc) {
     $type = (string)($loc['type'] ?? '');
-    $groupLabel = (string)($loc['group_label'] ?? ucfirst($type));
+    $groupKey = (string)($loc['parent_name'] ?? '');
     if ($type === '' || !isset($loc['id'])) {
         continue;
     }
-    $groupedLocations[$groupLabel][] = $loc;
+    $groupedLocations[$groupKey][] = $loc;
+}
+// Pre-compute current location label/value for each participant (for pre-selection)
+$currentLocLabels = [];
+$currentLocVals = [];
+foreach ($participants as $p) {
+    $uid = $p['user_id'];
+    $assigned = $assignmentsMap[$uid] ?? null;
+    $currentLocLabels[$uid] = '';
+    $currentLocVals[$uid] = '';
+    if ($assigned && $assigned['location_type'] && $assigned['location_id']) {
+        $currentLocVals[$uid] = $assigned['location_type'] . '_' . $assigned['location_id'];
+        foreach (($locations ?? []) as $loc) {
+            if ($assigned['location_type'] === (string)($loc['type'] ?? '') && (int)$assigned['location_id'] === (int)$loc['id']) {
+                $currentLocLabels[$uid] = \App\Service\ScwService::formatLocationLabel($loc['name'], $loc['parent_name'] ?? '');
+                break;
+            }
+        }
+    }
 }
 ?>
 <div class="card shadow-sm border-0" id="assignments-container"> <!-- ID outer per HTMX swap -->
@@ -61,20 +79,29 @@ foreach (($locations ?? []) as $loc) {
                                         </div>
                                         
                                         <div class="col-sm-6">
-                                            <select name="location" class="form-select form-select-sm" required onchange="if(this.form.vehicle_id.value && this.form.location.value) this.form.requestSubmit();">
-                                                <option value=""><?= trans('events.assignments.spawn') ?></option>
-                                                <?php foreach ($groupedLocations as $groupLabel => $locs): ?>
-                                                    <optgroup label="<?= htmlspecialchars($groupLabel) ?>">
-                                                    <?php foreach ($locs as $loc): ?>
-                                                        <?php $type = (string)($loc['type'] ?? ''); ?>
-                                                        <?php $val = $type . '_' . $loc['id']; ?>
-                                                        <option value="<?= htmlspecialchars($val) ?>" <?= ($assigned && $assigned['location_type'] === $type && (int)$assigned['location_id'] === (int)$loc['id']) ? 'selected' : '' ?>>
-                                                            <?= htmlspecialchars($loc['name']) ?>
-                                                        </option>
+                                            <div class="position-relative autocomplete-wrap">
+                                                <input type="text" class="form-control form-control-sm autocomplete-input evt-loc-autocomplete-input" id="loc_search_<?= (int)$uid ?>"
+                                                       placeholder="<?= trans('events.assignments.search_location') ?>" autocomplete="off" required
+                                                       data-dropdown="#loc_dropdown_<?= (int)$uid ?>" data-hidden="#loc_hidden_<?= (int)$uid ?>"
+                                                       value="<?= htmlspecialchars($currentLocLabels[$uid] ?? '') ?>">
+                                                <input type="hidden" name="location" id="loc_hidden_<?= (int)$uid ?>" value="<?= htmlspecialchars($currentLocVals[$uid] ?? '') ?>">
+                                                <div class="dropdown-menu autocomplete-dropdown" id="loc_dropdown_<?= (int)$uid ?>"
+                                                     style="max-height: 250px; overflow-y: auto;">
+                                                    <?php foreach ($groupedLocations as $groupLabel => $locs): ?>
+                                                        <div class="dropdown-header small fw-bold text-muted px-2 py-1"><?= htmlspecialchars($groupLabel) ?></div>
+                                                        <?php foreach ($locs as $loc): ?>
+                                                            <?php $type = (string)($loc['type'] ?? ''); ?>
+                                                            <?php $val = $type . '_' . $loc['id']; ?>
+                                                            <?php $locLabel = \App\Service\ScwService::formatLocationLabel($loc['name'], $loc['parent_name'] ?? ''); ?>
+                                                            <a href="#" class="dropdown-item autocomplete-option py-1"
+                                                               data-id="<?= htmlspecialchars($val) ?>"
+                                                               data-name="<?= htmlspecialchars($locLabel) ?>">
+                                                                <?= htmlspecialchars($locLabel) ?>
+                                                            </a>
+                                                        <?php endforeach; ?>
                                                     <?php endforeach; ?>
-                                                    </optgroup>
-                                                <?php endforeach; ?>
-                                            </select>
+                                                </div>
+                                            </div>
                                         </div>
                                     </form>
                                 <?php endif; ?>
@@ -100,3 +127,91 @@ foreach (($locations ?? []) as $loc) {
         </div>
     </div>
 </div>
+<script>
+document.querySelectorAll('.evt-loc-autocomplete-input').forEach(function(input) {
+    if (input.dataset.bound) return;
+    input.dataset.bound = '1';
+    var ddSelector = input.getAttribute('data-dropdown');
+    var hiddenSelector = input.getAttribute('data-hidden');
+    var dropdown = document.querySelector(ddSelector);
+    var hiddenInput = document.querySelector(hiddenSelector);
+    if (!dropdown || !hiddenInput) return;
+    var options = dropdown.querySelectorAll('.autocomplete-option');
+    var justSelected = false;
+
+    function filterAndShow() {
+        if (justSelected) { justSelected = false; return; }
+        var val = (input.value || '').toLowerCase().trim();
+        options.forEach(function(opt) {
+            var name = (opt.getAttribute('data-name') || '').toLowerCase();
+            opt.style.display = name.indexOf(val) !== -1 ? '' : 'none';
+        });
+        // Use position: fixed to escape overflow containers (e.g. .table-responsive)
+        var rect = input.getBoundingClientRect();
+        dropdown.style.position = 'fixed';
+        dropdown.style.top = rect.bottom + 'px';
+        dropdown.style.left = rect.left + 'px';
+        dropdown.style.width = rect.width + 'px';
+        dropdown.style.zIndex = '1060';
+        dropdown.classList.add('show');
+    }
+    function hideDropdown() { dropdown.classList.remove('show'); }
+
+    // Hide on scroll/resize (position: fixed doesn't follow the input)
+    function hideOnScroll(e) {
+        if (dropdown.contains(e.target)) return;
+        hideDropdown();
+    }
+    window.addEventListener('scroll', hideOnScroll, true);
+    window.addEventListener('resize', hideDropdown);
+
+    input.addEventListener('focus', filterAndShow);
+    input.addEventListener('click', filterAndShow);
+    input.addEventListener('input', filterAndShow);
+    input.addEventListener('input', function() {
+        var currentText = input.value.trim();
+        var matched = false;
+        options.forEach(function(opt) {
+            if (opt.getAttribute('data-name') === currentText) { matched = true; }
+        });
+        if (!matched) { hiddenInput.value = ''; }
+    });
+
+    options.forEach(function(opt) {
+        opt.addEventListener('click', function(e) {
+            e.preventDefault();
+            input.value = opt.getAttribute('data-name');
+            if (hiddenInput) { hiddenInput.value = opt.getAttribute('data-id'); }
+            justSelected = true;
+            hideDropdown();
+            input.focus();
+            // Auto-submit if vehicle is also selected
+            var form = input.closest('form');
+            if (form) {
+                var vehicleSelect = form.querySelector('[name="vehicle_id"]');
+                if (vehicleSelect && vehicleSelect.value && hiddenInput.value) {
+                    form.requestSubmit();
+                }
+            }
+        });
+    });
+
+    document.addEventListener('click', function(e) {
+        if (!input.contains(e.target) && !dropdown.contains(e.target)) hideDropdown();
+    });
+
+    input.addEventListener('keydown', function(e) {
+        if (e.key === 'Escape') { hideDropdown(); }
+        else if (e.key === 'Enter') {
+            var firstVisible = null;
+            options.forEach(function(opt) {
+                if (opt.style.display !== 'none' && !firstVisible) firstVisible = opt;
+            });
+            if (firstVisible && dropdown.classList.contains('show')) {
+                e.preventDefault();
+                firstVisible.click();
+            }
+        }
+    });
+});
+</script>

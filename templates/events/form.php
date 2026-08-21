@@ -76,9 +76,7 @@ $cancelUrl = $isEdit ? "/events/show?id={$event['id']}" : "/events";
                                         foreach (($locations ?? []) as $loc) {
                                             $value = ($loc['type'] ?? '') . '|' . ($loc['id'] ?? '');
                                             if ($currentLoc === $value) {
-                                                $type = (string)($loc['type'] ?? 'location');
-                                                $group = (string)($loc['group_label'] ?? ucfirst($type));
-                                                $currentLocLabel = $group . ' - ' . ($loc['name'] ?? '');
+                                                $currentLocLabel = \App\Service\ScwService::formatLocationLabel($loc['name'] ?? '', $loc['parent_name'] ?? '');
                                                 break;
                                             }
                                         }
@@ -95,8 +93,7 @@ $cancelUrl = $isEdit ? "/events/show?id={$event['id']}" : "/events";
                                         <?php foreach (($locations ?? []) as $loc): ?>
                                             <?php
                                                 $type = (string)($loc['type'] ?? '');
-                                                $group = (string)($loc['group_label'] ?? ucfirst($type));
-                                                $value = $group . ' - ' . ($loc['name'] ?? '');
+                                                $value = \App\Service\ScwService::formatLocationLabel($loc['name'] ?? '', $loc['parent_name'] ?? '');
                                                 $dataValue = $type . '|' . ($loc['id'] ?? '');
                                             ?>
                                             <a href="#" class="dropdown-item autocomplete-option py-1"

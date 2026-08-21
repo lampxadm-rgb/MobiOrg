@@ -58,15 +58,9 @@ class AssetController extends Controller
             $asset->name = $asset->reference_item ? $asset->reference_item->name : trans('assets.unknown');
 
             if ($asset->location_type !== null && $asset->location_id !== null) {
-                $locName = $this->scwService->getLocationName($asset->location_type, $asset->location_id);
-                if ($locName) {
-                    // Use a readable label for the location type prefix
-                    $typeLabel = match ($asset->location_type) {
-                        'landing_zone' => trans('events.form.landing_zone_group'),
-                        'outpost' => trans('events.form.outpost_group'),
-                        default => ucfirst($asset->location_type),
-                    };
-                    $asset->location_name = '[' . $typeLabel . '] ' . $locName;
+                $locLabel = $this->scwService->getLocationLabel($asset->location_type, $asset->location_id);
+                if ($locLabel) {
+                    $asset->location_name = $locLabel;
                 } else {
                     $asset->location_name = ucfirst($asset->location_type) . ' #' . $asset->location_id;
                 }
@@ -83,14 +77,9 @@ class AssetController extends Controller
             $locationType = $op['location_type'] ?? null;
             $locationId = $op['location_id'] ?? null;
             if ($locationType !== null && $locationId !== null) {
-                $locName = $this->scwService->getLocationName($locationType, (int)$locationId);
-                if ($locName) {
-                    $typeLabel = match ($locationType) {
-                        'landing_zone' => trans('events.form.landing_zone_group'),
-                        'outpost' => trans('events.form.outpost_group'),
-                        default => ucfirst($locationType),
-                    };
-                    $op['location_name'] = '[' . $typeLabel . '] ' . $locName;
+                $locLabel = $this->scwService->getLocationLabel($locationType, (int)$locationId);
+                if ($locLabel) {
+                    $op['location_name'] = $locLabel;
                 } else {
                     $op['location_name'] = ucfirst($locationType) . ' #' . $locationId;
                 }

@@ -57,7 +57,7 @@ class ScwService
      *   - Manmade (non-station) / Outpost → OUTPOST
      *
      * @param string|null $context 'event' or 'asset' for amenity filtering, null for all
-     * @return array<int, array{type: string, id: int, name: string, group_label: string}>
+     * @return array<int, array{type: string, id: int, name: string, parent_name: string}>
      */
     public function getLocations(?string $context = null): array
     {
@@ -109,7 +109,7 @@ class ScwService
                 'type' => $appType,
                 'id' => (int)$row['id'],
                 'name' => (string)$row['name'],
-                'group_label' => trans('events.form.' . $appType . '_group'),
+                'parent_name' => (string)($row['parent_name'] ?? ''),
             ];
         }
 
@@ -154,6 +154,41 @@ class ScwService
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
 
         return $row ? (string)$row['name'] : null;
+    }
+
+    /**
+     * Resolve a location type + id to a display label in the format
+     * "name (parent_name)" using the scw_locations.parent_name column.
+     *
+     * The type param is kept for backward compatibility but unused — all
+     * locations live in the unified scw_locations table.
+     *
+     * @return string|null Formatted label, or null if the location is not found.
+     */
+    public function getLocationLabel(string $type, int $id): ?string
+    {
+        $stmt = $this->db->prepare("SELECT name, parent_name FROM scw_locations WHERE id = :id");
+        $stmt->execute(['id' => $id]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        if (!$row) {
+            return null;
+        }
+
+        return $this->formatLocationLabel((string)$row['name'], (string)($row['parent_name'] ?? ''));
+    }
+
+    /**
+     * Format a location name + parent_name into a display label.
+     *
+     * When parent_name is non-empty, returns "name (parent_name)";
+     * otherwise returns just the name. Pure helper (no DB access) — usable
+     * from templates that already have the fields from getLocations().
+     */
+    public static function formatLocationLabel(string $name, ?string $parentName): string
+    {
+        $parentName = trim((string)$parentName);
+        return $parentName !== '' ? $name . ' (' . $parentName . ')' : $name;
     }
 
     /**

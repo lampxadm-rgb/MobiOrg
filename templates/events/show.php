@@ -87,7 +87,7 @@
         // Google Link
         $g_start = gmdate('Ymd\THis\Z', $start_ts);
         $g_end = gmdate('Ymd\THis\Z', $end_ts);
-        $g_link = "https://www.google.com/calendar/render?action=TEMPLATE&text=" . urlencode($event['name']) . "&dates=$g_start/$g_end&details=" . urlencode($event['description']) . "&location=" . urlencode($event['location_name'] ?? '');
+        $g_link = "https://www.google.com/calendar/render?action=TEMPLATE&text=" . urlencode($event['name']) . "&dates=$g_start/$g_end&details=" . urlencode($event['description']) . "&location=" . urlencode(\App\Service\ScwService::formatLocationLabel($event['location_name'] ?? '', $event['location_parent'] ?? ''));
     
         // Countdown
         $now = time();
@@ -116,7 +116,7 @@
 
         <div class="mt-3">
             <?php if (!empty($event['location_name'])): ?>
-                <p class="mb-1"><strong><i class="bi bi-geo-alt"></i> <?= trans('events.show.location') ?></strong> <?= htmlspecialchars($event['location_name']) ?></p>
+                <p class="mb-1"><strong><i class="bi bi-geo-alt"></i> <?= trans('events.show.location') ?></strong> <?= htmlspecialchars(\App\Service\ScwService::formatLocationLabel($event['location_name'], $event['location_parent'] ?? '')) ?></p>
             <?php endif; ?>
             <?php 
                 $types = [1 => 'Stage Instance', 2 => 'Voice', 3 => 'External'];
@@ -414,7 +414,7 @@
             <?php foreach ($assignments as $a): 
                 $u = $a['username'] ?? $a['user_name'] ?? $a['discord_nick'] ?? $a['display_name'] ?? $a['discord_name'] ?? 'Unknown';
                 $v = $a['vehicle_name'] ?? $a['vehicle'] ?? 'Unknown';
-                $l = $a['location_name'] ?? $a['location'] ?? 'Unknown';
+                $l = \App\Service\ScwService::formatLocationLabel($a['location_name'] ?? $a['location'] ?? 'Unknown', $a['location_parent'] ?? '');
             ?>
                 <div style="break-inside: avoid; margin-bottom: 4px;">
                     <strong><?= htmlspecialchars($u) ?></strong>: <?= htmlspecialchars($v) ?> @ <?= htmlspecialchars($l) ?>
@@ -425,7 +425,7 @@
             <?php foreach ($assignments as $a): 
                 $u = $a['username'] ?? $a['user_name'] ?? $a['discord_nick'] ?? $a['display_name'] ?? $a['discord_name'] ?? 'Unknown';
                 $v = $a['vehicle_name'] ?? $a['vehicle'] ?? 'Unknown';
-                $l = $a['location_name'] ?? $a['location'] ?? 'Unknown';
+                $l = \App\Service\ScwService::formatLocationLabel($a['location_name'] ?? $a['location'] ?? 'Unknown', $a['location_parent'] ?? '');
             ?>
                 <div style="break-inside: avoid; margin-bottom: 4px;">
                     <strong><?= htmlspecialchars($u) ?></strong>: <?= htmlspecialchars($v) ?> @ <?= htmlspecialchars($l) ?>

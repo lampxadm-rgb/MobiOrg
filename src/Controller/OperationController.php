@@ -451,7 +451,7 @@ class OperationController extends Controller
 
                 switch ($action) {
                     case 'asset_accept_transfer':
-                        $assetService->acceptTransferOfferByOperation($operationId, $adminId);
+                        $assetService->acceptTransferWithLocation($operationId, $adminId, $locationType, $locationId);
                         break;
 
                     case 'asset_cancel_transfer':

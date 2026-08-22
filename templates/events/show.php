@@ -183,7 +183,7 @@
                                     <span class="text-muted">(<?= trans('admin_collab.event_share_starcomms_host_none') ?>)</span>
                                 <?php endif; ?>
                             </div>
-                            <?php if (!empty($scLaunchers)): ?>
+                            <?php if (!empty($scLaunchers) && empty($eventEnded)): ?>
                                 <div class="mt-2">
                                     <div class="small text-muted mb-1"><?= trans('admin_collab.starcomms_join_links') ?>:</div>
                                     <?php
@@ -215,7 +215,7 @@
                             <?php endif; ?>
                         </div>
                     <?php endif; ?>
-<?php if (!empty($scLaunchers)): ?>
+<?php if (!empty($scLaunchers) && empty($eventEnded)): ?>
 <script>
 (function() {
     // Star Comms launcher: attempt the starcomms:// protocol URI directly,

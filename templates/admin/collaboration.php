@@ -674,13 +674,20 @@ use App\Enum\SystemRole;
                                                 <i class="bi bi-eye"></i> <?= trans('admin_collab.event_share_accepted_view') ?>
                                             </a>
                                         <?php endif; ?>
-                                        <form method="post" action="/admin/collaboration/events/withdraw" class="d-inline-block">
-                                            <?= csrf_field() ?>
-                                            <input type="hidden" name="share_id" value="<?= (int)$share['id'] ?>">
-                                            <button type="submit" class="btn btn-outline-warning btn-sm">
-                                                <i class="bi bi-box-arrow-right"></i> <?= trans('admin_collab.event_share_withdraw') ?>
-                                            </button>
-                                        </form>
+                                        <?php
+                                        // Hide the Withdraw button once the shared event has ended
+                                        // (matches the $eventEnded gate in events/show.php).
+                                        $eventEnded = !empty($ed['end_time']) && strtotime((string)$ed['end_time']) <= time();
+                                        ?>
+                                        <?php if (!$eventEnded): ?>
+                                            <form method="post" action="/admin/collaboration/events/withdraw" class="d-inline-block">
+                                                <?= csrf_field() ?>
+                                                <input type="hidden" name="share_id" value="<?= (int)$share['id'] ?>">
+                                                <button type="submit" class="btn btn-outline-warning btn-sm">
+                                                    <i class="bi bi-box-arrow-right"></i> <?= trans('admin_collab.event_share_withdraw') ?>
+                                                </button>
+                                            </form>
+                                        <?php endif; ?>
                                     </div>
                                 </li>
                             <?php endforeach; ?>
@@ -766,16 +773,34 @@ use App\Enum\SystemRole;
                                             <?php endif; ?>
                                         </div>
                                     <?php endif; ?>
-                                    <?php if ($share['status'] === 'pending'): ?>
-                                        <form method="post" action="/admin/collaboration/events/cancel" class="mt-1 d-inline">
-                                            <?= csrf_field() ?>
-                                            <input type="hidden" name="share_id" value="<?= (int)$share['id'] ?>">
-                                            <button type="submit" class="btn btn-outline-warning btn-sm"
-                                                    onclick="return confirm('<?= trans('admin_collab.event_share_cancel_confirm') ?>')">
-                                                <i class="bi bi-x-circle"></i> <?= trans('admin_collab.event_share_cancel') ?>
-                                            </button>
-                                        </form>
-                                    <?php endif; ?>
+                                    <?php
+                                    // Resolve the sender's local event id from original_event_ref
+                                    // (stored as (string)$eventId at share creation time).
+                                    $localId = 0;
+                                    $ref = (string)($share['original_event_ref'] ?? '');
+                                    if ($ref !== '') {
+                                        if (preg_match('/(\d+)/', $ref, $mref)) {
+                                            $localId = (int)$mref[1];
+                                        }
+                                    }
+                                    ?>
+                                    <div class="d-flex flex-wrap gap-2 mt-1">
+                                        <?php if ($localId > 0): ?>
+                                            <a href="/events/show?id=<?= $localId ?>" class="btn btn-outline-primary btn-sm">
+                                                <i class="bi bi-eye"></i> <?= trans('admin_collab.event_share_accepted_view') ?>
+                                            </a>
+                                        <?php endif; ?>
+                                        <?php if ($share['status'] === 'pending'): ?>
+                                            <form method="post" action="/admin/collaboration/events/cancel" class="d-inline-block">
+                                                <?= csrf_field() ?>
+                                                <input type="hidden" name="share_id" value="<?= (int)$share['id'] ?>">
+                                                <button type="submit" class="btn btn-outline-warning btn-sm"
+                                                        onclick="return confirm('<?= trans('admin_collab.event_share_cancel_confirm') ?>')">
+                                                    <i class="bi bi-x-circle"></i> <?= trans('admin_collab.event_share_cancel') ?>
+                                                </button>
+                                            </form>
+                                        <?php endif; ?>
+                                    </div>
                                 </li>
                             <?php endforeach; ?>
                         </ul>

@@ -1313,10 +1313,14 @@ class AssetController extends Controller
         $auecUnitPrice = (int)($snapshot['auec_price'] ?? 0);
 
         try {
+            // Cross-org purchases are MERCHANT-only (gated above). The buyer's
+            // role context is 'merchant' — not the first Discord role from the
+            // user's roles array (which is an array of role names, not a single
+            // role-context string).
             $operationId = $this->assetService->purchaseCrossOrgAsset(
                 $listingId,
                 $user->id,
-                $user->getRolesArray()[0] ?? null,
+                SystemRole::MERCHANT->value,
                 $quantity,
                 $auecUnitPrice,
                 $payWithCredits,

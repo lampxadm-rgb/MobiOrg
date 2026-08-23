@@ -1147,7 +1147,7 @@ return [
       'sc_handle_not_linked' => 'non collegato',
       'sc_handle_not_linked_buyer' => 'Il tuo handle Star Citizen non è collegato. Il venditore non saprà con chi contattarsi in-game.',
       'sc_handle_link_here' => 'Collegalo nel tuo Profilo.',
-      'sc_handle_help' => 'Questo handle verrà mostrato al venditore per sapere con chi contattarsi in-game.',
+      'sc_handle_help' => 'Questo handle verrà mostrato al venditore per sapere con chi contattarsi in-game. Ricavato dalla tua iscrizione all\'org, o dal handle dichiarato manualmente se non sei iscritto.',
     ],
     'trade_status' => [
       'pending' => 'In Attesa',

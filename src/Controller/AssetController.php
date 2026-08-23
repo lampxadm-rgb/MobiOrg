@@ -1290,10 +1290,9 @@ class AssetController extends Controller
 
         $user = clone $this->authService->getCurrentUser();
 
-        // Resolve buyer SC handle from organization_members (no fallback)
+        // Resolve buyer SC handle: organization_members.handle first, fallback to users.sc_handle
         $scMembersSync = new \App\Service\ScMembersSyncService();
-        $scMember = $scMembersSync->findByUserId($user->id);
-        $buyerScHandle = $scMember ? ($scMember['handle'] ?? null) : null;
+        $buyerScHandle = $scMembersSync->resolveHandle($user->id);
 
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
             // GET: render modal
@@ -1376,10 +1375,9 @@ class AssetController extends Controller
                     $localAssetId = (int)($_POST['local_asset_id'] ?? 0);
                     $confirmedQty = (float)($_POST['confirmed_quantity'] ?? $order['quantity']);
 
-                    // Resolve seller SC handle
+                    // Resolve seller SC handle: organization_members.handle first, fallback to users.sc_handle
                     $scMembersSync = new \App\Service\ScMembersSyncService();
-                    $scMember = $scMembersSync->findByUserId($user->id);
-                    $sellerScHandle = $scMember ? ($scMember['handle'] ?? null) : null;
+                    $sellerScHandle = $scMembersSync->resolveHandle($user->id);
 
                     $localOpId = $this->assetService->approveCrossOrgSale(
                         $portalOrderId,

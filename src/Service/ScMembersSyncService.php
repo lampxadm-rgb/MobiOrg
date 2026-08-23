@@ -219,4 +219,41 @@ class ScMembersSyncService
 
         return null;
     }
+
+    /**
+     * Resolve the Star Citizen in-game handle for a user with fallback.
+     *
+     * Resolution order:
+     * 1. organization_members.handle (linked via user_id) — the authoritative source.
+     * 2. users.sc_handle — the user's manually declared handle, used as fallback
+     *    when no organization_members row is linked OR the member handle is "REDACTED"
+     *    (the SC API hides handles for some members).
+     *
+     * @param int $userId The website user id
+     * @return string|null The resolved handle, or null if neither source has a value.
+     */
+    public function resolveHandle(int $userId): ?string
+    {
+        // 1. Try organization_members (the authoritative linked roster)
+        $member = $this->findByUserId($userId);
+        if ($member !== null) {
+            $handle = trim((string)($member['handle'] ?? ''));
+            if ($handle !== '' && strcasecmp($handle, 'REDACTED') !== 0) {
+                return $handle;
+            }
+        }
+
+        // 2. Fallback: users.sc_handle (manually declared handle)
+        $stmt = $this->db->prepare("SELECT sc_handle FROM users WHERE id = ?");
+        $stmt->execute([$userId]);
+        $fallback = $stmt->fetchColumn();
+        if ($fallback !== false && $fallback !== null) {
+            $fallback = trim((string)$fallback);
+            if ($fallback !== '' && strcasecmp($fallback, 'REDACTED') !== 0) {
+                return $fallback;
+            }
+        }
+
+        return null;
+    }
 }

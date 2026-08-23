@@ -1151,7 +1151,7 @@ By continuing to browse, you accept the use of these operational cookies.',
       'sc_handle_not_linked' => 'not linked',
       'sc_handle_not_linked_buyer' => 'Your Star Citizen handle is not linked. The seller won\'t know who to contact in-game.',
       'sc_handle_link_here' => 'Link it in your Profile.',
-      'sc_handle_help' => 'This handle will be shown to the seller so they know who to contact in-game.',
+      'sc_handle_help' => 'This handle will be shown to the seller so they know who to contact in-game. Resolved from your org membership, or your manually declared handle if not linked.',
     ],
     'trade_status' => [
       'pending' => 'Pending',

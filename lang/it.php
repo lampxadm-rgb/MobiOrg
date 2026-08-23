@@ -1106,6 +1106,7 @@ return [
     'event_use_denied' => 'Uso asset nell\'evento rifiutato.',
     // Cross-Org Trading
     'cross_org_purchase_title' => 'Acquisto cross-org',
+    'cross_org_purchase_auto_confirmed' => 'Acquisto cross-org confermato automaticamente (tassa di trasferimento in-game: :tax aUEC).',
     'trading' => [
       'title' => 'Commercio Cross-Org',
       'browse' => 'Sfoglia Annunci',
@@ -1146,6 +1147,7 @@ return [
       'confirm_dispatch' => 'Conferma Spedizione',
       'dispatch_confirm' => 'Confermi la spedizione degli asset venduti e la ricezione del pagamento aUEC?',
       'sale_dispatched' => 'Vendita spedita — pagamento aUEC ricevuto',
+      'auto_confirmed_orders' => ':count ordine/i completato/i confermato/i automaticamente con tassa di trasferimento in-game applicata.',
       'sc_handle_buyer' => 'Il Tuo Handle SC',
       'sc_handle_seller' => 'Handle SC Venditore',
       'sc_handle_not_linked' => 'non collegato',

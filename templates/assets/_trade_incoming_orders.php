@@ -2,7 +2,10 @@
 /**
  * @var array $orders Portal incoming trade orders [{id, listing_id, buyer_org, seller_org, asset_snapshot, quantity, auec_unit_price, pay_with_credits, pay_with_auec, notes, status, buyer_sc_handle, seller_sc_handle, ...}]
  */
-$_currentPath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/assets/merchant';
+// This partial is loaded via HTMX from /assets/trade-incoming-widget, so
+// $_SERVER['REQUEST_URI'] would resolve to the widget URL — not the parent page.
+// The widget only appears on the merchant role view, so hardcode the return path.
+$_currentPath = '/assets/merchant';
 
 $statusBadgeMap = [
     'pending'          => 'bg-warning text-dark',

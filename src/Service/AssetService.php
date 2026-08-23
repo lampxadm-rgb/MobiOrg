@@ -3701,6 +3701,106 @@ class AssetService
     }
 
     /**
+     * Phase 4 (Buyer side): Auto-confirm the buyer's PENDING ASSET_PURCHASE
+     * transaction when the seller confirms dispatch (order status = completed).
+     *
+     * The seller's container cannot write to the buyer's DB, so this method is
+     * called by the BUYER's container when it detects (via poll or cron) that
+     * a portal order has reached status 'completed'. It:
+     *   1. Finds the buyer's PENDING ASSET_PURCHASE bank_transaction.
+     *   2. Calculates the in-game transfer tax (Star Citizen aUEC transfer fee)
+     *      using the existing TransactionService::getTaxPercentage() helper.
+     *   3. Updates the transaction amount to (original + tax) and confirms it
+     *      to COMPLETED status.
+     *   4. Completes the buyer's CROSS_ORG_PURCHASE operation.
+     *
+     * Idempotent: if the transaction is already COMPLETED or the operation is
+     * already COMPLETED, it does nothing (safe to call repeatedly from cron).
+     *
+     * @param int $operationId Buyer's local CROSS_ORG_PURCHASE operation id
+     * @return bool True if the transaction was confirmed, false if already done or not found
+     */
+    public function confirmCrossOrgPurchaseOnDispatch(int $operationId): bool
+    {
+        // Check if the operation is already completed — idempotent guard
+        $stmt = $this->db->prepare(
+            'SELECT status FROM operations WHERE id = :id'
+        );
+        $stmt->execute([':id' => $operationId]);
+        $opRow = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if (!$opRow) {
+            return false; // Operation not found
+        }
+        if ($opRow['status'] === OperationStatus::COMPLETED->value) {
+            return false; // Already completed — nothing to do
+        }
+
+        // Find the PENDING ASSET_PURCHASE transaction
+        $pendingTx = $this->findPendingAuecTransactionForOperation($operationId);
+        if ($pendingTx === null) {
+            // No PENDING aUEC transaction — check if there are no pending
+            // movements at all, and if so complete the operation.
+            if (!$this->getOperationService()->hasPendingMovements($operationId)) {
+                $this->getOperationService()->forceUpdateOperationStatus(
+                    $operationId,
+                    OperationStatus::COMPLETED
+                );
+            }
+            return false;
+        }
+
+        $this->db->beginTransaction();
+        try {
+            $txId = (int)$pendingTx['id'];
+            $originalAmount = (int)$pendingTx['amount'];
+
+            // Calculate the in-game transfer tax (Star Citizen aUEC transfer fee)
+            $taxPercentage = $this->getTransactionService()->getTaxPercentage();
+            $taxAmount = (int)round($originalAmount * ($taxPercentage / 100));
+            $newAmount = $originalAmount + $taxAmount;
+
+            // Update the transaction amount (add tax) and confirm to COMPLETED
+            $this->getTransactionService()->updateTransactionAmount($txId, $newAmount);
+            $this->getTransactionService()->updateTransactionStatus(
+                $txId,
+                \App\Enum\TransactionStatus::COMPLETED
+            );
+
+            // Log the auto-confirmation with tax info for audit trail
+            $this->logAction(
+                null,
+                (int)$pendingTx['initiator_user_id'],
+                null,
+                null,
+                null,
+                AssetAction::APPROVE,
+                0,
+                trans('assets.cross_org_purchase_auto_confirmed', [
+                    'tax' => number_format($taxAmount, 0, ',', '.'),
+                ]),
+                $operationId,
+                AssetRequestType::CROSS_ORG_PURCHASE,
+                AssetStatus::COMPLETED,
+                false
+            );
+
+            // Complete the buyer's operation
+            $this->getOperationService()->forceUpdateOperationStatus(
+                $operationId,
+                OperationStatus::COMPLETED
+            );
+
+            $this->db->commit();
+            return true;
+        } catch (\Exception $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
      * Cancel a cross-org sale (seller cancels after approval, before dispatch).
      *
      * @param int $operationId Seller's local operation id

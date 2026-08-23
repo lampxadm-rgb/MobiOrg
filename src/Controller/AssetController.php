@@ -1249,6 +1249,33 @@ class AssetController extends Controller
         $outgoingResult = $tradeService->listOutgoingOrders();
         $outgoingOrders = $outgoingResult['orders'] ?? [];
 
+        // Auto-confirm buyer's PENDING transactions for orders that the seller
+        // has already marked as 'completed' (dispatch confirmed). The seller's
+        // container cannot write to the buyer's DB, so the buyer must detect the
+        // status change and confirm locally. This also runs in the cron job
+        // (cron/trade_orders_sync.php) for offline buyers.
+        $autoConfirmed = 0;
+        foreach ($outgoingOrders as $order) {
+            if (($order['status'] ?? '') !== 'completed') {
+                continue;
+            }
+            $buyerOpId = (int)($order['buyer_local_op_id'] ?? 0);
+            if ($buyerOpId <= 0) {
+                continue;
+            }
+            try {
+                if ($this->assetService->confirmCrossOrgPurchaseOnDispatch($buyerOpId)) {
+                    $autoConfirmed++;
+                }
+            } catch (\Exception $e) {
+                // Best-effort — don't crash the page if one order fails
+                error_log('trade auto-confirm failed for op ' . $buyerOpId . ': ' . $e->getMessage());
+            }
+        }
+        if ($autoConfirmed > 0) {
+            $this->addFlash('success', trans('assets.trading.auto_confirmed_orders', ['count' => $autoConfirmed]));
+        }
+
         $this->render('assets/trading', [
             'user'           => $user,
             'listings'       => $listings,
@@ -1352,7 +1379,11 @@ class AssetController extends Controller
         $order = $tradeService->getOrder($portalOrderId);
         if ($order === null || isset($order['error'])) {
             $this->addFlash('danger', trans('assets.errors.cross_org_order_not_found'));
-            $this->redirect($_POST['return_to'] ?? '/assets/trading');
+            $returnTo = $_POST['return_to'] ?? '/assets/trading';
+            if (str_contains($returnTo, 'trade-incoming-widget')) {
+                $returnTo = '/assets/merchant';
+            }
+            $this->redirect($returnTo);
             return;
         }
 
@@ -1502,7 +1533,13 @@ class AssetController extends Controller
             $this->addFlash('danger', $e->getMessage());
         }
 
-        $this->redirect($_POST['return_to'] ?? '/assets/trading');
+        // Never redirect back to the HTMX widget URL — it would show the raw
+        // partial outside the page shell. Guard against it as a safety net.
+        $returnTo = $_POST['return_to'] ?? '/assets/trading';
+        if (str_contains($returnTo, 'trade-incoming-widget')) {
+            $returnTo = '/assets/merchant';
+        }
+        $this->redirect($returnTo);
     }
 
     /**

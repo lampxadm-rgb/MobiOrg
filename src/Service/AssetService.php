@@ -15,6 +15,7 @@ use App\Enum\SystemRole;
 use App\Model\Asset;
 use App\Model\AssetLog;
 use App\Model\AssetPrice;
+use App\Model\MerchantPrice;
 
 class AssetService
 {
@@ -2194,6 +2195,70 @@ class AssetService
         return $prices;
     }
 
+    // -----------------------------------------------------------------------
+    // Merchant price methods (per-asset, keyed on assets.id — no quality
+    // multiplier; the configured price is final).
+    // -----------------------------------------------------------------------
+
+    /**
+     * Get the merchant price for a specific asset.
+     * Returns a default MerchantPrice (0 auec) if no price is configured yet.
+     */
+    public function getMerchantPriceForAsset(int $assetId): MerchantPrice
+    {
+        $sql = "SELECT * FROM merchant_price WHERE asset_id = :assetId";
+        $stmt = $this->db->prepare($sql);
+        $stmt->bindValue(':assetId', $assetId, \PDO::PARAM_INT);
+        $stmt->execute();
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if (!$row) {
+            return new MerchantPrice([
+                'id' => 0,
+                'asset_id' => $assetId,
+                'auec' => 0,
+            ]);
+        }
+        return new MerchantPrice($row);
+    }
+
+    /**
+     * Insert or update the merchant aUEC price for a given asset.
+     * Uses UPSERT (ON CONFLICT) on the unique (asset_id) constraint.
+     */
+    public function upsertMerchantPrice(int $assetId, ?int $auec): MerchantPrice
+    {
+        $sql = "INSERT INTO merchant_price (asset_id, auec)
+                VALUES (:assetId, :auec)
+                ON CONFLICT (asset_id)
+                DO UPDATE SET auec = EXCLUDED.auec
+                RETURNING *";
+        $stmt = $this->db->prepare($sql);
+        $stmt->bindValue(':assetId', $assetId, \PDO::PARAM_INT);
+        $stmt->bindValue(':auec', $auec, $auec === null ? \PDO::PARAM_NULL : \PDO::PARAM_INT);
+        $stmt->execute();
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        return new MerchantPrice($row);
+    }
+
+    /**
+     * Get all merchant prices, indexed by asset_id.
+     * Assets without a configured price are not included; callers should
+     * treat a missing key as a default of 0 auec.
+     * @return array<int, MerchantPrice>
+     */
+    public function getAllMerchantPrices(): array
+    {
+        $sql = "SELECT * FROM merchant_price";
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute();
+        $prices = [];
+        foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $price = new MerchantPrice($row);
+            $prices[$price->asset_id] = $price;
+        }
+        return $prices;
+    }
+
     /**
      * Get pending workflow operations (PENDING state) involving a specific role context
      * as initiator or target. Used by the role-view to show a "Pending Operations" section.
@@ -3001,5 +3066,589 @@ class AssetService
             }
             throw $e;
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // Cross-Org Merchant Trading
+    // -------------------------------------------------------------------------
+    //
+    // Cross-org trading lets MERCHANTs from one org sell assets to MERCHANTs
+    // of another org. The workflow mirrors the BANKER purchase (4 phases) but
+    // the asset lives in a different org's DB, so all coordination goes
+    // through the portal's collab_trade_orders table via TradeCollabService.
+    //
+    // Buyer side: CROSS_ORG_PURCHASE operation (credits + aUEC tracked locally)
+    // Seller side: CROSS_ORG_SALE operation (asset_log only, no financial movements)
+    //
+    // SC in-game handles are exchanged via the portal so both parties know
+    // who to contact in-game for the asset/aUEC transfer.
+
+    /**
+     * Build a portable snapshot of this org's merchant asset listings.
+     *
+     * Queries all merchant assets with a non-zero merchant_price, resolves
+     * display names via SQL-level COALESCE JOIN on scw_items/scw_commodities,
+     * resolves location names, and returns an array suitable for pushing to
+     * the portal via TradeCollabService::pushListings().
+     *
+     * @return array [{asset_ref, asset_snapshot: {name, asset_type, reference_id, quantity, quality, auec_price, location_name, notes}}]
+     */
+    public function buildMerchantListingSnapshot(): array
+    {
+        $sql = "SELECT a.id, a.asset_type, a.reference_id, a.quantity, a.quality,
+                       a.location_type, a.location_id, a.notes,
+                       COALESCE(it.name, cm.name) AS asset_name,
+                       mp.auec AS merchant_auec
+                FROM assets a
+                LEFT JOIN scw_items it
+                    ON LOWER(a.asset_type) = 'item' AND it.id = a.reference_id
+                LEFT JOIN scw_commodities cm
+                    ON LOWER(a.asset_type) = 'commodity' AND cm.id = a.reference_id
+                LEFT JOIN merchant_price mp ON mp.asset_id = a.id
+                WHERE a.role_context = :roleContext
+                  AND a.status != :emptyStatus
+                  AND mp.auec IS NOT NULL AND mp.auec > 0
+                ORDER BY a.updated_at DESC";
+
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute([
+            ':roleContext'  => SystemRole::MERCHANT->value,
+            ':emptyStatus'  => AssetStatus::EMPTY->value,
+        ]);
+        $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+
+        $scwService = $this->getScwService();
+        $listings = [];
+        foreach ($rows as $row) {
+            $locationName = null;
+            if (!empty($row['location_type']) && !empty($row['location_id'])) {
+                $locationName = $scwService->getLocationLabel(
+                    (string)$row['location_type'],
+                    (int)$row['location_id']
+                );
+            }
+
+            $assetRef = $row['asset_type'] . '-' . $row['reference_id'];
+            $listings[] = [
+                'asset_ref' => $assetRef,
+                'asset_snapshot' => [
+                    'name'          => $row['asset_name'] ?? trans('assets.unknown'),
+                    'asset_type'    => $row['asset_type'],
+                    'reference_id'  => (int)$row['reference_id'],
+                    'quantity'      => (float)$row['quantity'],
+                    'quality'       => (int)$row['quality'],
+                    'auec_price'    => (int)$row['merchant_auec'],
+                    'location_name' => $locationName,
+                    'notes'         => $row['notes'] ?? '',
+                ],
+            ];
+        }
+        return $listings;
+    }
+
+    /**
+     * Phase 1 (Buyer): Create a cross-org purchase order.
+     *
+     * Creates a local CROSS_ORG_PURCHASE operation (PENDING), logs a BUY
+     * action, creates PENDING credit/aUEC rows, and creates a portal order
+     * via TradeCollabService.
+     *
+     * @param int         $listingId     Portal listing id
+     * @param int         $requesterId   Buyer user id
+     * @param ?string     $requesterRole Buyer role context
+     * @param float       $quantity      Requested quantity
+     * @param int         $auecUnitPrice aUEC unit price (from listing snapshot)
+     * @param bool        $payWithCredits Pay with local credits
+     * @param bool        $payWithAuec    Pay with aUEC
+     * @param ?string     $notes         Optional notes
+     * @param ?string     $buyerScHandle  Buyer SC in-game handle (from organization_members)
+     * @return int Operation id (local). Returns 0 if portal order creation fails.
+     */
+    public function purchaseCrossOrgAsset(
+        int $listingId,
+        int $requesterId,
+        ?string $requesterRole,
+        float $quantity,
+        int $auecUnitPrice,
+        bool $payWithCredits,
+        bool $payWithAuec,
+        ?string $notes,
+        ?string $buyerScHandle
+    ): int {
+        if ($quantity <= 0) {
+            throw new \Exception(trans('assets.errors.invalid_request_quantity'));
+        }
+        if (!$payWithCredits && !$payWithAuec) {
+            throw new \Exception(trans('assets.errors.no_payment_method'));
+        }
+
+        $auecCost = $payWithAuec ? (int)round($auecUnitPrice * $quantity) : 0;
+
+        $this->db->beginTransaction();
+        try {
+            $operationService = $this->getOperationService();
+            $operationId = $operationService->createAssetOperation(
+                $requesterId,
+                OperationType::CROSS_ORG_PURCHASE,
+                OperationStatus::PENDING,
+                $notes ?? 'Cross-org purchase request',
+                null,
+                null
+            );
+
+            // Log BUY action (no local asset_id — the asset is in another org's DB)
+            $this->logAction(
+                null,
+                $requesterId,
+                $requesterRole,
+                null,
+                null,
+                AssetAction::BUY,
+                $quantity,
+                $notes,
+                $operationId,
+                AssetRequestType::CROSS_ORG_PURCHASE,
+                AssetStatus::PENDING,
+                false
+            );
+
+            if ($payWithAuec && $auecCost > 0) {
+                $transactionService = $this->getTransactionService();
+                $transactionService->createTransaction(
+                    $requesterId,
+                    \App\Enum\TransactionType::ASSET_PURCHASE,
+                    $auecCost,
+                    '+',
+                    $notes ?? trans('assets.cross_org_purchase_title'),
+                    \App\Enum\TransactionStatus::PENDING,
+                    null,
+                    null,
+                    $requesterRole !== null ? SystemRole::tryFrom($requesterRole) : null,
+                    $operationId
+                );
+            }
+
+            $this->db->commit();
+        } catch (\Exception $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+
+        // Push order to portal (best-effort — if it fails, the local operation
+        // stays PENDING and the user can retry or cancel)
+        $tradeService = new \App\Service\TradeCollabService();
+        $result = $tradeService->createOrder([
+            'listing_id'        => $listingId,
+            'quantity'          => $quantity,
+            'auec_unit_price'   => $auecUnitPrice,
+            'pay_with_credits'  => $payWithCredits,
+            'pay_with_auec'     => $payWithAuec,
+            'notes'             => $notes ?? '',
+            'buyer_sc_handle'   => $buyerScHandle,
+            'buyer_local_op_id' => (string)$operationId,
+        ]);
+
+        if ($result === null || isset($result['error'])) {
+            // Portal order creation failed — cancel the local operation
+            $this->cancelCrossOrgPurchase($operationId, $requesterId);
+            $errorMsg = $result['error'] ?? trans('assets.errors.cross_org_order_failed');
+            throw new \Exception($errorMsg);
+        }
+
+        // Store the portal order id in the operation description for later sync
+        $portalOrderId = (int)($result['order_id'] ?? 0);
+        if ($portalOrderId > 0) {
+            $stmt = $this->db->prepare(
+                'UPDATE operations SET description = :desc WHERE id = :id'
+            );
+            $stmt->execute([
+                ':desc' => 'Cross-org purchase — portal order #' . $portalOrderId,
+                ':id'   => $operationId,
+            ]);
+        }
+
+        return $operationId;
+    }
+
+    /**
+     * Phase 3 (Buyer): Confirm receipt of a cross-org purchase.
+     *
+     * Creates a new local asset in the buyer's hangar (personal context) from
+     * the portal listing snapshot. Confirms PENDING credits (if any). If no
+     * PENDING aUEC transaction remains, auto-completes the operation.
+     *
+     * @param int      $operationId   Local operation id
+     * @param int      $requesterId   Buyer user id
+     * @param array    $assetSnapshot Portal listing snapshot ({name, asset_type, reference_id, quantity, quality, auec_price, location_name, notes})
+     * @return void
+     */
+    public function confirmCrossOrgReceipt(
+        int $operationId,
+        int $requesterId,
+        array $assetSnapshot
+    ): void {
+        $this->db->beginTransaction();
+        try {
+            $referenceId = (int)($assetSnapshot['reference_id'] ?? 0);
+            $assetTypeStr = (string)($assetSnapshot['asset_type'] ?? 'ITEM');
+            $assetType = \App\Enum\AssetType::tryFrom(strtoupper($assetTypeStr)) ?? \App\Enum\AssetType::ITEM;
+            $quantity = (float)($assetSnapshot['quantity'] ?? 0);
+            $quality = (int)($assetSnapshot['quality'] ?? 1000);
+            $notes = (string)($assetSnapshot['notes'] ?? '');
+
+            // Create a new asset in the buyer's personal hangar
+            $this->addAsset(
+                $requesterId,
+                null, // personal context
+                $referenceId,
+                $assetType,
+                $quantity,
+                $quality,
+                $notes,
+                null, null,
+                $operationId
+            );
+
+            // Log receipt confirmation
+            $this->logAction(
+                null,
+                $requesterId,
+                null,
+                null,
+                null,
+                AssetAction::APPROVE,
+                $quantity,
+                'Cross-org purchase receipt confirmed',
+                $operationId,
+                AssetRequestType::CROSS_ORG_PURCHASE,
+                AssetStatus::COMPLETED,
+                false
+            );
+
+            // Check for remaining PENDING aUEC transaction
+            $existingTx = $this->findPendingAuecTransactionForOperation($operationId);
+            if (!$existingTx) {
+                // No aUEC payment pending — auto-complete the operation
+                $this->getOperationService()->forceUpdateOperationStatus(
+                    $operationId,
+                    OperationStatus::COMPLETED
+                );
+            }
+
+            $this->db->commit();
+        } catch (\Exception $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Cancel a cross-org purchase (buyer cancels in phases 1-2).
+     *
+     * Deletes PENDING aUEC transaction, cancels the operation. Credits are
+     * not used in cross-org purchases (no local credit spending — payment is
+     * aUEC only, tracked as a bank_transaction).
+     *
+     * @param int $operationId  Local operation id
+     * @param int $requesterId  Buyer user id
+     * @return void
+     */
+    public function cancelCrossOrgPurchase(int $operationId, int $requesterId): void
+    {
+        $this->db->beginTransaction();
+        try {
+            // Delete PENDING aUEC transaction
+            $existingTx = $this->findPendingAuecTransactionForOperation($operationId);
+            if ($existingTx) {
+                $this->getTransactionService()->deleteTransaction((int)$existingTx['id']);
+            }
+
+            // Log cancellation
+            $this->logAction(
+                null,
+                $requesterId,
+                null,
+                null,
+                null,
+                AssetAction::DENY,
+                0,
+                'Cross-org purchase cancelled by buyer',
+                $operationId,
+                AssetRequestType::CROSS_ORG_PURCHASE,
+                AssetStatus::CANCELLED,
+                false
+            );
+
+            $this->getOperationService()->forceUpdateOperationStatus(
+                $operationId,
+                OperationStatus::CANCELLED
+            );
+
+            $this->db->commit();
+        } catch (\Exception $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Phase 2 (Seller): Approve a cross-org sale.
+     *
+     * Creates a local CROSS_ORG_SALE operation (PENDING) and logs a SELL
+     * action (status=AVAILABLE). Does NOT deduct quantity yet — deduction
+     * happens when the buyer confirms receipt (confirmCrossOrgSaleDispatch).
+     *
+     * @param int      $portalOrderId  Portal order id (for tracking)
+     * @param int      $sellerId       Seller user id
+     * @param int      $localAssetId   Local asset id to sell
+     * @param float    $confirmedQty   Confirmed quantity
+     * @param ?string  $sellerScHandle Seller SC in-game handle
+     * @return int Local operation id
+     */
+    public function approveCrossOrgSale(
+        int $portalOrderId,
+        int $sellerId,
+        int $localAssetId,
+        float $confirmedQty,
+        ?string $sellerScHandle
+    ): int {
+        $asset = $this->getAssetById($localAssetId);
+        if (!$asset) {
+            throw new \Exception(trans('assets.errors.not_found'));
+        }
+        if ($confirmedQty <= 0 || $confirmedQty > $asset->quantity) {
+            throw new \Exception(trans('assets.errors.invalid_request_quantity'));
+        }
+
+        $this->db->beginTransaction();
+        try {
+            $operationService = $this->getOperationService();
+            $operationId = $operationService->createAssetOperation(
+                $sellerId,
+                OperationType::CROSS_ORG_SALE,
+                OperationStatus::PENDING,
+                'Cross-org sale — portal order #' . $portalOrderId,
+                $asset->role_context,
+                $sellerId
+            );
+
+            $this->logAction(
+                $localAssetId,
+                $sellerId,
+                $asset->role_context,
+                null,
+                null,
+                AssetAction::SELL,
+                $confirmedQty,
+                'Cross-org sale approved',
+                $operationId,
+                AssetRequestType::CROSS_ORG_SALE,
+                AssetStatus::AVAILABLE,
+                false
+            );
+
+            $this->db->commit();
+            return $operationId;
+        } catch (\Exception $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Deny a cross-org sale (seller denies in phases 1-2).
+     *
+     * No local operation is created (the seller never accepted). Just logs
+     * a DENY action for audit purposes if a temporary operation was created.
+     *
+     * @param int    $portalOrderId Portal order id
+     * @param int    $sellerId      Seller user id
+     * @param int    $localAssetId  Local asset id
+     * @return void
+     */
+    public function denyCrossOrgSale(int $portalOrderId, int $sellerId, int $localAssetId): void
+    {
+        $asset = $this->getAssetById($localAssetId);
+
+        $this->db->beginTransaction();
+        try {
+            // Create a lightweight operation for audit trail
+            $operationService = $this->getOperationService();
+            $operationId = $operationService->createAssetOperation(
+                $sellerId,
+                OperationType::CROSS_ORG_SALE,
+                OperationStatus::CANCELLED,
+                'Cross-org sale denied — portal order #' . $portalOrderId,
+                $asset?->role_context,
+                $sellerId
+            );
+
+            $this->logAction(
+                $localAssetId,
+                $sellerId,
+                $asset?->role_context,
+                null,
+                null,
+                AssetAction::SELL,
+                0,
+                'Cross-org sale denied by seller',
+                $operationId,
+                AssetRequestType::CROSS_ORG_SALE,
+                AssetStatus::DENIED,
+                false
+            );
+
+            $this->db->commit();
+        } catch (\Exception $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Phase 3b (Seller): Confirm dispatch — deduct the sold quantity.
+     *
+     * Called when the portal notifies the seller that the buyer confirmed
+     * receipt. Deducts quantity from the seller's asset (sets EMPTY if 0)
+     * and completes the seller's operation.
+     *
+     * @param int $operationId  Seller's local operation id
+     * @param int $sellerId     Seller user id
+     * @return void
+     */
+    public function confirmCrossOrgSaleDispatch(int $operationId, int $sellerId): void
+    {
+        // Find the SELL log for this operation
+        $stmt = $this->db->prepare(
+            "SELECT * FROM asset_logs
+             WHERE operation_id = :opId
+               AND request_type = :reqType
+               AND action = :action
+             ORDER BY created_at ASC LIMIT 1"
+        );
+        $stmt->execute([
+            ':opId'    => $operationId,
+            ':reqType' => AssetRequestType::CROSS_ORG_SALE->value,
+            ':action'  => AssetAction::SELL->value,
+        ]);
+        $sellLog = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if (!$sellLog) {
+            throw new \Exception(trans('assets.errors.cross_org_sale_log_not_found'));
+        }
+
+        $assetId = (int)$sellLog['asset_id'];
+        $quantity = (float)$sellLog['quantity'];
+        $asset = $this->getAssetById($assetId);
+        if (!$asset) {
+            throw new \Exception(trans('assets.errors.not_found'));
+        }
+
+        $this->db->beginTransaction();
+        try {
+            // Deduct quantity from the seller's asset
+            $newQty = $asset->quantity - $quantity;
+            if ($newQty <= 0) {
+                $stmtUpd = $this->db->prepare(
+                    "UPDATE assets SET quantity = 0, status = :emptyStatus WHERE id = :id"
+                );
+                $stmtUpd->execute([
+                    ':emptyStatus' => AssetStatus::EMPTY->value,
+                    ':id'          => $assetId,
+                ]);
+            } else {
+                $stmtUpd = $this->db->prepare(
+                    "UPDATE assets SET quantity = :qty WHERE id = :id"
+                );
+                $stmtUpd->execute([':qty' => $newQty, ':id' => $assetId]);
+            }
+
+            // Log dispatch confirmation
+            $this->logAction(
+                $assetId,
+                $sellerId,
+                $asset->role_context,
+                null,
+                null,
+                AssetAction::SELL,
+                $quantity,
+                'Cross-org sale dispatched (asset deducted)',
+                $operationId,
+                AssetRequestType::CROSS_ORG_SALE,
+                AssetStatus::COMPLETED,
+                false
+            );
+
+            $this->getOperationService()->forceUpdateOperationStatus(
+                $operationId,
+                OperationStatus::COMPLETED
+            );
+
+            $this->db->commit();
+        } catch (\Exception $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Cancel a cross-org sale (seller cancels after approval, before dispatch).
+     *
+     * @param int $operationId Seller's local operation id
+     * @param int $sellerId    Seller user id
+     * @return void
+     */
+    public function cancelCrossOrgSale(int $operationId, int $sellerId): void
+    {
+        $this->db->beginTransaction();
+        try {
+            $this->logAction(
+                null,
+                $sellerId,
+                null,
+                null,
+                null,
+                AssetAction::DENY,
+                0,
+                'Cross-org sale cancelled by seller',
+                $operationId,
+                AssetRequestType::CROSS_ORG_SALE,
+                AssetStatus::CANCELLED,
+                false
+            );
+
+            $this->getOperationService()->forceUpdateOperationStatus(
+                $operationId,
+                OperationStatus::CANCELLED
+            );
+
+            $this->db->commit();
+        } catch (\Exception $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Lazy-get ScwService (not injected by default — used for location label resolution).
+     */
+    private ?\App\Service\ScwService $scwService = null;
+
+    private function getScwService(): \App\Service\ScwService
+    {
+        return $this->scwService ??= new \App\Service\ScwService();
     }
 }

@@ -11,10 +11,12 @@ $_historyBase   = $_hangarRoleCtx
     : '/assets/history';
 $_currentPath   = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/assets';
 $_fromParam     = urlencode($_currentPath);
-$_prices        = $prices ?? [];
-$_isBankerView  = $_hangarRoleCtx === SystemRole::BANKER->value;
-$_auecLabel     = trans('assets.auec');
-$_creditsLabel  = trans('assets.credits');
+$_prices         = $prices ?? [];
+$_merchantPrices = $merchantPrices ?? [];
+$_isBankerView   = $_hangarRoleCtx === SystemRole::BANKER->value;
+$_isMerchantView = $_hangarRoleCtx === SystemRole::MERCHANT->value;
+$_auecLabel      = trans('assets.auec');
+$_creditsLabel   = trans('assets.credits');
 ?>
 <div class="card shadow-sm border-0 mb-4">
     <div class="card-header d-flex justify-content-between align-items-center">
@@ -47,7 +49,7 @@ $_creditsLabel  = trans('assets.credits');
                             <th><?= trans('assets.quantity') ?></th>
                             <th><?= trans('assets.quality') ?></th>
                             <th><?= trans('assets.location') ?></th>
-                            <?php if ($_isBankerView): ?>
+                            <?php if ($_isBankerView || $_isMerchantView): ?>
                             <th><?= trans('assets.price') ?></th>
                             <?php endif; ?>
                             <?php if (empty($isSquadView)): ?>
@@ -102,6 +104,19 @@ $_creditsLabel  = trans('assets.credits');
                                     }
                                 ?>
                                 <td><?= $_priceDisplay ?></td>
+                                <?php elseif ($_isMerchantView): ?>
+                                <?php
+                                    $_mPrice = $_merchantPrices[$asset->id] ?? null;
+                                    $_auecM = $_mPrice ? (int)($_mPrice->auec ?? 0) : 0;
+
+                                    // No quality multiplier for merchant — the configured price is final
+                                    if ($_mPrice === null || $_auecM === 0) {
+                                        $_priceDisplay = '<span class="text-muted">' . trans('assets.no_price') . '</span>';
+                                    } else {
+                                        $_priceDisplay = number_format($_auecM, 0, ',', '.') . ' ' . $_auecLabel;
+                                    }
+                                ?>
+                                <td><?= $_priceDisplay ?></td>
                                 <?php endif; ?>
                                 <?php if (empty($isSquadView)): ?>
                                 <td class="text-end">
@@ -110,6 +125,10 @@ $_creditsLabel  = trans('assets.credits');
                                     </a>
                                     <?php if ($_hangarRoleCtx === SystemRole::BANKER->value): ?>
                                     <button class="btn btn-sm btn-outline-warning ms-1" hx-get="/assets/price?id=<?= $asset->id ?>&from=<?= $_fromParam ?>" hx-target="#modal-container" title="<?= trans('assets.configure_price') ?>">
+                                        <i class="bi bi-tag-fill me-1"></i> <?= trans('assets.configure_price') ?>
+                                    </button>
+                                    <?php elseif ($_hangarRoleCtx === SystemRole::MERCHANT->value): ?>
+                                    <button class="btn btn-sm btn-outline-warning ms-1" hx-get="/assets/merchant-price?id=<?= $asset->id ?>&from=<?= $_fromParam ?>" hx-target="#modal-container" title="<?= trans('assets.configure_price') ?>">
                                         <i class="bi bi-tag-fill me-1"></i> <?= trans('assets.configure_price') ?>
                                     </button>
                                     <?php endif; ?>

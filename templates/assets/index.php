@@ -38,6 +38,24 @@ $asset_add_url  = '/assets/add?from=' . urlencode($_currentPath);
             </a>
         </div>
 
+        <?php
+        // Trading card — visible to UNIT_ROLE+ users (any role beyond ACCESS)
+        $roleServiceNav = new \App\Service\RoleService();
+        $showTradingCard = $roleServiceNav->hasUnitRole($user) || $roleServiceNav->hasAdministrationRole($user);
+        ?>
+        <?php if ($showTradingCard): ?>
+        <div class="col-6 col-md-4 col-lg-2">
+            <a href="/assets/trading" class="card h-100 text-decoration-none text-dark shadow-sm admin-card">
+                <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
+                    <div class="mb-lg-3 mb-sm-2 text-primary">
+                        <i class="bi bi-arrow-left-right" style="font-size: 2.5rem;"></i>
+                    </div>
+                    <h6 class="card-title text-primary fw-bold mb-lg-2 mb-sm-1"><?= trans('assets.trading.title') ?></h6>
+                </div>
+            </a>
+        </div>
+        <?php endif; ?>
+
         <?php if (user_can(SystemRole::ADMIN)): ?>
         <div class="col-6 col-md-4 col-lg-2">
             <a href="/assets/admin" class="card h-100 text-decoration-none text-dark shadow-sm admin-card">

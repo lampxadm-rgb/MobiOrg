@@ -37,6 +37,16 @@ $pendingOperations = $pendingOperations ?? [];
     require __DIR__ . '/_pending_operations.php';
     ?>
 
+    <?php // Cross-org trading: incoming orders widget (MERCHANT only) ?>
+    <?php if (strtolower($roleCtx) === SystemRole::MERCHANT->value): ?>
+        <div hx-get="/assets/trade-incoming-widget" hx-trigger="load" hx-swap="innerHTML">
+            <div class="text-center py-3">
+                <span class="spinner-grow spinner-grow-sm text-success"></span>
+                <span class="text-muted ms-1"><?= trans('assets.trading.loading_incoming') ?></span>
+            </div>
+        </div>
+    <?php endif; ?>
+
     <!-- Role Hangar Table -->
     <?php require __DIR__ . '/_hangar_table.php'; ?>
 

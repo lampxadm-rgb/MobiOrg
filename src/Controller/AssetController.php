@@ -71,6 +71,27 @@ class AssetController extends Controller
         return $assets;
     }
 
+    /**
+     * Best-effort push of merchant listings to the portal.
+     * Called after merchant price changes. Only pushes if share_trade is enabled.
+     * Never throws — failures are logged but don't break the user flow.
+     */
+    private function pushTradeListingsIfEnabled(): void
+    {
+        try {
+            $collabClient = new \App\Service\CollabClientService();
+            $settings = $collabClient->getSettings();
+            if ($settings === null || empty($settings['share_trade'])) {
+                return;
+            }
+            $listings = $this->assetService->buildMerchantListingSnapshot();
+            $tradeService = new \App\Service\TradeCollabService();
+            $tradeService->pushListings($listings);
+        } catch (\Throwable $e) {
+            error_log('[Trade] pushTradeListingsIfEnabled failed: ' . $e->getMessage());
+        }
+    }
+
     private function populateOperationLocationNames(array $operations): array
     {
         foreach ($operations as &$op) {
@@ -180,6 +201,12 @@ class AssetController extends Controller
             $prices = $this->assetService->getAllAssetPrices();
         }
 
+        // Merchant view: fetch per-asset merchant prices for the price column
+        $merchantPrices = [];
+        if ($sysRole === SystemRole::MERCHANT) {
+            $merchantPrices = $this->assetService->getAllMerchantPrices();
+        }
+
         $this->render('assets/role_view', [
             'assetsData'        => $assetsData,
             'user'              => $user,
@@ -187,6 +214,7 @@ class AssetController extends Controller
             'isSquadView'       => $isSquadView,
             'squadCaptainInfo'  => $squadCaptainInfo,
             'prices'            => $prices,
+            'merchantPrices'    => $merchantPrices,
         ]);
     }
 
@@ -987,6 +1015,60 @@ class AssetController extends Controller
     }
 
     /**
+     * Configure/edit merchant price for a specific asset (per-asset, not per-reference).
+     * GET: renders modal partial. POST: upserts price via AssetService.
+     * Only accessible by MERCHANT role.
+     */
+    public function merchantPriceEdit(): void
+    {
+        $this->requireAuth();
+        if (!user_can(SystemRole::MERCHANT)) {
+            $this->renderPartial('partials/error_alert', ['message' => trans('assets.errors.unauthorized')]);
+            return;
+        }
+
+        $assetId = (int)($_REQUEST['id'] ?? 0);
+        $asset = $this->assetService->getAssetById($assetId);
+        if (!$asset) {
+            $this->renderPartial('partials/error_alert', ['message' => trans('assets.errors.not_found')]);
+            return;
+        }
+
+        // Only allow pricing assets in the merchant's own hangar
+        $user = clone $this->authService->getCurrentUser();
+        if ($asset->owner_id !== $user->id || $asset->role_context !== SystemRole::MERCHANT->value) {
+            $this->renderPartial('partials/error_alert', ['message' => trans('assets.errors.unauthorized')]);
+            return;
+        }
+
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            $currentPrice = $this->assetService->getMerchantPriceForAsset($assetId);
+            $assets = $this->populateAssetReferences([$asset]);
+            $asset = $assets[0];
+            $this->renderPartial('assets/_merchant_price_modal', [
+                'asset' => $asset,
+                'currentPrice' => $currentPrice,
+                'returnPath' => $this->deriveReturnPath('/assets'),
+            ]);
+            return;
+        }
+
+        // POST: save price (aUEC only — no credits or payment method for merchant)
+        $auec = isset($_POST['auec']) && $_POST['auec'] !== '' ? (int)$_POST['auec'] : null;
+
+        try {
+            $this->assetService->upsertMerchantPrice($assetId, $auec);
+            $this->addFlash('success', trans('assets.messages.merchant_price_updated'));
+
+            // Best-effort: push updated listings to portal if share_trade is enabled
+            $this->pushTradeListingsIfEnabled();
+        } catch (\Exception $e) {
+            $this->addFlash('danger', trans('assets.errors.merchant_price_update_failed', ['message' => $e->getMessage()]));
+        }
+        $this->redirect($this->resolveReturnPath('/assets/merchant'));
+    }
+
+    /**
      * Purchase an asset from the BANKER hangar (Phase 1).
      * GET: renders the purchase modal partial.
      * POST: calls AssetService::purchaseAsset() and redirects.
@@ -1127,5 +1209,263 @@ class AssetController extends Controller
         // Forward without redirect — keeps the browser URL at /assets/.../operation
         $opController = new \App\Controller\OperationController();
         $opController->show();
+    }
+
+    // -------------------------------------------------------------------------
+    // Cross-Org Merchant Trading
+    // -------------------------------------------------------------------------
+
+    /**
+     * Trading browse page — shows other orgs' merchant listings + outgoing orders.
+     *
+     * GET /assets/trading
+     * Visible to any UNIT_ROLE+ user (any role beyond ACCESS).
+     * "Request Purchase" button visible only to MERCHANT.
+     */
+    public function trading(): void
+    {
+        $this->requireAuth();
+
+        $user = clone $this->authService->getCurrentUser();
+        $roles = $user->getRolesArray();
+
+        // Guard: must have at least one role beyond ACCESS (any UNIT_ROLE+)
+        $roleService = new \App\Service\RoleService();
+        $hasUnitRolePlus = $roleService->hasUnitRole($user)
+            || $roleService->hasAdministrationRole($user);
+        if (!$hasUnitRolePlus) {
+            $this->addFlash('danger', trans('assets.errors.unauthorized'));
+            $this->redirect('/assets');
+            return;
+        }
+
+        $isMerchant = user_can(SystemRole::MERCHANT);
+
+        // Fetch listings and outgoing orders from portal (best-effort)
+        $tradeService = new \App\Service\TradeCollabService();
+        $listingsResult = $tradeService->getListings();
+        $listings = $listingsResult['listings'] ?? [];
+
+        $outgoingResult = $tradeService->listOutgoingOrders();
+        $outgoingOrders = $outgoingResult['orders'] ?? [];
+
+        $this->render('assets/trading', [
+            'user'           => $user,
+            'listings'       => $listings,
+            'outgoingOrders' => $outgoingOrders,
+            'isMerchant'     => $isMerchant,
+        ]);
+    }
+
+    /**
+     * Purchase modal for a cross-org listing.
+     * GET: renders the purchase modal partial.
+     * POST: creates the cross-org purchase order.
+     *
+     * GET/POST /assets/trading/purchase
+     */
+    public function tradePurchase(): void
+    {
+        $this->requireAuth();
+        if (!user_can(SystemRole::MERCHANT)) {
+            $this->addFlash('danger', trans('assets.errors.unauthorized'));
+            $this->redirect('/assets/trading');
+            return;
+        }
+
+        $listingId = (int)($_REQUEST['listing_id'] ?? 0);
+        if ($listingId <= 0) {
+            $this->addFlash('danger', trans('assets.errors.cross_org_listing_not_found'));
+            $this->redirect('/assets/trading');
+            return;
+        }
+
+        $tradeService = new \App\Service\TradeCollabService();
+        $listing = $tradeService->getListing($listingId);
+        if ($listing === null || isset($listing['error'])) {
+            $this->addFlash('danger', trans('assets.errors.cross_org_listing_not_found'));
+            $this->redirect('/assets/trading');
+            return;
+        }
+
+        $user = clone $this->authService->getCurrentUser();
+
+        // Resolve buyer SC handle from organization_members (no fallback)
+        $scMembersSync = new \App\Service\ScMembersSyncService();
+        $scMember = $scMembersSync->findByUserId($user->id);
+        $buyerScHandle = $scMember ? ($scMember['handle'] ?? null) : null;
+
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            // GET: render modal
+            $this->renderPartial('assets/_trade_purchase_modal', [
+                'listing'       => $listing,
+                'buyerScHandle' => $buyerScHandle,
+            ]);
+            return;
+        }
+
+        // POST: create the order
+        $quantity = (float)($_POST['quantity'] ?? 0);
+        $payWithAuec = isset($_POST['pay_auec']);
+        $payWithCredits = isset($_POST['pay_credits']);
+        $notes = trim((string)($_POST['notes'] ?? ''));
+
+        $snapshot = $listing['asset_snapshot'] ?? [];
+        $auecUnitPrice = (int)($snapshot['auec_price'] ?? 0);
+
+        try {
+            $operationId = $this->assetService->purchaseCrossOrgAsset(
+                $listingId,
+                $user->id,
+                $user->getRolesArray()[0] ?? null,
+                $quantity,
+                $auecUnitPrice,
+                $payWithCredits,
+                $payWithAuec,
+                $notes,
+                $buyerScHandle
+            );
+            $this->addFlash('success', trans('assets.trading.order_created'));
+        } catch (\Exception $e) {
+            $this->addFlash('danger', $e->getMessage());
+        }
+        $this->redirect('/assets/trading');
+    }
+
+    /**
+     * Manage a trade order (approve, deny, confirm receipt, cancel).
+     * POST /assets/trade-manage
+     */
+    public function tradeManage(): void
+    {
+        $this->requireAuth();
+
+        $action = trim((string)($_POST['action'] ?? ''));
+        $portalOrderId = (int)($_POST['portal_order_id'] ?? 0);
+        $user = clone $this->authService->getCurrentUser();
+
+        $tradeService = new \App\Service\TradeCollabService();
+        $order = $tradeService->getOrder($portalOrderId);
+        if ($order === null || isset($order['error'])) {
+            $this->addFlash('danger', trans('assets.errors.cross_org_order_not_found'));
+            $this->redirect($_POST['return_to'] ?? '/assets/trading');
+            return;
+        }
+
+        // Determine if this user is the buyer or seller
+        $tradeService2 = new \App\Service\TradeCollabService();
+        $orgId = $tradeService2->getOrgIdForHost();
+        $isBuyer = $orgId !== null && $order['buyer_org']['id'] === $orgId;
+        $isSeller = $orgId !== null && $order['seller_org']['id'] === $orgId;
+
+        if (!$isBuyer && !$isSeller) {
+            $this->addFlash('danger', trans('assets.errors.cross_org_not_authorized'));
+            $this->redirect('/assets/trading');
+            return;
+        }
+
+        try {
+            switch ($action) {
+                case 'approve':
+                    if (!$isSeller) {
+                        throw new \Exception(trans('assets.errors.cross_org_not_authorized'));
+                    }
+                    if (!user_can(SystemRole::MERCHANT)) {
+                        throw new \Exception(trans('assets.errors.unauthorized'));
+                    }
+                    $localAssetId = (int)($_POST['local_asset_id'] ?? 0);
+                    $confirmedQty = (float)($_POST['confirmed_quantity'] ?? $order['quantity']);
+
+                    // Resolve seller SC handle
+                    $scMembersSync = new \App\Service\ScMembersSyncService();
+                    $scMember = $scMembersSync->findByUserId($user->id);
+                    $sellerScHandle = $scMember ? ($scMember['handle'] ?? null) : null;
+
+                    $localOpId = $this->assetService->approveCrossOrgSale(
+                        $portalOrderId,
+                        $user->id,
+                        $localAssetId,
+                        $confirmedQty,
+                        $sellerScHandle
+                    );
+                    $tradeService->updateOrderStatus(
+                        $portalOrderId,
+                        'approved',
+                        (string)$localOpId,
+                        $sellerScHandle
+                    );
+                    $this->addFlash('success', trans('assets.trading.sale_approved'));
+                    break;
+
+                case 'deny':
+                    if (!$isSeller) {
+                        throw new \Exception(trans('assets.errors.cross_org_not_authorized'));
+                    }
+                    if (!user_can(SystemRole::MERCHANT)) {
+                        throw new \Exception(trans('assets.errors.unauthorized'));
+                    }
+                    $localAssetId = (int)($_POST['local_asset_id'] ?? 0);
+                    $this->assetService->denyCrossOrgSale($portalOrderId, $user->id, $localAssetId);
+                    $tradeService->updateOrderStatus($portalOrderId, 'denied');
+                    $this->addFlash('success', trans('assets.trading.sale_denied'));
+                    break;
+
+                case 'confirm_receipt':
+                    if (!$isBuyer) {
+                        throw new \Exception(trans('assets.errors.cross_org_not_authorized'));
+                    }
+                    $assetSnapshot = $order['asset_snapshot'] ?? [];
+                    // Use the confirmed quantity from the order, not the listing snapshot
+                    $assetSnapshot['quantity'] = $order['quantity'];
+                    $this->assetService->confirmCrossOrgReceipt($order['buyer_local_op_id'] ? (int)$order['buyer_local_op_id'] : 0, $user->id, $assetSnapshot);
+                    $tradeService->updateOrderStatus($portalOrderId, 'receipt_confirmed');
+                    $this->addFlash('success', trans('assets.trading.receipt_confirmed'));
+                    break;
+
+                case 'cancel':
+                    if ($isBuyer) {
+                        $localOpId = (int)($order['buyer_local_op_id'] ?? 0);
+                        if ($localOpId > 0) {
+                            $this->assetService->cancelCrossOrgPurchase($localOpId, $user->id);
+                        }
+                        $tradeService->updateOrderStatus($portalOrderId, 'cancelled');
+                    } elseif ($isSeller) {
+                        $localOpId = (int)($order['seller_local_op_id'] ?? 0);
+                        if ($localOpId > 0) {
+                            $this->assetService->cancelCrossOrgSale($localOpId, $user->id);
+                        }
+                        $tradeService->updateOrderStatus($portalOrderId, 'cancelled');
+                    }
+                    $this->addFlash('success', trans('assets.trading.order_cancelled'));
+                    break;
+
+                default:
+                    throw new \Exception(trans('assets.errors.cross_org_invalid_action'));
+            }
+        } catch (\Exception $e) {
+            $this->addFlash('danger', $e->getMessage());
+        }
+
+        $this->redirect($_POST['return_to'] ?? '/assets/trading');
+    }
+
+    /**
+     * HTMX widget: incoming trade orders for the merchant view.
+     * GET /assets/trade-incoming-widget
+     */
+    public function tradeIncomingWidget(): void
+    {
+        $this->requireAuth();
+        if (!user_can(SystemRole::MERCHANT)) {
+            return;
+        }
+
+        $tradeService = new \App\Service\TradeCollabService();
+        $result = $tradeService->listIncomingOrders(true);
+        $orders = $result['orders'] ?? [];
+
+        $this->renderPartial('assets/_trade_incoming_orders', [
+            'orders' => $orders,
+        ]);
     }
 }

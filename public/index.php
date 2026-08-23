@@ -79,6 +79,7 @@ $postOnlyRoutes = [
     '/vehicles/update-loaners',
     // Assets (state-changing — POST-only endpoints, no GET form-render)
     '/assets/share',
+    '/assets/trade-manage',
     // Bank (state-changing submit endpoints)
     '/bank/admin/manage-funds/submit',
     '/bank/events/submit',
@@ -352,8 +353,17 @@ $routes = [
     'GET /assets/org'           => [\App\Controller\AssetController::class, 'orgView'],
     'GET /assets/price'         => [\App\Controller\AssetController::class, 'priceEdit'],
     'POST /assets/price'        => [\App\Controller\AssetController::class, 'priceEdit'],
+    'GET /assets/merchant-price' => [\App\Controller\AssetController::class, 'merchantPriceEdit'],
+    'POST /assets/merchant-price' => [\App\Controller\AssetController::class, 'merchantPriceEdit'],
     'GET /assets/purchase'      => [\App\Controller\AssetController::class, 'purchase'],
     'POST /assets/purchase'     => [\App\Controller\AssetController::class, 'purchase'],
+
+    // --- ASSETS: Cross-Org Trading ---
+    'GET /assets/trading'                 => [\App\Controller\AssetController::class, 'trading'],
+    'GET /assets/trading/purchase'        => [\App\Controller\AssetController::class, 'tradePurchase'],
+    'POST /assets/trading/purchase'       => [\App\Controller\AssetController::class, 'tradePurchase'],
+    'POST /assets/trade-manage'           => [\App\Controller\AssetController::class, 'tradeManage'],
+    'GET /assets/trade-incoming-widget'   => [\App\Controller\AssetController::class, 'tradeIncomingWidget'],
 
     // --- BANK ---
     'GET /bank'                           => [\App\Controller\BankController::class, 'index'],

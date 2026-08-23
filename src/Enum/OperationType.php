@@ -17,6 +17,8 @@ enum OperationType: string
     case ASSET_ADDITION = 'ASSET_ADDITION';
     case ASSET_REMOVAL = 'ASSET_REMOVAL';
     case ASSET_PURCHASE = 'ASSET_PURCHASE';
+    case CROSS_ORG_PURCHASE = 'CROSS_ORG_PURCHASE';
+    case CROSS_ORG_SALE = 'CROSS_ORG_SALE';
 
     case EVENT = 'EVENT';
     case EVENT_PAYMENT = 'EVENT_PAYMENT';
@@ -58,6 +60,8 @@ enum OperationType: string
             self::ASSET_REQUEST->value,
             self::ASSET_ADDITION->value,
             self::ASSET_REMOVAL->value,
+            self::CROSS_ORG_PURCHASE->value,
+            self::CROSS_ORG_SALE->value,
             self::ASSET_PURCHASE->value,
             self::EVENT->value,
         ];

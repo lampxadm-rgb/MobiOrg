@@ -61,15 +61,28 @@ try {
 
     echo "[" . date('Y-m-d H:i:s') . "] Built " . count($listings) . " merchant listing(s).\n";
 
-    $tradeService = new \App\Service\TradeCollabService();
-    $result = $tradeService->pushListings($listings);
+    // Diff check: only push when the listing snapshot actually changed since
+    // the last successful push. This avoids hitting the portal registry API
+    // every 5 minutes with identical data (log flood + unnecessary DB writes).
+    $stateFile = sys_get_temp_dir() . '/dsc_trade_listings_hash.txt';
+    $currentHash = md5(json_encode($listings) ?: '');
+    $lastHash = (string)@file_get_contents($stateFile);
 
-    if ($result === null) {
-        echo "[" . date('Y-m-d H:i:s') . "] ERROR: pushListings failed (portal unreachable).\n";
-    } elseif (isset($result['error'])) {
-        echo "[" . date('Y-m-d H:i:s') . "] ERROR: pushListings returned error: " . $result['error'] . "\n";
+    if ($currentHash === $lastHash) {
+        echo "[" . date('Y-m-d H:i:s') . "] Listings unchanged (hash match). Skipping push.\n";
     } else {
-        echo "[" . date('Y-m-d H:i:s') . "] Pushed " . ($result['count'] ?? 0) . " listing(s) to portal.\n";
+        $tradeService = new \App\Service\TradeCollabService();
+        $result = $tradeService->pushListings($listings);
+
+        if ($result === null) {
+            echo "[" . date('Y-m-d H:i:s') . "] ERROR: pushListings failed (portal unreachable).\n";
+        } elseif (isset($result['error'])) {
+            echo "[" . date('Y-m-d H:i:s') . "] ERROR: pushListings returned error: " . $result['error'] . "\n";
+        } else {
+            // Only record the hash on a successful push
+            @file_put_contents($stateFile, $currentHash);
+            echo "[" . date('Y-m-d H:i:s') . "] Pushed " . ($result['count'] ?? 0) . " listing(s) to portal.\n";
+        }
     }
 } catch (\Throwable $e) {
     echo "[" . date('Y-m-d H:i:s') . "] EXCEPTION: " . $e->getMessage() . "\n";

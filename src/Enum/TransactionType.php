@@ -16,6 +16,7 @@ enum TransactionType: string
     case OUTGO = 'OUTGO';
     case ADJUSTMENT = 'ADJUSTMENT';
     case ASSET_PURCHASE = 'ASSET_PURCHASE';
+    case CROSS_ORG_SALE = 'CROSS_ORG_SALE';
 
     // Wipe / periodic close
     case WIPE_AUEC = 'WIPE_AUEC';

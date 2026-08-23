@@ -794,7 +794,11 @@ class OperationService
         $eventPendingPriority   = $this->buildEventPendingPriorityOrder($prioritizeOwnPendingEvent);
         ['amount' => $amountCase, 'sign' => $signCase] = $this->buildAmountSignCaseExpressions($params, $prioritizeOwnPendingEvent);
 
-        $bankTypes = implode("','", array_merge(OperationType::getBankTypes(), [OperationType::ASSET_PURCHASE->value]));
+        $bankTypes = implode("','", array_merge(OperationType::getBankTypes(), [
+            OperationType::ASSET_PURCHASE->value,
+            OperationType::CROSS_ORG_PURCHASE->value,
+            OperationType::CROSS_ORG_SALE->value,
+        ]));
 
         return "SELECT o.*, u.username AS created_by_username, mu.username AS manager_username,
                        dt.id AS display_transaction_id,

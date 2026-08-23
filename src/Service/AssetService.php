@@ -287,6 +287,36 @@ class AssetService
         return $row ? new Asset($row) : null;
     }
 
+    /**
+     * Find the local MERCHANT asset matching the given type + reference_id.
+     * Used by cross-org trade approval to resolve the local asset from an
+     * order's asset_snapshot (which contains asset_type + reference_id but
+     * not the local asset id).
+     *
+     * Returns the first non-empty MERCHANT stack matching the type + ref, or null.
+     */
+    public function findMerchantAssetByTypeAndRef(string $assetType, int $referenceId): ?Asset
+    {
+        $sql = "SELECT a.*, u.username as owner_username
+                FROM assets a
+                JOIN users u ON a.owner_id = u.id
+                WHERE a.asset_type = :type
+                  AND a.reference_id = :refId
+                  AND a.role_context = :role
+                  AND a.status != :emptyStatus
+                ORDER BY a.id ASC
+                LIMIT 1";
+        $stmt = $this->db->prepare($sql);
+        $stmt->bindValue(':type', $assetType, \PDO::PARAM_STR);
+        $stmt->bindValue(':refId', $referenceId, \PDO::PARAM_INT);
+        $stmt->bindValue(':role', SystemRole::MERCHANT->value, \PDO::PARAM_STR);
+        $stmt->bindValue(':emptyStatus', AssetStatus::EMPTY->value, \PDO::PARAM_STR);
+        $stmt->execute();
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+
+        return $row ? new Asset($row) : null;
+    }
+
     public function updateAssetShareStatus(int $assetId, int $ownerId, ?string $roleContext, bool $isShared, ?int $operationId = null): bool
     {
         $asset = $this->getAssetById($assetId);
@@ -2697,6 +2727,30 @@ class AssetService
     }
 
     /**
+     * Find the PENDING CROSS_ORG_SALE bank transaction for a seller's sale operation.
+     * Returns the transaction row as array, or null.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function findPendingSaleTransactionForOperation(int $operationId): ?array
+    {
+        $stmt = $this->db->prepare(
+            "SELECT * FROM bank_transactions
+             WHERE operation_id = :op
+               AND transaction_type = :type
+               AND status = :pending
+             ORDER BY id ASC LIMIT 1"
+        );
+        $stmt->execute([
+            ':op' => $operationId,
+            ':type' => \App\Enum\TransactionType::CROSS_ORG_SALE->value,
+            ':pending' => \App\Enum\TransactionStatus::PENDING->value,
+        ]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        return $row ?: null;
+    }
+
+    /**
      * Phase 2 — BANKER/owner confirms availability and sets/updates the price.
      *
      * - Updates asset_price if auec/credits changed or were missing
@@ -3173,7 +3227,8 @@ class AssetService
         bool $payWithCredits,
         bool $payWithAuec,
         ?string $notes,
-        ?string $buyerScHandle
+        ?string $buyerScHandle,
+        ?string $assetName = null
     ): int {
         if ($quantity <= 0) {
             throw new \Exception(trans('assets.errors.invalid_request_quantity'));
@@ -3184,6 +3239,13 @@ class AssetService
 
         $auecCost = $payWithAuec ? (int)round($auecUnitPrice * $quantity) : 0;
 
+        // Build a composite notes string that includes the asset name for the
+        // asset_log (since there is no local asset row to JOIN on for display).
+        $logNotes = $notes ?? '';
+        if ($assetName !== null && $assetName !== '') {
+            $logNotes = $assetName . ($notes !== null && $notes !== '' ? ' — ' . $notes : '');
+        }
+
         $this->db->beginTransaction();
         try {
             $operationService = $this->getOperationService();
@@ -3192,20 +3254,22 @@ class AssetService
                 OperationType::CROSS_ORG_PURCHASE,
                 OperationStatus::PENDING,
                 $notes ?? 'Cross-org purchase request',
-                null,
-                null
+                SystemRole::MERCHANT->value,
+                $requesterId
             );
 
-            // Log BUY action (no local asset_id — the asset is in another org's DB)
+            // Log BUY action (no local asset_id — the asset is in another org's DB).
+            // Set target_role_context to 'merchant' so the operation detail shows
+            // the MERCHANT account as the counterpart.
             $this->logAction(
                 null,
                 $requesterId,
                 $requesterRole,
                 null,
-                null,
+                SystemRole::MERCHANT->value,
                 AssetAction::BUY,
                 $quantity,
-                $notes,
+                $logNotes,
                 $operationId,
                 AssetRequestType::CROSS_ORG_PURCHASE,
                 AssetStatus::PENDING,
@@ -3218,11 +3282,11 @@ class AssetService
                     $requesterId,
                     \App\Enum\TransactionType::ASSET_PURCHASE,
                     $auecCost,
-                    '+',
-                    $notes ?? trans('assets.cross_org_purchase_title'),
+                    '-',
+                    $logNotes ?? trans('assets.cross_org_purchase_title'),
                     \App\Enum\TransactionStatus::PENDING,
                     null,
-                    null,
+                    SystemRole::MERCHANT,
                     $requesterRole !== null ? SystemRole::tryFrom($requesterRole) : null,
                     $operationId
                 );
@@ -3279,15 +3343,19 @@ class AssetService
      * the portal listing snapshot. Confirms PENDING credits (if any). If no
      * PENDING aUEC transaction remains, auto-completes the operation.
      *
-     * @param int      $operationId   Local operation id
-     * @param int      $requesterId   Buyer user id
-     * @param array    $assetSnapshot Portal listing snapshot ({name, asset_type, reference_id, quantity, quality, auec_price, location_name, notes})
+     * @param int         $operationId   Local operation id
+     * @param int         $requesterId   Buyer user id
+     * @param array       $assetSnapshot Portal listing snapshot ({name, asset_type, reference_id, quantity, quality, auec_price, location_name, notes})
+     * @param string|null $locationType  Optional location type (e.g. 'landing_zone', 'outpost')
+     * @param int|null    $locationId    Optional location id
      * @return void
      */
     public function confirmCrossOrgReceipt(
         int $operationId,
         int $requesterId,
-        array $assetSnapshot
+        array $assetSnapshot,
+        ?string $locationType = null,
+        ?int $locationId = null
     ): void {
         $this->db->beginTransaction();
         try {
@@ -3298,7 +3366,7 @@ class AssetService
             $quality = (int)($assetSnapshot['quality'] ?? 1000);
             $notes = (string)($assetSnapshot['notes'] ?? '');
 
-            // Create a new asset in the buyer's personal hangar
+            // Create a new asset in the buyer's personal hangar (optionally at a selected location)
             $this->addAsset(
                 $requesterId,
                 null, // personal context
@@ -3307,7 +3375,8 @@ class AssetService
                 $quantity,
                 $quality,
                 $notes,
-                null, null,
+                $locationType,
+                $locationId,
                 $operationId
             );
 
@@ -3409,6 +3478,7 @@ class AssetService
      * @param int      $localAssetId   Local asset id to sell
      * @param float    $confirmedQty   Confirmed quantity
      * @param ?string  $sellerScHandle Seller SC in-game handle
+     * @param int       $auecUnitPrice aUEC unit price (0 = no aUEC involved)
      * @return int Local operation id
      */
     public function approveCrossOrgSale(
@@ -3416,7 +3486,8 @@ class AssetService
         int $sellerId,
         int $localAssetId,
         float $confirmedQty,
-        ?string $sellerScHandle
+        ?string $sellerScHandle,
+        int $auecUnitPrice = 0
     ): int {
         $asset = $this->getAssetById($localAssetId);
         if (!$asset) {
@@ -3452,6 +3523,24 @@ class AssetService
                 AssetStatus::AVAILABLE,
                 false
             );
+
+            // Create PENDING incoming aUEC transaction for the seller (MERCHANT account)
+            $auecTotal = $auecUnitPrice * (int)$confirmedQty;
+            if ($auecUnitPrice > 0 && $auecTotal > 0) {
+                $transactionService = $this->getTransactionService();
+                $transactionService->createTransaction(
+                    $sellerId,
+                    \App\Enum\TransactionType::CROSS_ORG_SALE,
+                    $auecTotal,
+                    '+',
+                    'Cross-org sale — portal order #' . $portalOrderId,
+                    \App\Enum\TransactionStatus::PENDING,
+                    $sellerId,
+                    SystemRole::MERCHANT,
+                    $asset->role_context !== null ? SystemRole::tryFrom($asset->role_context) : null,
+                    $operationId
+                );
+            }
 
             $this->db->commit();
             return $operationId;
@@ -3588,6 +3677,15 @@ class AssetService
                 false
             );
 
+            // Confirm the PENDING CROSS_ORG_SALE transaction (aUEC received)
+            $existingTx = $this->findPendingSaleTransactionForOperation($operationId);
+            if ($existingTx) {
+                $this->getTransactionService()->updateTransactionStatus(
+                    (int)$existingTx['id'],
+                    \App\Enum\TransactionStatus::COMPLETED
+                );
+            }
+
             $this->getOperationService()->forceUpdateOperationStatus(
                 $operationId,
                 OperationStatus::COMPLETED
@@ -3613,6 +3711,12 @@ class AssetService
     {
         $this->db->beginTransaction();
         try {
+            // Delete PENDING CROSS_ORG_SALE transaction if it exists
+            $existingTx = $this->findPendingSaleTransactionForOperation($operationId);
+            if ($existingTx) {
+                $this->getTransactionService()->deleteTransaction((int)$existingTx['id']);
+            }
+
             $this->logAction(
                 null,
                 $sellerId,

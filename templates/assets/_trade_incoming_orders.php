@@ -13,10 +13,7 @@ $statusBadgeMap = [
     'denied'           => 'bg-danger',
 ];
 ?>
-<div class="card mb-4" id="trade-incoming-card"
-     hx-get="/assets/trade-incoming-widget"
-     hx-trigger="load, every 60s"
-     hx-swap="outerHTML">
+<div class="card mb-4" id="trade-incoming-card">
     <div class="card-header d-flex justify-content-between align-items-center">
         <span><i class="bi bi-arrow-down-left me-1"></i><?= trans('assets.trading.incoming_orders') ?></span>
         <?php if (!empty($orders)): ?>
@@ -37,7 +34,7 @@ $statusBadgeMap = [
                             <th><?= trans('assets.qty') ?></th>
                             <th><?= trans('assets.trading.price_auec') ?></th>
                             <th><?= trans('assets.trading.status') ?></th>
-                            <th class="text-end"><?= trans('general.actions') ?></th>
+                            <th class="text-end"><?= trans('common.actions') ?></th>
                         </tr>
                     </thead>
                     <tbody>
@@ -49,6 +46,7 @@ $statusBadgeMap = [
                             $canApprove = $status === 'pending';
                             $canDeny = $status === 'pending';
                             $canCancel = $status === 'approved';
+                            $canConfirmDispatch = $status === 'receipt_confirmed';
                             $orderTotal = (int)($order['auec_unit_price'] ?? 0) * (float)($order['quantity'] ?? 0);
                             ?>
                             <tr>
@@ -86,7 +84,7 @@ $statusBadgeMap = [
                                             <input type="hidden" name="return_to" value="<?= htmlspecialchars($_currentPath) ?>">
                                             <button type="submit" class="btn btn-sm btn-outline-danger"
                                                     onclick="return confirm('<?= trans('assets.trading.deny_confirm') ?>')">
-                                                <i class="bi bi-x-circle"></i> <?= trans('general.deny') ?>
+                                                <i class="bi bi-x-circle"></i> <?= trans('assets.deny') ?>
                                             </button>
                                         </form>
                                     <?php endif; ?>
@@ -99,6 +97,18 @@ $statusBadgeMap = [
                                             <button type="submit" class="btn btn-sm btn-outline-secondary"
                                                     onclick="return confirm('<?= trans('assets.trading.cancel_confirm') ?>')">
                                                 <i class="bi bi-x-circle"></i> <?= trans('general.cancel') ?>
+                                            </button>
+                                        </form>
+                                    <?php endif; ?>
+                                    <?php if ($canConfirmDispatch): ?>
+                                        <form method="post" action="/assets/trade-manage" class="d-inline">
+                                            <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                            <input type="hidden" name="action" value="confirm_dispatch">
+                                            <input type="hidden" name="portal_order_id" value="<?= (int)$order['id'] ?>">
+                                            <input type="hidden" name="return_to" value="<?= htmlspecialchars($_currentPath) ?>">
+                                            <button type="submit" class="btn btn-sm btn-success"
+                                                    onclick="return confirm('<?= trans('assets.trading.dispatch_confirm') ?>')">
+                                                <i class="bi bi-truck"></i> <?= trans('assets.trading.confirm_dispatch') ?>
                                             </button>
                                         </form>
                                     <?php endif; ?>

@@ -1326,7 +1326,8 @@ class AssetController extends Controller
                 $payWithCredits,
                 $payWithAuec,
                 $notes,
-                $buyerScHandle
+                $buyerScHandle,
+                $snapshot['name'] ?? null
             );
             $this->addFlash('success', trans('assets.trading.order_created'));
         } catch (\Exception $e) {
@@ -1376,19 +1377,33 @@ class AssetController extends Controller
                     if (!user_can(SystemRole::MERCHANT)) {
                         throw new \Exception(trans('assets.errors.unauthorized'));
                     }
-                    $localAssetId = (int)($_POST['local_asset_id'] ?? 0);
                     $confirmedQty = (float)($_POST['confirmed_quantity'] ?? $order['quantity']);
+
+                    // Resolve local asset from the order's asset snapshot
+                    $snap = $order['asset_snapshot'] ?? [];
+                    $assetType = (string)($snap['asset_type'] ?? '');
+                    $referenceId = (int)($snap['reference_id'] ?? 0);
+                    $localAsset = null;
+                    if ($assetType !== '' && $referenceId > 0) {
+                        $localAsset = $this->assetService->findMerchantAssetByTypeAndRef($assetType, $referenceId);
+                    }
+                    if ($localAsset === null) {
+                        throw new \Exception(trans('assets.errors.not_found'));
+                    }
+                    $localAssetId = $localAsset->id;
 
                     // Resolve seller SC handle: organization_members.handle first, fallback to users.sc_handle
                     $scMembersSync = new \App\Service\ScMembersSyncService();
                     $sellerScHandle = $scMembersSync->resolveHandle($user->id);
 
+                    $auecUnitPrice = (int)($order['auec_unit_price'] ?? 0);
                     $localOpId = $this->assetService->approveCrossOrgSale(
                         $portalOrderId,
                         $user->id,
                         $localAssetId,
                         $confirmedQty,
-                        $sellerScHandle
+                        $sellerScHandle,
+                        $auecUnitPrice
                     );
                     $tradeService->updateOrderStatus(
                         $portalOrderId,
@@ -1406,7 +1421,14 @@ class AssetController extends Controller
                     if (!user_can(SystemRole::MERCHANT)) {
                         throw new \Exception(trans('assets.errors.unauthorized'));
                     }
-                    $localAssetId = (int)($_POST['local_asset_id'] ?? 0);
+                    $snap = $order['asset_snapshot'] ?? [];
+                    $assetType = (string)($snap['asset_type'] ?? '');
+                    $referenceId = (int)($snap['reference_id'] ?? 0);
+                    $localAsset = null;
+                    if ($assetType !== '' && $referenceId > 0) {
+                        $localAsset = $this->assetService->findMerchantAssetByTypeAndRef($assetType, $referenceId);
+                    }
+                    $localAssetId = $localAsset?->id ?? 0;
                     $this->assetService->denyCrossOrgSale($portalOrderId, $user->id, $localAssetId);
                     $tradeService->updateOrderStatus($portalOrderId, 'denied');
                     $this->addFlash('success', trans('assets.trading.sale_denied'));
@@ -1419,7 +1441,26 @@ class AssetController extends Controller
                     $assetSnapshot = $order['asset_snapshot'] ?? [];
                     // Use the confirmed quantity from the order, not the listing snapshot
                     $assetSnapshot['quantity'] = $order['quantity'];
-                    $this->assetService->confirmCrossOrgReceipt($order['buyer_local_op_id'] ? (int)$order['buyer_local_op_id'] : 0, $user->id, $assetSnapshot);
+
+                    // Parse optional location selection (composite "type-id" format, hyphen separator)
+                    $locationInput = trim((string)($_POST['location'] ?? ''));
+                    $locationType = null;
+                    $locationId = null;
+                    if ($locationInput !== '') {
+                        $parsed = \App\Enum\LocationType::parseComposite($locationInput, '-');
+                        if ($parsed !== null) {
+                            $locationType = $parsed['type'];
+                            $locationId = $parsed['id'];
+                        }
+                    }
+
+                    $this->assetService->confirmCrossOrgReceipt(
+                        $order['buyer_local_op_id'] ? (int)$order['buyer_local_op_id'] : 0,
+                        $user->id,
+                        $assetSnapshot,
+                        $locationType,
+                        $locationId
+                    );
                     $tradeService->updateOrderStatus($portalOrderId, 'receipt_confirmed');
                     $this->addFlash('success', trans('assets.trading.receipt_confirmed'));
                     break;
@@ -1439,6 +1480,19 @@ class AssetController extends Controller
                         $tradeService->updateOrderStatus($portalOrderId, 'cancelled');
                     }
                     $this->addFlash('success', trans('assets.trading.order_cancelled'));
+                    break;
+
+                case 'confirm_dispatch':
+                    if (!$isSeller) {
+                        throw new \Exception(trans('assets.errors.cross_org_not_authorized'));
+                    }
+                    $localOpId = (int)($order['seller_local_op_id'] ?? 0);
+                    if ($localOpId <= 0) {
+                        throw new \Exception(trans('assets.errors.cross_org_sale_log_not_found'));
+                    }
+                    $this->assetService->confirmCrossOrgSaleDispatch($localOpId, $user->id);
+                    $tradeService->updateOrderStatus($portalOrderId, 'completed');
+                    $this->addFlash('success', trans('assets.trading.sale_dispatched'));
                     break;
 
                 default:
@@ -1462,8 +1516,11 @@ class AssetController extends Controller
             return;
         }
 
+        // Use markNotified=false — the widget shows ALL active incoming orders,
+        // not just unnotified ones. The notified_at flag is used only for the
+        // dashboard count widget (like the collab requests notification flow).
         $tradeService = new \App\Service\TradeCollabService();
-        $result = $tradeService->listIncomingOrders(true);
+        $result = $tradeService->listIncomingOrders(false);
         $orders = $result['orders'] ?? [];
 
         $this->renderPartial('assets/_trade_incoming_orders', [

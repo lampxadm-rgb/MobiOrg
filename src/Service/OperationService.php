@@ -187,6 +187,42 @@ class OperationService
     }
 
     /**
+     * Find the single generic EVENT PENDING operation (not linked to any event).
+     *
+     * A "generic" operation is an EVENT-type PENDING operation with no rows in
+     * discord_events referencing it via operation_id. This is the shared
+     * "Sell Group" operation that sell_group events (operation_id IS NULL)
+     * contribute movements to until one of them is assigned to it via
+     * EventService::assignOperationToEvent().
+     *
+     * By design there is at most ONE such operation at any time. If a bug
+     * temporarily allows multiple, ORDER BY id DESC LIMIT 1 returns the most
+     * recent (the bug is tracked for a future fix).
+     *
+     * @return int|null  Operation id, or null if no generic PENDING operation exists.
+     */
+    public function getGenericPendingEventOperation(): ?int
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT o.id
+             FROM operations o
+             WHERE o.type = :type
+               AND o.status = :status
+               AND NOT EXISTS (
+                   SELECT 1 FROM discord_events de WHERE de.operation_id = o.id
+               )
+             ORDER BY o.id DESC
+             LIMIT 1"
+        );
+        $stmt->execute([
+            ':type'   => OperationType::EVENT->value,
+            ':status' => OperationStatus::PENDING->value,
+        ]);
+        $id = $stmt->fetchColumn();
+        return $id !== false ? (int)$id : null;
+    }
+
+    /**
      * Get pending EVENT operations filtered by user participation.
      *
      * Only returns operations the user can add transactions to:

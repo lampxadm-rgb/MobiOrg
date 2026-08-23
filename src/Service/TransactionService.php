@@ -150,6 +150,26 @@ class TransactionService
         return (int)$stmt->fetchColumn();
     }
 
+    /**
+     * Get the signed net cash of an operation's approved transactions.
+     *
+     * Sums COMPLETED + CONFIRMED bank_transactions for the operation, applying
+     * the sign ('+' adds, '-' subtracts). Mirrors the inline calculation in
+     * templates/operation/_event_summary.php ($operationCashNet) and the SQL
+     * pattern in getRoleFunds(). Positive = surplus, negative = deficit.
+     */
+    public function getOperationCashTotal(int $operationId): int
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT COALESCE(SUM(CASE WHEN sign = '+' THEN amount ELSE -amount END), 0) AS total
+            FROM bank_transactions
+            WHERE operation_id = :operation_id
+              AND status IN ('COMPLETED', 'CONFIRMED')
+        ");
+        $stmt->execute([':operation_id' => $operationId]);
+        return (int)$stmt->fetchColumn();
+    }
+
     public function getUserRoleFunds(int $userId, ?SystemRole $role): int
     {
         if ($role === null) {

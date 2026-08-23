@@ -486,6 +486,9 @@ return [
       'deleting' => 'Eliminazione...',
       'delete_msg_long' => 'Sei sicuro di voler eliminare questo evento discord? La cancellazione rimuoverà anche l\'evento dal server e non è reversibile.',
       'publish_msg_long' => 'Sei sicuro di voler pubblicare questo evento sul server Discord?',
+      'linked_operation' => 'Operazione Collegata',
+      'operation_cash' => 'Cassa (approvata)',
+      'sell_group_no_operation' => 'Nessuna operazione creata',
     ],
   ],
   'bank' => 

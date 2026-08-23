@@ -52,6 +52,17 @@ class OperationController extends Controller
             return $this->redirect('/bank');
         }
 
+        // Read the `from` query param (ReturnPathResolver convention) so the
+        // detail page "back" button returns to the referring page (e.g. an
+        // event show page). Validated against open-redirect: must start with
+        // a single leading slash. When absent, the template falls back to its
+        // path-derived backUrl logic (for /assets/{role}/operation etc.).
+        $fromParam = trim((string)($_GET['from'] ?? ''));
+        $backUrl = null;
+        if ($fromParam !== '' && $fromParam[0] === '/' && !str_starts_with($fromParam, '//')) {
+            $backUrl = $fromParam;
+        }
+
         // Always render the unified template with ALL data
         $this->render('operation/detail', [
             'operation'        => $context['detail']['operation'],
@@ -62,6 +73,7 @@ class OperationController extends Controller
             'sellGroupEvents'  => $context['sellGroupEvents'],
             'unassignedEvents' => $context['unassignedEvents'],
             'permissions'      => $context['permissions'],
+            'backUrl'          => $backUrl,
         ]);
     }
 

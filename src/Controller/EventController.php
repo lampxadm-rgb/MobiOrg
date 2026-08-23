@@ -23,6 +23,8 @@ class EventController extends Controller
     private EventCategoryService $eventCategoryService;
     private ?EventCollabService $eventCollab = null;
     private ?CollabClientService $collabClient = null;
+    private ?\App\Service\TransactionService $transactionService = null;
+    private ?\App\Service\OperationService $operationService = null;
 
     public function __construct()
     {
@@ -45,6 +47,22 @@ class EventController extends Controller
     private function collabClient(): CollabClientService
     {
         return $this->collabClient ??= new CollabClientService();
+    }
+
+    /**
+     * Lazy TransactionService getter (used to compute operation cash).
+     */
+    private function transactionService(): \App\Service\TransactionService
+    {
+        return $this->transactionService ??= new \App\Service\TransactionService();
+    }
+
+    /**
+     * Lazy OperationService getter (used to look up the generic Sell Group operation).
+     */
+    private function operationService(): \App\Service\OperationService
+    {
+        return $this->operationService ??= new \App\Service\OperationService();
     }
 
     public function index(): void
@@ -229,6 +247,20 @@ class EventController extends Controller
             }
         }
 
+        // Operation link + cash for the show page.
+        // - If the event has a direct operation_id → use it.
+        // - Else if sell_group=1 → look up the generic EVENT PENDING operation
+        //   (the shared "Sell Group" operation not yet linked to any event).
+        // - Else → no operation to show.
+        $directOpId = (int)($event['operation_id'] ?? 0);
+        $isSellGroup = (int)($event['sell_group'] ?? 0) === 1;
+        $linkedOperationId = $directOpId > 0
+            ? $directOpId
+            : ($isSellGroup ? $this->operationService()->getGenericPendingEventOperation() : null);
+        $operationCash = $linkedOperationId !== null
+            ? $this->transactionService()->getOperationCashTotal($linkedOperationId)
+            : null;
+
         $this->render('events/show', [
             'event' => $event,
             'user' => $user,
@@ -250,6 +282,9 @@ class EventController extends Controller
             'starcommsLaunchers' => $starcommsLaunchers,
             'eventId' => $eventId,
             'eventEnded' => $eventEnded,
+            'linkedOperationId' => $linkedOperationId,
+            'operationCash' => $operationCash,
+            'isSellGroup' => $isSellGroup,
         ]);
     }
 

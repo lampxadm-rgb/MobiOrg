@@ -36,33 +36,41 @@ $isSalaryPaymentOp = ($operation->type ?? '') === \App\Enum\OperationType::SALAR
 $managerRole = strtoupper($permissions['manager_role'] ?? 'PERSONAL');
 if ($managerRole === strtoupper(SystemRole::UNIT_ROLE->value)) $managerRole = 'PERSONAL';
 
-// Back URL and operation path — derive from current path to preserve role context
-$backUrl = '/bank';
+// Back URL and operation path — derive from current path to preserve role context.
+// If the controller passed a `backUrl` (from the `from` query param, e.g. when
+// arriving from an event show page), use it directly; otherwise derive from
+// the current request path (for /assets/{role}/operation and /bank/{role}/operation).
+$backUrl = $backUrl ?? null;
 $operationPath = '/bank/operation'; // default for /operation?id=X URLs
 $viewContext = null; // Role context derived from URL path (null = personal, 'admin'|'banker'|'captain'|'merchant' = role-specific)
 $currentPath = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
-if (str_starts_with($currentPath, '/assets')) {
-    // Asset operation: back goes to the parent path (e.g. /assets/captain/operation → /assets/captain)
-    $trimmedPath = rtrim($currentPath, '/');
-    if (str_ends_with($trimmedPath, '/operation')) {
-        $backUrl = substr($trimmedPath, 0, -strlen('/operation'));
+if ($backUrl === null) {
+    if (str_starts_with($currentPath, '/assets')) {
+        // Asset operation: back goes to the parent path (e.g. /assets/captain/operation → /assets/captain)
+        $trimmedPath = rtrim($currentPath, '/');
+        if (str_ends_with($trimmedPath, '/operation')) {
+            $backUrl = substr($trimmedPath, 0, -strlen('/operation'));
+        } else {
+            $backUrl = '/assets';
+        }
+        // Derive view context from assets path
+        if (preg_match('#^/assets/(admin|banker|captain|merchant|storekeeper)/#', $currentPath, $assetMatch)) {
+            $viewContext = $assetMatch[1];
+        }
+    } elseif (preg_match('#^/bank/(admin|banker|captain|merchant)/operation#', $currentPath, $roleMatch)) {
+        // Bank role-specific operation: back goes to the role dashboard (e.g. /bank/banker/operation → /bank/banker)
+        $backUrl = '/bank/' . $roleMatch[1];
+        $operationPath = '/bank/' . $roleMatch[1] . '/operation';
+        $viewContext = $roleMatch[1];
+    } elseif (str_starts_with($currentPath, '/bank/')) {
+        // Other bank sub-pages: derive back URL from path
+        $trimmedPath = rtrim($currentPath, '/');
+        if (str_ends_with($trimmedPath, '/operation')) {
+            $backUrl = substr($trimmedPath, 0, -strlen('/operation'));
+        }
     } else {
-        $backUrl = '/assets';
-    }
-    // Derive view context from assets path
-    if (preg_match('#^/assets/(admin|banker|captain|merchant|storekeeper)/#', $currentPath, $assetMatch)) {
-        $viewContext = $assetMatch[1];
-    }
-} elseif (preg_match('#^/bank/(admin|banker|captain|merchant)/operation#', $currentPath, $roleMatch)) {
-    // Bank role-specific operation: back goes to the role dashboard (e.g. /bank/banker/operation → /bank/banker)
-    $backUrl = '/bank/' . $roleMatch[1];
-    $operationPath = '/bank/' . $roleMatch[1] . '/operation';
-    $viewContext = $roleMatch[1];
-} elseif (str_starts_with($currentPath, '/bank/')) {
-    // Other bank sub-pages: derive back URL from path
-    $trimmedPath = rtrim($currentPath, '/');
-    if (str_ends_with($trimmedPath, '/operation')) {
-        $backUrl = substr($trimmedPath, 0, -strlen('/operation'));
+        // /operation?id=X with no `from` param — default back to /bank
+        $backUrl = '/bank';
     }
 }
 $currentUri = $_SERVER['REQUEST_URI'];

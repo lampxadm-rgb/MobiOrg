@@ -476,6 +476,50 @@
     </div>
 </div>
 
+<?php
+    // ===================================================================
+    // LINKED OPERATION / SELL GROUP BLOCK (below the event card)
+    // - If the event has an operation_id (or is a sell_group event with a
+    //   generic PENDING operation available) → link to /operation?id=XX
+    //   + the operation's approved-transactions cash net.
+    // - If sell_group=1 but no generic operation exists yet → badge only.
+    // The link uses the `from` param (ReturnPathResolver convention) so
+    // the operation detail "back" button returns to this event page.
+    // ===================================================================
+    $linkedOperationId = $linkedOperationId ?? null;
+    $operationCash     = $operationCash ?? null;
+    $isSellGroup       = $isSellGroup ?? false;
+?>
+<?php if ($linkedOperationId !== null || $isSellGroup): ?>
+<div class="card mb-3">
+    <div class="card-body py-2">
+        <?php if ($linkedOperationId !== null): ?>
+            <?php
+                $cashAbs    = abs((int)$operationCash);
+                $cashSign   = $operationCash >= 0 ? '+' : '-';
+                $cashClass  = $operationCash >= 0 ? 'text-success' : 'text-danger';
+                $opLinkFrom = '/events/show?id=' . (int)$event['id'];
+                $opLink     = '/operation?id=' . (int)$linkedOperationId . '&from=' . urlencode($opLinkFrom);
+            ?>
+            <p class="mb-0">
+                <i class="bi bi-link-45deg"></i>
+                <strong><?= trans('events.show.linked_operation') ?>:</strong>
+                <a href="<?= htmlspecialchars($opLink) ?>" class="fw-bold"><?= '#' . (int)$linkedOperationId ?></a>
+                &nbsp;
+                <strong><?= trans('events.show.operation_cash') ?>:</strong>
+                <span class="fw-bold <?= $cashClass ?>"><?= $cashSign ?><?= number_format($cashAbs, 0, ',', '.') ?></span> aUEC
+            </p>
+        <?php else: ?>
+            <p class="mb-0 text-muted">
+                <i class="bi bi-tag"></i>
+                <span class="badge bg-secondary"><?= trans('events.sell_group') ?></span>
+                <?= trans('events.show.sell_group_no_operation') ?>
+            </p>
+        <?php endif; ?>
+    </div>
+</div>
+<?php endif; ?>
+
 <?php if (isset($canManageEvent) && $canManageEvent): ?>
 <!-- Modal Conferma Pubblicazione / Aggiornamento -->
 <div class="modal fade" id="publishEventModal" tabindex="-1" aria-labelledby="publishEventModalLabel" aria-hidden="true">

@@ -2,7 +2,7 @@
 /**
  * @var App\Model\User|null $user
  * @var array $listings       Portal trade listings [{listing_id, org, asset_ref, asset_snapshot, updated_at}]
- * @var array $outgoingOrders Portal outgoing orders [{id, listing_id, buyer_org, seller_org, asset_snapshot, quantity, auec_unit_price, pay_with_credits, pay_with_auec, notes, status, buyer_sc_handle, seller_sc_handle, ...}]
+ * @var array $outgoingOrders Portal outgoing orders [{id, listing_id, buyer_org, seller_org, asset_snapshot, quantity, auec_unit_price, pay_with_credits, pay_with_auec, notes, status, buyer_sc_handle, seller_sc_handle, buyer_local_op_id, buyer_op_status, ...}]
  * @var bool $isMerchant      Whether the current user can purchase (MERCHANT role)
  */
 use App\Enum\SystemRole;
@@ -10,13 +10,21 @@ use App\Enum\SystemRole;
 $_currentPath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/assets/trading';
 $_currentPathFull = $_SERVER['REQUEST_URI'] ?? '/assets/trading';
 
-$statusBadgeMap = [
+// Portal order status badge map (the seller-side order lifecycle)
+$portalStatusBadgeMap = [
     'pending'          => 'bg-warning text-dark',
     'approved'         => 'bg-info text-dark',
     'receipt_confirmed'=> 'bg-primary',
     'completed'        => 'bg-success',
     'cancelled'        => 'bg-secondary',
     'denied'           => 'bg-danger',
+];
+
+// Local operation status badge map (the buyer's CROSS_ORG_PURCHASE operation)
+$opStatusBadgeMap = [
+    'PENDING'   => 'bg-warning text-dark',
+    'COMPLETED' => 'bg-success',
+    'CANCELLED' => 'bg-secondary',
 ];
 ?>
 <div class="container-fluid p-0">
@@ -118,7 +126,8 @@ $statusBadgeMap = [
                                 <th><?= trans('assets.qty') ?></th>
                                 <th><?= trans('assets.trading.price_auec') ?></th>
                                 <th><?= trans('assets.trading.sc_handle_seller') ?></th>
-                                <th><?= trans('assets.trading.status') ?></th>
+                                <th><?= trans('assets.trading.op_status') ?></th>
+                                <th><?= trans('assets.trading.portal_status') ?></th>
                                 <th class="text-end"><?= trans('general.actions') ?></th>
                             </tr>
                         </thead>
@@ -126,9 +135,11 @@ $statusBadgeMap = [
                             <?php foreach ($outgoingOrders as $order): ?>
                                 <?php
                                 $snap = $order['asset_snapshot'] ?? [];
-                                $status = $order['status'] ?? 'pending';
-                                $badgeClass = $statusBadgeMap[$status] ?? 'bg-secondary';
+                                $portalStatus = $order['status'] ?? 'pending';
+                                $portalBadge = $portalStatusBadgeMap[$portalStatus] ?? 'bg-secondary';
                                 $buyerOpId = (int)($order['buyer_local_op_id'] ?? 0);
+                                $opStatus = $order['buyer_op_status'] ?? null;
+                                $opBadge = $opStatus !== null ? ($opStatusBadgeMap[$opStatus] ?? 'bg-secondary') : 'bg-secondary';
                                 ?>
                                 <tr>
                                     <td><span class="badge bg-success"><?= htmlspecialchars($order['seller_org']['name'] ?? '?') ?></span></td>
@@ -142,7 +153,16 @@ $statusBadgeMap = [
                                             <span class="text-muted"><?= trans('assets.trading.sc_handle_pending_seller') ?></span>
                                         <?php endif; ?>
                                     </td>
-                                    <td><span class="badge <?= $badgeClass ?>"><?= trans('assets.trade_status.' . $status) ?></span></td>
+                                    <td>
+                                        <?php if ($opStatus !== null): ?>
+                                            <span class="badge <?= $opBadge ?>"><?= trans('operations.status.' . strtolower($opStatus)) ?></span>
+                                        <?php else: ?>
+                                            <span class="text-muted">—</span>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td>
+                                        <span class="badge <?= $portalBadge ?>"><?= trans('assets.trade_status.' . $portalStatus) ?></span>
+                                    </td>
                                     <td class="text-end">
                                         <?php if ($buyerOpId > 0): ?>
                                             <a href="/assets/merchant/operation?id=<?= $buyerOpId ?>"

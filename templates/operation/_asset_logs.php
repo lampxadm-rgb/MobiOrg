@@ -978,21 +978,26 @@ $statusColors = [
 
                                 // ─────────────────────────────────────────────────────────
                                 // CROSS_ORG_SALE — AVAILABLE (SELL row) → informational text
-                                // The seller auto-dispatches when the portal order status is
-                                // 'completed' (buyer confirmed receipt). This happens via
-                                // AssetController::trading() page load + cron. No action
-                                // button needed on the SELL row itself — just status info.
+                                // The seller manually confirms aUEC receipt via the "Confirm
+                                // Transaction" button (in detail.php, visible when portal order
+                                // status = 'receipt_confirmed'). No action button on the SELL
+                                // row itself — just status info.
                                 // ─────────────────────────────────────────────────────────
                                 elseif ($logRequestType === AssetRequestType::CROSS_ORG_SALE->value
                                     && $logActionVal === AssetAction::SELL->value
                                     && $logStatus === AssetStatus::AVAILABLE->value):
                             ?>
                                 <span class="text-muted small">
-                                    <?php if (($portalOrder ?? null) !== null && trim((string)($portalOrder['status'] ?? '')) === 'approved'): ?>
-                                        <?= trans('assets.trade_status.waiting_buyer') ?>
-                                    <?php else: ?>
-                                        <?= trans('assets.trade_status.sale_pending') ?>
-                                    <?php endif; ?>
+                                    <?php
+                                    $portalSt = $portalOrder ? trim((string)($portalOrder['status'] ?? '')) : '';
+                                    if ($portalSt === 'approved'):
+                                        echo trans('assets.trade_status.waiting_buyer');
+                                    elseif ($portalSt === 'receipt_confirmed'):
+                                        echo trans('assets.trade_status.waiting_seller_auec');
+                                    else:
+                                        echo trans('assets.trade_status.sale_pending');
+                                    endif;
+                                    ?>
                                 </span>
                             <?php
                                 // No else/endif — falls through to the final else below if conditions not met.

@@ -49,7 +49,7 @@ $canCrossOrgCancel = $isCrossOrgPurchase && $isPendingOp && $canManageAsset
 $canCrossOrgCancelSale = $isCrossOrgSale && $isPendingOp && $canManageAsset
     && $portalOrder !== null && in_array($crossOrgOrderStatus, ['pending', 'approved'], true);
 $canCrossOrgConfirmSale = $isCrossOrgSale && $isPendingOp && $canManageAsset
-    && $portalOrder !== null && $crossOrgOrderStatus === 'completed';
+    && $portalOrder !== null && $crossOrgOrderStatus === 'receipt_confirmed';
 $managerRole = strtoupper($permissions['manager_role'] ?? 'PERSONAL');
 if ($managerRole === strtoupper(SystemRole::UNIT_ROLE->value)) $managerRole = 'PERSONAL';
 

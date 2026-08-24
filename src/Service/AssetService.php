@@ -317,6 +317,35 @@ class AssetService
         return $row ? new Asset($row) : null;
     }
 
+    /**
+     * Lightweight batch fetch of operation statuses by operation IDs.
+     *
+     * Returns a map of [operationId => statusString] (e.g. 'PENDING',
+     * 'COMPLETED', 'CANCELLED').  Missing operations are omitted from the
+     * result.  Used to enrich cross-org trading tables with the *local*
+     * operation status without the overhead of getOperationById().
+     *
+     * @param array<int,int> $operationIds
+     * @return array<int,string> keyed by operation id
+     */
+    public function getOperationStatusesByIds(array $operationIds): array
+    {
+        $ids = array_values(array_filter(array_map('intval', $operationIds), fn($id) => $id > 0));
+        if (empty($ids)) {
+            return [];
+        }
+        // Unique IDs only
+        $ids = array_values(array_unique($ids));
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+        $stmt = $this->db->prepare("SELECT id, status FROM operations WHERE id IN ($placeholders)");
+        $stmt->execute($ids);
+        $result = [];
+        foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $result[(int)$row['id']] = (string)$row['status'];
+        }
+        return $result;
+    }
+
     public function updateAssetShareStatus(int $assetId, int $ownerId, ?string $roleContext, bool $isShared, ?int $operationId = null): bool
     {
         $asset = $this->getAssetById($assetId);
@@ -3341,8 +3370,15 @@ class AssetService
      * Phase 3 (Buyer): Confirm receipt of a cross-org purchase.
      *
      * Creates a new local asset in the buyer's MERCHANT hangar from
-     * the portal listing snapshot. Confirms PENDING credits (if any). If no
-     * PENDING aUEC transaction remains, auto-completes the operation.
+     * the portal listing snapshot, backfills the BUY log with the new
+     * asset_id, updates the BUY log to COMPLETED, and logs the receipt
+     * confirmation.
+     *
+     * IMPORTANT: The buyer's PENDING ASSET_PURCHASE bank_transaction is
+     * NOT confirmed here and the operation stays PENDING. The transaction
+     * (and tax) are applied later — see confirmCrossOrgPurchaseCompletion()
+     * — when the seller confirms aUEC receipt and the portal order status
+     * becomes 'completed'.
      *
      * @param int         $operationId   Local operation id
      * @param int         $requesterId   Buyer user id
@@ -3385,6 +3421,9 @@ class AssetService
             $this->db->prepare("UPDATE asset_logs SET asset_id = :asset_id WHERE operation_id = :op_id AND action = 'BUY' AND asset_id IS NULL")
                 ->execute([':asset_id' => $asset->id, ':op_id' => $operationId]);
 
+            // Update the original BUY log to COMPLETED
+            $this->updateFirstWorkflowLogStatus($operationId, AssetRequestType::CROSS_ORG_PURCHASE, AssetStatus::COMPLETED->value);
+
             // Log receipt confirmation
             $this->logAction(
                 $asset->id,
@@ -3401,17 +3440,57 @@ class AssetService
                 false
             );
 
-            // Confirm the buyer's PENDING ASSET_PURCHASE bank_transaction:
-            // add the in-game transfer tax (Star Citizen aUEC transfer fee) and
-            // confirm to COMPLETED, then complete the operation. The workflow
-            // completes when the buyer confirms receipt (no separate dispatch
-            // step needed).
+            // NOTE: The PENDING ASSET_PURCHASE bank_transaction is intentionally
+            // left untouched here. The buyer confirms receipt of the ASSET, but
+            // the aUEC transaction stays PENDING until the seller confirms they
+            // received the aUEC in-game. At that point the portal order status
+            // becomes 'completed' and the buyer's container auto-completes via
+            // confirmCrossOrgPurchaseCompletion() (cron + page-load detection).
+            // The operation also stays PENDING — it will be completed by
+            // confirmCrossOrgPurchaseCompletion() when the transaction is
+            // confirmed.
+
+            $this->db->commit();
+        } catch (\Exception $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Phase 4 (Buyer): Auto-completion when the portal order becomes 'completed'.
+     *
+     * Called by cron/trade_orders_sync.php and AssetController::trading() when
+     * the portal order status is 'completed' (the seller confirmed aUEC receipt).
+     * Adds the in-game transfer tax to the PENDING ASSET_PURCHASE transaction,
+     * confirms it to COMPLETED, logs the auto-confirmation, and completes the
+     * buyer's CROSS_ORG_PURCHASE operation.
+     *
+     * @param int $operationId Buyer's local CROSS_ORG_PURCHASE operation id
+     * @param int $buyerId     Buyer user id
+     * @return void
+     */
+    public function confirmCrossOrgPurchaseCompletion(int $operationId, int $buyerId): void
+    {
+        // Idempotency guard: if the operation is already COMPLETED, do nothing.
+        $opCheck = $this->db->prepare('SELECT status FROM operations WHERE id = :id');
+        $opCheck->execute([':id' => $operationId]);
+        $opRow = $opCheck->fetch(\PDO::FETCH_ASSOC);
+        if ($opRow && $opRow['status'] === OperationStatus::COMPLETED->value) {
+            return;
+        }
+
+        $this->db->beginTransaction();
+        try {
+            // Find the PENDING ASSET_PURCHASE transaction for this operation
             $pendingTx = $this->findPendingAuecTransactionForOperation($operationId);
             if ($pendingTx !== null) {
                 $txId = (int)$pendingTx['id'];
                 $originalAmount = (int)$pendingTx['amount'];
 
-                // Calculate the in-game transfer tax
+                // Calculate the in-game transfer tax (Star Citizen aUEC transfer fee)
                 $taxPercentage = $this->getTransactionService()->getTaxPercentage();
                 $taxAmount = (int)round($originalAmount * ($taxPercentage / 100));
                 $newAmount = $originalAmount + $taxAmount;
@@ -3423,12 +3502,23 @@ class AssetService
                     \App\Enum\TransactionStatus::COMPLETED
                 );
 
+                // Find the asset_id from the BUY log for the audit log
+                $stmtBuy = $this->db->prepare(
+                    "SELECT asset_id, quantity FROM asset_logs
+                     WHERE operation_id = :opId AND action = 'BUY'
+                     ORDER BY created_at ASC LIMIT 1"
+                );
+                $stmtBuy->execute([':opId' => $operationId]);
+                $buyLog = $stmtBuy->fetch(\PDO::FETCH_ASSOC);
+                $assetId = $buyLog ? (int)$buyLog['asset_id'] : null;
+                $quantity = $buyLog ? (float)$buyLog['quantity'] : 0;
+
                 // Log the auto-confirmation with tax info for audit trail
                 $this->logAction(
-                    $asset->id,
-                    $requesterId,
+                    $assetId,
+                    $buyerId,
                     \App\Enum\SystemRole::MERCHANT->value,
-                    $requesterId,
+                    $buyerId,
                     \App\Enum\SystemRole::MERCHANT->value,
                     AssetAction::APPROVE,
                     $quantity,
@@ -3443,9 +3533,7 @@ class AssetService
             }
 
             // Complete the buyer's operation only when no movements are still
-            // PENDING (bank_transactions, asset_logs, user_credits). If pending
-            // movements remain the operation stays PENDING and will be
-            // auto-completed by a later dispatch/cron cycle once they clear.
+            // PENDING (bank_transactions, asset_logs, user_credits).
             if (!$this->getOperationService()->hasPendingMovements($operationId)) {
                 $this->getOperationService()->forceUpdateOperationStatus(
                     $operationId,
@@ -3658,11 +3746,15 @@ class AssetService
     }
 
     /**
-     * Phase 3b (Seller): Confirm dispatch — deduct the sold quantity.
+     * Phase 3b (Seller): Confirm aUEC receipt — deduct the sold quantity.
      *
-     * Called when the portal notifies the seller that the buyer confirmed
-     * receipt. Deducts quantity from the seller's asset (sets EMPTY if 0)
-     * and completes the seller's operation.
+     * Called when the seller manually confirms they received the aUEC in-game
+     * from the buyer (the buyer has already confirmed asset receipt → portal
+     * order status 'receipt_confirmed'). Deducts quantity from the seller's
+     * asset (sets EMPTY if 0), confirms the PENDING CROSS_ORG_SALE transaction
+     * to COMPLETED, and completes the seller's operation. After this, the
+     * controller pushes the portal order to 'completed', which triggers the
+     * buyer's container to auto-complete via confirmCrossOrgPurchaseCompletion().
      *
      * @param int $operationId  Seller's local operation id
      * @param int $sellerId     Seller user id
@@ -3723,7 +3815,8 @@ class AssetService
                 $stmtUpd->execute([':qty' => $newQty, ':id' => $assetId]);
             }
 
-            // Log dispatch confirmation
+            // Log aUEC receipt confirmation (seller confirms they received
+            // the in-game aUEC from the buyer — this also deducts the asset).
             $this->logAction(
                 $assetId,
                 $sellerId,
@@ -3732,7 +3825,7 @@ class AssetService
                 null,
                 AssetAction::SELL,
                 $quantity,
-                'Cross-org sale dispatched (asset deducted)',
+                trans('assets.cross_org_sale_auec_confirmed'),
                 $operationId,
                 AssetRequestType::CROSS_ORG_SALE,
                 AssetStatus::COMPLETED,

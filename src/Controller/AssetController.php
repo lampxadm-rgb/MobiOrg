@@ -1256,33 +1256,62 @@ class AssetController extends Controller
         $outgoingResult = $tradeService->listOutgoingOrders();
         $outgoingOrders = $outgoingResult['orders'] ?? [];
 
-        // Seller-side auto-dispatch: when the buyer has confirmed receipt (order
-        // status = 'completed'), the seller's container auto-runs the dispatch
-        // logic — deducts the sold asset quantity, confirms the seller's PENDING
-        // CROSS_ORG_SALE transaction, and completes the seller's operation.
-        // This replaces the manual "Confirm Dispatch" button (Phase 4 removed).
-        // Also runs in cron/trade_orders_sync.php for offline sellers.
-        $autoDispatched = 0;
-        $incomingResult = $tradeService->listIncomingOrders(false);
-        $incomingOrders = $incomingResult['orders'] ?? [];
-        foreach ($incomingOrders as $order) {
+        // Enrich outgoing orders with the local buyer operation status
+        // (PENDING / COMPLETED / CANCELLED).  The portal 'status' field is the
+        // portal *order* status (pending/approved/completed/cancelled/denied),
+        // not the local operation status.  We fetch the local operation status
+        // in a single batch query so the template can show both.
+        $buyerOpIds = [];
+        foreach ($outgoingOrders as $order) {
+            $opId = (int)($order['buyer_local_op_id'] ?? 0);
+            if ($opId > 0) {
+                $buyerOpIds[] = $opId;
+            }
+        }
+        $opStatuses = $this->assetService->getOperationStatusesByIds($buyerOpIds);
+        foreach ($outgoingOrders as &$order) {
+            $opId = (int)($order['buyer_local_op_id'] ?? 0);
+            $order['buyer_op_status'] = $opStatuses[$opId] ?? null;
+        }
+        unset($order);
+
+        // Buyer-side auto-completion: when the seller confirms aUEC receipt
+        // (portal order status = 'completed'), the buyer's container auto-runs
+        // the completion logic — adds the in-game transfer tax to the PENDING
+        // ASSET_PURCHASE transaction, confirms it to COMPLETED, and completes
+        // the buyer's CROSS_ORG_PURCHASE operation.
+        // Also runs in cron/trade_orders_sync.php for offline buyers.
+        $autoCompleted = 0;
+        foreach ($outgoingOrders as $order) {
             if (($order['status'] ?? '') !== 'completed') {
                 continue;
             }
-            $sellerOpId = (int)($order['seller_local_op_id'] ?? 0);
-            if ($sellerOpId <= 0) {
+            $buyerOpId = (int)($order['buyer_local_op_id'] ?? 0);
+            if ($buyerOpId <= 0) {
+                continue;
+            }
+            // Only auto-complete if the local operation is still PENDING
+            $opStatus = $opStatuses[$buyerOpId] ?? null;
+            if ($opStatus !== \App\Enum\OperationStatus::PENDING->value) {
                 continue;
             }
             try {
-                $this->assetService->confirmCrossOrgSaleDispatch($sellerOpId, $user->id);
-                $autoDispatched++;
+                $this->assetService->confirmCrossOrgPurchaseCompletion($buyerOpId, $user->id);
+                $autoCompleted++;
             } catch (\Exception $e) {
                 // Best-effort — don't crash the page if one order fails
-                error_log('trade auto-dispatch failed for op ' . $sellerOpId . ': ' . $e->getMessage());
+                error_log('trade auto-completion failed for op ' . $buyerOpId . ': ' . $e->getMessage());
             }
         }
-        if ($autoDispatched > 0) {
-            $this->addFlash('success', trans('assets.trading.auto_dispatched_orders', ['count' => $autoDispatched]));
+        if ($autoCompleted > 0) {
+            // Refresh operation statuses after auto-completion
+            $opStatuses = $this->assetService->getOperationStatusesByIds($buyerOpIds);
+            foreach ($outgoingOrders as &$order) {
+                $opId = (int)($order['buyer_local_op_id'] ?? 0);
+                $order['buyer_op_status'] = $opStatuses[$opId] ?? null;
+            }
+            unset($order);
+            $this->addFlash('success', trans('assets.trading.auto_confirmed_orders', ['count' => $autoCompleted]));
         }
 
         $this->render('assets/trading', [
@@ -1501,9 +1530,11 @@ class AssetController extends Controller
                         $locationType,
                         $locationId
                     );
-                    // New 3-phase workflow: receipt confirmation completes the
-                    // order directly (Phase 4 / seller dispatch removed).
-                    $tradeService->updateOrderStatus($portalOrderId, 'completed');
+                    // Receipt confirmation creates the local asset + updates logs.
+                    // The portal order goes to 'receipt_confirmed' (NOT 'completed')
+                    // — the order is completed only after the seller confirms aUEC
+                    // receipt. The buyer's PENDING transaction stays PENDING.
+                    $tradeService->updateOrderStatus($portalOrderId, 'receipt_confirmed');
                     $this->addFlash('success', trans('assets.trading.receipt_confirmed'));
                     break;
 

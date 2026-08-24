@@ -787,7 +787,11 @@ class OperationController extends Controller
                     }
                 }
 
-                // Confirm receipt — creates local asset, confirms aUEC transaction, completes operation
+                // Confirm receipt — creates local asset + updates logs.
+                // The PENDING ASSET_PURCHASE transaction stays PENDING and the
+                // operation stays PENDING — the aUEC transaction is confirmed
+                // later when the seller confirms aUEC receipt (portal order →
+                // 'completed') via confirmCrossOrgPurchaseCompletion().
                 $crossOrgAssetService = new \App\Service\AssetService();
                 $crossOrgAssetService->confirmCrossOrgReceipt(
                     $operationId,
@@ -797,9 +801,11 @@ class OperationController extends Controller
                     $locationId
                 );
 
-                // Update the portal order status to completed
+                // Update the portal order status to 'receipt_confirmed' (NOT
+                // 'completed' — the order is completed only after the seller
+                // confirms aUEC receipt).
                 try {
-                    $tradeService->updateOrderStatus($portalOrderId, 'completed');
+                    $tradeService->updateOrderStatus($portalOrderId, 'receipt_confirmed');
                 } catch (\Throwable $e) {
                     // Best-effort portal update — local receipt is already confirmed
                 }
@@ -879,15 +885,25 @@ class OperationController extends Controller
                 }
 
                 $orderStatus = trim((string)($order['status'] ?? ''));
-                if ($orderStatus !== 'completed') {
-                    throw new \RuntimeException(trans('operations.errors.cross_org_not_completed'));
+                if ($orderStatus !== 'receipt_confirmed') {
+                    throw new \RuntimeException(trans('operations.errors.cross_org_not_receipt_confirmed'));
                 }
 
-                // Dispatch the sale — deducts asset, confirms PENDING transaction, completes operation
+                // Confirm aUEC receipt — deducts asset, confirms PENDING
+                // CROSS_ORG_SALE transaction, completes the seller's operation.
                 $crossOrgAssetService = new \App\Service\AssetService();
                 $crossOrgAssetService->confirmCrossOrgSaleDispatch($operationId, $adminId);
 
-                $this->logger->info('ASSET', 'Cross-org sale dispatched (manual)', [
+                // Push the portal order to 'completed' — this triggers the
+                // buyer's container to auto-complete its PENDING ASSET_PURCHASE
+                // transaction (cron + page-load detection).
+                try {
+                    $tradeService->updateOrderStatus($portalOrderId, 'completed');
+                } catch (\Throwable $e) {
+                    // Best-effort portal update — local dispatch is already done
+                }
+
+                $this->logger->info('ASSET', 'Cross-org sale aUEC receipt confirmed (manual)', [
                     'operation_id'    => $operationId,
                     'portal_order_id' => $portalOrderId,
                 ], $adminId ?: null);

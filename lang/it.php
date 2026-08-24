@@ -761,6 +761,11 @@ return [
     'cross_org_cancel' => 'Annulla Acquisto',
     'cross_org_confirm_receipt' => 'Conferma Ricezione',
     'cross_org_cancel_warning' => 'Questo annullerà l\'acquisto cross-org e qualsiasi pagamento aUEC in sospeso. Il venditore verrà notificato dell\'annullamento.',
+    'cross_org_cancel_sale' => 'Annulla Vendita',
+    'cross_org_cancel_sale_warning' => 'Questo annullerà la vendita cross-org e qualsiasi credito aUEC in sospeso. L\'acquirente verrà notificato dell\'annullamento.',
+    'cross_org_confirm_sale' => 'Conferma Transazione',
+    'confirm_cross_org_sale' => 'Conferma Spedizione',
+    'cross_org_sale_warning' => 'Questo spedirà l\'asset venduto e completerà la vendita.',
     'change_manager_no_completed' => 'Il manager può essere cambiato solo quando non ci sono movimenti completati.',
     'change_manager_event_only' => 'Il manager può essere cambiato solo per operazioni EVENTO.',
     'change_manager_no_target' => 'Devi selezionare un utente o un ruolo.',
@@ -842,6 +847,9 @@ return [
       'complete_event_not_allowed' => 'Non autorizzato a completare questa operazione evento.',
       'not_pending' => 'L\'operazione non è in sospeso.',
       'cross_org_not_purchase' => 'Questa azione è valida solo per le operazioni di acquisto cross-org.',
+      'cross_org_not_sale' => 'Questa azione è valida solo per le operazioni di vendita cross-org.',
+      'cross_org_not_completed' => 'L\'acquirente non ha ancora confermato la ricezione.',
+      'cross_org_not_completed' => 'L\'acquirente non ha ancora confermato la ricezione.',
     ],
     'messages' => 
     [
@@ -857,6 +865,9 @@ return [
       'event_completed' => 'Operazione evento completata con successo.',
       'cross_org_cancelled' => 'Acquisto cross-org annullato con successo.',
       'cross_org_receipt_confirmed' => 'Ricevuta acquisto cross-org confermata con successo.',
+      'cross_org_sale_cancelled' => 'Vendita cross-org annullata con successo.',
+      'cross_org_sale_confirmed' => 'Vendita cross-org completata — asset spedito.',
+      'cross_org_sale_confirmed' => 'Vendita cross-org completata — asset spedito.',
     ],
   ],
   'assets' =>
@@ -1173,6 +1184,8 @@ return [
       'completed' => 'Completato',
       'cancelled' => 'Annullato',
       'denied' => 'Rifiutato',
+      'waiting_buyer' => 'In attesa di conferma acquirente',
+      'sale_pending' => 'Vendita in corso',
     ],
   ],
   'common' =>

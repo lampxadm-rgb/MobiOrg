@@ -184,7 +184,63 @@ $taxPercentage = (new \App\Service\TransactionService())->getTaxPercentage();
 </div>
 <?php endif; ?>
 
-<?php if ($canManage || $canDelete || ($canManageAsTargetBanker ?? false) || ($canDeleteAsTargetBanker ?? false) || ($canCrossOrgCancel ?? false)): ?>
+<?php if ($canCrossOrgCancelSale ?? false): ?>
+<!-- Cancel Cross-Org Sale Modal -->
+<div class="modal fade" id="cancelCrossOrgSaleModal" tabindex="-1" aria-labelledby="cancelCrossOrgSaleModalLabel" aria-hidden="true" data-bs-backdrop="static">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="cancelCrossOrgSaleModalLabel"><?= trans('operations.cross_org_cancel_sale') ?></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= trans('common.close') ?>"></button>
+            </div>
+            <div class="modal-body">
+                <?= trans('operations.cross_org_cancel_sale_warning') ?>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('common.cancel') ?></button>
+                <form method="post" action="/operation/manage" class="d-inline" id="cancelCrossOrgSaleForm">
+                    <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                    <input type="hidden" name="action" value="cross_org_cancel_sale">
+                    <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                    <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                    <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                    <button type="submit" class="btn btn-danger" id="btnConfirmCancelCrossOrgSale"><?= trans('operations.cross_org_cancel_sale') ?></button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
+
+<?php if ($canCrossOrgConfirmSale ?? false): ?>
+<!-- Confirm Cross-Org Sale (Dispatch) Modal -->
+<div class="modal fade" id="confirmCrossOrgSaleModal" tabindex="-1" aria-labelledby="confirmCrossOrgSaleModalLabel" aria-hidden="true" data-bs-backdrop="static">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="confirmCrossOrgSaleModalLabel"><?= trans('operations.confirm_cross_org_sale') ?></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= trans('common.close') ?>"></button>
+            </div>
+            <div class="modal-body">
+                <?= trans('operations.cross_org_sale_warning') ?>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('common.cancel') ?></button>
+                <form method="post" action="/operation/manage" class="d-inline" id="confirmCrossOrgSaleForm">
+                    <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                    <input type="hidden" name="action" value="cross_org_confirm_sale">
+                    <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                    <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                    <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+                    <button type="submit" class="btn btn-success" id="btnConfirmCrossOrgSale"><?= trans('operations.cross_org_confirm_sale') ?></button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
+
+<?php if ($canManage || $canDelete || ($canManageAsTargetBanker ?? false) || ($canDeleteAsTargetBanker ?? false) || ($canCrossOrgCancel ?? false) || ($canCrossOrgCancelSale ?? false) || ($canCrossOrgConfirmSale ?? false)): ?>
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     // Approve event modal
@@ -321,6 +377,28 @@ document.addEventListener('DOMContentLoaded', function() {
             const btn = document.getElementById('btnConfirmCancelCrossOrg');
             if (btn) {
                 btn.innerHTML = '<span class="spinner-grow spinner-grow-sm" role="status" aria-hidden="true"></span> ' + <?= json_encode(trans('operations.cancelling')) ?>;
+                btn.disabled = true;
+            }
+        });
+    }
+
+    const cancelCrossOrgSaleForm = document.getElementById('cancelCrossOrgSaleForm');
+    if (cancelCrossOrgSaleForm) {
+        cancelCrossOrgSaleForm.addEventListener('submit', function() {
+            const btn = document.getElementById('btnConfirmCancelCrossOrgSale');
+            if (btn) {
+                btn.innerHTML = '<span class="spinner-grow spinner-grow-sm" role="status" aria-hidden="true"></span> ' + <?= json_encode(trans('operations.cancelling')) ?>;
+                btn.disabled = true;
+            }
+        });
+    }
+
+    const confirmCrossOrgSaleForm = document.getElementById('confirmCrossOrgSaleForm');
+    if (confirmCrossOrgSaleForm) {
+        confirmCrossOrgSaleForm.addEventListener('submit', function() {
+            const btn = document.getElementById('btnConfirmCrossOrgSale');
+            if (btn) {
+                btn.innerHTML = '<span class="spinner-grow spinner-grow-sm" role="status" aria-hidden="true"></span> ' + <?= json_encode(trans('operations.completing')) ?>;
                 btn.disabled = true;
             }
         });

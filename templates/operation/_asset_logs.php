@@ -929,7 +929,6 @@ $statusColors = [
                                     </form>
                             <?php
                                     endif;
-                                endif;
 
                                 // ─────────────────────────────────────────────────────────
                                 // CROSS_ORG_PURCHASE — PENDING (BUY row) → Buyer confirms receipt
@@ -976,6 +975,34 @@ $statusColors = [
                                     </form>
                             <?php
                                 // No else/endif — falls through to the final else below if conditions not met.
+
+                                // ─────────────────────────────────────────────────────────
+                                // CROSS_ORG_SALE — AVAILABLE (SELL row) → informational text
+                                // The seller auto-dispatches when the portal order status is
+                                // 'completed' (buyer confirmed receipt). This happens via
+                                // AssetController::trading() page load + cron. No action
+                                // button needed on the SELL row itself — just status info.
+                                // ─────────────────────────────────────────────────────────
+                                elseif ($logRequestType === AssetRequestType::CROSS_ORG_SALE->value
+                                    && $logActionVal === AssetAction::SELL->value
+                                    && $logStatus === AssetStatus::AVAILABLE->value):
+                            ?>
+                                <span class="text-muted small">
+                                    <?php if (($portalOrder ?? null) !== null && trim((string)($portalOrder['status'] ?? '')) === 'approved'): ?>
+                                        <?= trans('assets.trade_status.waiting_buyer') ?>
+                                    <?php else: ?>
+                                        <?= trans('assets.trade_status.sale_pending') ?>
+                                    <?php endif; ?>
+                                </span>
+                            <?php
+                                // No else/endif — falls through to the final else below if conditions not met.
+
+                                else:
+                                    // Workflow row but no matching branch
+                            ?>
+                                    <span class="text-muted">—</span>
+                            <?php
+                                endif; // closes inner if/elseif chain (workflowType checks)
 
                             else:
                                 // Not a workflow row or operation not pending

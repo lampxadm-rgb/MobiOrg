@@ -42,9 +42,14 @@ $crossOrgAssetName    = $crossOrgAssetName ?? null;
 $crossOrgAssetQuality = $crossOrgAssetQuality ?? null;
 $crossOrgAssetType    = $crossOrgAssetType ?? null;
 $isCrossOrgPurchase = ($operation->type ?? '') === \App\Enum\OperationType::CROSS_ORG_PURCHASE->value;
+$isCrossOrgSale = ($operation->type ?? '') === \App\Enum\OperationType::CROSS_ORG_SALE->value;
 $crossOrgOrderStatus = $portalOrder ? trim((string)($portalOrder['status'] ?? '')) : '';
 $canCrossOrgCancel = $isCrossOrgPurchase && $isPendingOp && $canManageAsset
     && $portalOrder !== null && in_array($crossOrgOrderStatus, ['pending', 'approved'], true);
+$canCrossOrgCancelSale = $isCrossOrgSale && $isPendingOp && $canManageAsset
+    && $portalOrder !== null && in_array($crossOrgOrderStatus, ['pending', 'approved'], true);
+$canCrossOrgConfirmSale = $isCrossOrgSale && $isPendingOp && $canManageAsset
+    && $portalOrder !== null && $crossOrgOrderStatus === 'completed';
 $managerRole = strtoupper($permissions['manager_role'] ?? 'PERSONAL');
 if ($managerRole === strtoupper(SystemRole::UNIT_ROLE->value)) $managerRole = 'PERSONAL';
 
@@ -198,6 +203,22 @@ if ($isEventOp && $hasCompletedTransactions) {
     </div>
     <?php endif; ?>
     
+    <?php if ($canCrossOrgCancelSale): ?>
+    <div class="mb-4">
+        <button type="button" class="btn btn-outline-danger" data-bs-toggle="modal" data-bs-target="#cancelCrossOrgSaleModal">
+            <i class="bi bi-x-circle me-1"></i> <?= trans('operations.cross_org_cancel_sale') ?>
+        </button>
+    </div>
+    <?php endif; ?>
+    
+    <?php if ($canCrossOrgConfirmSale): ?>
+    <div class="mb-4">
+        <button type="button" class="btn btn-success" data-bs-toggle="modal" data-bs-target="#confirmCrossOrgSaleModal">
+            <i class="bi bi-check-circle me-1"></i> <?= trans('operations.cross_org_confirm_sale') ?>
+        </button>
+    </div>
+    <?php endif; ?>
+    
     <?php if ($hasTransactions): ?>
         <?php include __DIR__ . '/_transactions.php'; ?>
     <?php endif; ?>
@@ -210,7 +231,7 @@ if ($isEventOp && $hasCompletedTransactions) {
         <?php include __DIR__ . '/_credit_movements.php'; ?>
     <?php endif; ?>
     
-    <?php if ($canManage || $canDelete || $canManageAsTargetBanker || $canDeleteAsTargetBanker || $canCrossOrgCancel): ?>
+    <?php if ($canManage || $canDelete || $canManageAsTargetBanker || $canDeleteAsTargetBanker || $canCrossOrgCancel || $canCrossOrgCancelSale || $canCrossOrgConfirmSale): ?>
         <?php include __DIR__ . '/_modals.php'; ?>
     <?php endif; ?>
 </div>

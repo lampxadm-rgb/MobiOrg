@@ -813,6 +813,89 @@ class OperationController extends Controller
                 return $this->redirect($currentUrl);
             }
 
+            // --- Cross-Org Trading action (seller side) ---
+            if ($action === 'cross_org_cancel_sale') {
+                if (!$permissions['can_manage_asset']) {
+                    throw new \RuntimeException(trans('operations.errors.unauthorized'));
+                }
+                $operation = $context['detail']['operation'];
+                if ($operation->type !== \App\Enum\OperationType::CROSS_ORG_SALE->value) {
+                    throw new \RuntimeException(trans('operations.errors.cross_org_not_sale'));
+                }
+                if (!$permissions['is_pending_op']) {
+                    throw new \RuntimeException(trans('operations.errors.not_pending'));
+                }
+
+                $portalOrderId = (int)($operation->portal_order_id ?? 0);
+                if ($portalOrderId <= 0) {
+                    throw new \RuntimeException(trans('assets.errors.cross_org_order_not_found'));
+                }
+
+                // Cancel the local sale operation (deletes PENDING CROSS_ORG_SALE bank_transaction if exists)
+                $crossOrgAssetService = new \App\Service\AssetService();
+                $crossOrgAssetService->cancelCrossOrgSale($operationId, $adminId);
+
+                // Update the portal order status
+                try {
+                    $tradeService = new \App\Service\TradeCollabService();
+                    $tradeService->updateOrderStatus($portalOrderId, 'cancelled');
+                } catch (\Throwable $e) {
+                    // Best-effort portal update — local op is already cancelled
+                }
+
+                $this->logger->info('ASSET', 'Cross-org sale cancelled', [
+                    'operation_id'    => $operationId,
+                    'portal_order_id' => $portalOrderId,
+                ], $adminId ?: null);
+
+                $this->addFlash('success', trans('operations.messages.cross_org_sale_cancelled'));
+                // Operation is CANCELLED — redirect to return URL (list page)
+                return $this->redirect($returnUrl);
+            }
+
+            // --- Cross-Org Trading action (seller side: manual dispatch) ---
+            if ($action === 'cross_org_confirm_sale') {
+                if (!$permissions['can_manage_asset']) {
+                    throw new \RuntimeException(trans('operations.errors.unauthorized'));
+                }
+                $operation = $context['detail']['operation'];
+                if ($operation->type !== \App\Enum\OperationType::CROSS_ORG_SALE->value) {
+                    throw new \RuntimeException(trans('operations.errors.cross_org_not_sale'));
+                }
+                if (!$permissions['is_pending_op']) {
+                    throw new \RuntimeException(trans('operations.errors.not_pending'));
+                }
+
+                $portalOrderId = (int)($operation->portal_order_id ?? 0);
+                if ($portalOrderId <= 0) {
+                    throw new \RuntimeException(trans('assets.errors.cross_org_order_not_found'));
+                }
+
+                // Fetch the portal order to verify the buyer has confirmed receipt
+                $tradeService = new \App\Service\TradeCollabService();
+                $order = $tradeService->getOrder($portalOrderId);
+                if ($order === null || isset($order['error'])) {
+                    throw new \RuntimeException(trans('assets.errors.cross_org_order_not_found'));
+                }
+
+                $orderStatus = trim((string)($order['status'] ?? ''));
+                if ($orderStatus !== 'completed') {
+                    throw new \RuntimeException(trans('operations.errors.cross_org_not_completed'));
+                }
+
+                // Dispatch the sale — deducts asset, confirms PENDING transaction, completes operation
+                $crossOrgAssetService = new \App\Service\AssetService();
+                $crossOrgAssetService->confirmCrossOrgSaleDispatch($operationId, $adminId);
+
+                $this->logger->info('ASSET', 'Cross-org sale dispatched (manual)', [
+                    'operation_id'    => $operationId,
+                    'portal_order_id' => $portalOrderId,
+                ], $adminId ?: null);
+
+                $this->addFlash('success', trans('operations.messages.cross_org_sale_confirmed'));
+                return $this->redirect($currentUrl);
+            }
+
             if ($action === 'confirm_payout') {
                 // Check if this is a BANKER confirming a banker-targeted payout transaction
                 $isBankerTargetPayout = false;

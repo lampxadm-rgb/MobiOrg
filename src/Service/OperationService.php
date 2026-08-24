@@ -699,9 +699,9 @@ class OperationService
         $statuses = "'" . TransactionStatus::PENDING->value . "','" . TransactionStatus::CONFIRMED->value . "','" . TransactionStatus::COMPLETED->value . "'";
         return "ABS(COALESCE((
                     SELECT SUM(CASE
-                        WHEN bt_sum.target_role_context = :role THEN bt_sum.amount
-                        WHEN bt_sum.initiator_role_context = :role THEN -bt_sum.amount
-                        WHEN bt_sum.target_role_context IS NULL AND o.manager_role = :role THEN bt_sum.amount
+                        WHEN bt_sum.target_role_context = :role THEN bt_sum.amount * CASE WHEN bt_sum.sign = '-' THEN -1 ELSE 1 END
+                        WHEN bt_sum.initiator_role_context = :role THEN -bt_sum.amount * CASE WHEN bt_sum.sign = '-' THEN -1 ELSE 1 END
+                        WHEN bt_sum.target_role_context IS NULL AND o.manager_role = :role THEN bt_sum.amount * CASE WHEN bt_sum.sign = '-' THEN -1 ELSE 1 END
                         ELSE 0
                     END)
                     FROM bank_transactions bt_sum
@@ -720,9 +720,9 @@ class OperationService
         return "CASE
                     WHEN COALESCE((
                         SELECT SUM(CASE
-                            WHEN bt_sum.target_role_context = :role THEN bt_sum.amount
-                            WHEN bt_sum.initiator_role_context = :role THEN -bt_sum.amount
-                            WHEN bt_sum.target_role_context IS NULL AND o.manager_role = :role THEN bt_sum.amount
+                            WHEN bt_sum.target_role_context = :role THEN bt_sum.amount * CASE WHEN bt_sum.sign = '-' THEN -1 ELSE 1 END
+                            WHEN bt_sum.initiator_role_context = :role THEN -bt_sum.amount * CASE WHEN bt_sum.sign = '-' THEN -1 ELSE 1 END
+                            WHEN bt_sum.target_role_context IS NULL AND o.manager_role = :role THEN bt_sum.amount * CASE WHEN bt_sum.sign = '-' THEN -1 ELSE 1 END
                             ELSE 0
                         END)
                         FROM bank_transactions bt_sum

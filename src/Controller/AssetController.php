@@ -1249,31 +1249,33 @@ class AssetController extends Controller
         $outgoingResult = $tradeService->listOutgoingOrders();
         $outgoingOrders = $outgoingResult['orders'] ?? [];
 
-        // Auto-confirm buyer's PENDING transactions for orders that the seller
-        // has already marked as 'completed' (dispatch confirmed). The seller's
-        // container cannot write to the buyer's DB, so the buyer must detect the
-        // status change and confirm locally. This also runs in the cron job
-        // (cron/trade_orders_sync.php) for offline buyers.
-        $autoConfirmed = 0;
-        foreach ($outgoingOrders as $order) {
+        // Seller-side auto-dispatch: when the buyer has confirmed receipt (order
+        // status = 'completed'), the seller's container auto-runs the dispatch
+        // logic — deducts the sold asset quantity, confirms the seller's PENDING
+        // CROSS_ORG_SALE transaction, and completes the seller's operation.
+        // This replaces the manual "Confirm Dispatch" button (Phase 4 removed).
+        // Also runs in cron/trade_orders_sync.php for offline sellers.
+        $autoDispatched = 0;
+        $incomingResult = $tradeService->listIncomingOrders(false);
+        $incomingOrders = $incomingResult['orders'] ?? [];
+        foreach ($incomingOrders as $order) {
             if (($order['status'] ?? '') !== 'completed') {
                 continue;
             }
-            $buyerOpId = (int)($order['buyer_local_op_id'] ?? 0);
-            if ($buyerOpId <= 0) {
+            $sellerOpId = (int)($order['seller_local_op_id'] ?? 0);
+            if ($sellerOpId <= 0) {
                 continue;
             }
             try {
-                if ($this->assetService->confirmCrossOrgPurchaseOnDispatch($buyerOpId)) {
-                    $autoConfirmed++;
-                }
+                $this->assetService->confirmCrossOrgSaleDispatch($sellerOpId, $user->id);
+                $autoDispatched++;
             } catch (\Exception $e) {
                 // Best-effort — don't crash the page if one order fails
-                error_log('trade auto-confirm failed for op ' . $buyerOpId . ': ' . $e->getMessage());
+                error_log('trade auto-dispatch failed for op ' . $sellerOpId . ': ' . $e->getMessage());
             }
         }
-        if ($autoConfirmed > 0) {
-            $this->addFlash('success', trans('assets.trading.auto_confirmed_orders', ['count' => $autoConfirmed]));
+        if ($autoDispatched > 0) {
+            $this->addFlash('success', trans('assets.trading.auto_dispatched_orders', ['count' => $autoDispatched]));
         }
 
         $this->render('assets/trading', [
@@ -1492,7 +1494,9 @@ class AssetController extends Controller
                         $locationType,
                         $locationId
                     );
-                    $tradeService->updateOrderStatus($portalOrderId, 'receipt_confirmed');
+                    // New 3-phase workflow: receipt confirmation completes the
+                    // order directly (Phase 4 / seller dispatch removed).
+                    $tradeService->updateOrderStatus($portalOrderId, 'completed');
                     $this->addFlash('success', trans('assets.trading.receipt_confirmed'));
                     break;
 
@@ -1511,19 +1515,6 @@ class AssetController extends Controller
                         $tradeService->updateOrderStatus($portalOrderId, 'cancelled');
                     }
                     $this->addFlash('success', trans('assets.trading.order_cancelled'));
-                    break;
-
-                case 'confirm_dispatch':
-                    if (!$isSeller) {
-                        throw new \Exception(trans('assets.errors.cross_org_not_authorized'));
-                    }
-                    $localOpId = (int)($order['seller_local_op_id'] ?? 0);
-                    if ($localOpId <= 0) {
-                        throw new \Exception(trans('assets.errors.cross_org_sale_log_not_found'));
-                    }
-                    $this->assetService->confirmCrossOrgSaleDispatch($localOpId, $user->id);
-                    $tradeService->updateOrderStatus($portalOrderId, 'completed');
-                    $this->addFlash('success', trans('assets.trading.sale_dispatched'));
                     break;
 
                 default:

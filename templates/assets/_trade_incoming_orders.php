@@ -49,7 +49,6 @@ $statusBadgeMap = [
                             $canApprove = $status === 'pending';
                             $canDeny = $status === 'pending';
                             $canCancel = $status === 'approved';
-                            $canConfirmDispatch = $status === 'receipt_confirmed';
                             $orderTotal = (int)($order['auec_unit_price'] ?? 0) * (float)($order['quantity'] ?? 0);
                             ?>
                             <tr>
@@ -100,18 +99,6 @@ $statusBadgeMap = [
                                             <button type="submit" class="btn btn-sm btn-outline-secondary"
                                                     onclick="return confirm('<?= trans('assets.trading.cancel_confirm') ?>')">
                                                 <i class="bi bi-x-circle"></i> <?= trans('general.cancel') ?>
-                                            </button>
-                                        </form>
-                                    <?php endif; ?>
-                                    <?php if ($canConfirmDispatch): ?>
-                                        <form method="post" action="/assets/trade-manage" class="d-inline">
-                                            <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
-                                            <input type="hidden" name="action" value="confirm_dispatch">
-                                            <input type="hidden" name="portal_order_id" value="<?= (int)$order['id'] ?>">
-                                            <input type="hidden" name="return_to" value="<?= htmlspecialchars($_currentPath) ?>">
-                                            <button type="submit" class="btn btn-sm btn-success"
-                                                    onclick="return confirm('<?= trans('assets.trading.dispatch_confirm') ?>')">
-                                                <i class="bi bi-truck"></i> <?= trans('assets.trading.confirm_dispatch') ?>
                                             </button>
                                         </form>
                                     <?php endif; ?>

@@ -1107,6 +1107,7 @@ return [
     // Cross-Org Trading
     'cross_org_purchase_title' => 'Acquisto cross-org',
     'cross_org_purchase_auto_confirmed' => 'Acquisto cross-org confermato automaticamente (tassa di trasferimento in-game: :tax aUEC).',
+    'cross_org_purchase_receipt_confirmed' => 'Ricevuta acquisto cross-org confermata.',
     'trading' => [
       'title' => 'Commercio Cross-Org',
       'browse' => 'Sfoglia Annunci',
@@ -1148,6 +1149,7 @@ return [
       'dispatch_confirm' => 'Confermi la spedizione degli asset venduti e la ricezione del pagamento aUEC?',
       'sale_dispatched' => 'Vendita spedita — pagamento aUEC ricevuto',
       'auto_confirmed_orders' => ':count ordine/i completato/i confermato/i automaticamente con tassa di trasferimento in-game applicata.',
+      'auto_dispatched_orders' => ':count vendita/e completata/e spedita/e automaticamente (asset dedotto, aUEC ricevuto).',
       'sc_handle_buyer' => 'Il Tuo Handle SC',
       'sc_handle_seller' => 'Handle SC Venditore',
       'sc_handle_not_linked' => 'non collegato',

@@ -51,7 +51,21 @@ $showPersonalCancelOnly = ($viewContext === null);
 // Only visible in banker context (/bank/banker/operation) — not in admin or other role contexts.
 $canManageAsTargetBanker = $canManageAsTargetBanker ?? false;
 $canDeleteAsTargetBanker = $canDeleteAsTargetBanker ?? false;
-$showBankerTargetActions = $canManageAsTargetBanker && $viewContext === SystemRole::BANKER->value;
+// Cross-org operations (CROSS_ORG_PURCHASE / CROSS_ORG_SALE) manage their lifecycle
+// via the header "Cancel Purchase" button and the asset-logs "Confirm Receipt" button.
+// Individual transaction approve/cancel/delete must NOT be shown — the transaction is
+// an integral part of the cross-org workflow and is confirmed/cancelled atomically
+// with the operation, not piecemeal.
+$isCrossOrgOp = in_array($operation->type, [
+    \App\Enum\OperationType::CROSS_ORG_PURCHASE->value,
+    \App\Enum\OperationType::CROSS_ORG_SALE->value,
+], true);
+if ($isCrossOrgOp) {
+    $showRoleManageActions = false;
+    $showDeleteActions = false;
+    $showPersonalCancelOnly = false;
+    $showBankerTargetActions = false;
+}
 $showActionsColumn = $showRoleManageActions || $showDeleteActions || $showPersonalCancelOnly || $showBankerTargetActions;
 
 $taxPercentage = (new \App\Service\TransactionService())->getTaxPercentage();

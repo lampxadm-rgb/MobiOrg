@@ -8,6 +8,7 @@
 use App\Enum\SystemRole;
 
 $_currentPath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/assets/trading';
+$_currentPathFull = $_SERVER['REQUEST_URI'] ?? '/assets/trading';
 
 $statusBadgeMap = [
     'pending'          => 'bg-warning text-dark',
@@ -17,9 +18,6 @@ $statusBadgeMap = [
     'cancelled'        => 'bg-secondary',
     'denied'           => 'bg-danger',
 ];
-
-// Asset-context locations for the confirm-receipt location autocomplete
-$assetLocations = (new \App\Service\ScwService())->getLocations('asset');
 ?>
 <div class="container-fluid p-0">
     <div class="d-flex justify-content-between align-items-center mb-4">
@@ -130,8 +128,7 @@ $assetLocations = (new \App\Service\ScwService())->getLocations('asset');
                                 $snap = $order['asset_snapshot'] ?? [];
                                 $status = $order['status'] ?? 'pending';
                                 $badgeClass = $statusBadgeMap[$status] ?? 'bg-secondary';
-                                $canCancel = in_array($status, ['pending', 'approved'], true);
-                                $canConfirmReceipt = $status === 'approved';
+                                $buyerOpId = (int)($order['buyer_local_op_id'] ?? 0);
                                 ?>
                                 <tr>
                                     <td><span class="badge bg-success"><?= htmlspecialchars($order['seller_org']['name'] ?? '?') ?></span></td>
@@ -147,48 +144,13 @@ $assetLocations = (new \App\Service\ScwService())->getLocations('asset');
                                     </td>
                                     <td><span class="badge <?= $badgeClass ?>"><?= trans('assets.trade_status.' . $status) ?></span></td>
                                     <td class="text-end">
-                                        <?php if ($canConfirmReceipt): ?>
-                                            <form method="post" action="/assets/trade-manage" class="d-inline-flex gap-2 align-items-center flex-wrap">
-                                                <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
-                                                <input type="hidden" name="action" value="confirm_receipt">
-                                                <input type="hidden" name="portal_order_id" value="<?= (int)$order['id'] ?>">
-                                                <input type="hidden" name="return_to" value="<?= htmlspecialchars($_currentPath) ?>">
-                                                <div class="position-relative autocomplete-wrap" style="min-width: 180px;">
-                                                    <input type="text" class="form-control form-control-sm autocomplete-input loc-autocomplete-input"
-                                                           id="loc_search_cr_<?= (int)$order['id'] ?>"
-                                                           placeholder="<?= trans('assets.search_location') ?>" autocomplete="off"
-                                                           data-dropdown="#loc_dropdown_cr_<?= (int)$order['id'] ?>"
-                                                           data-hidden="#loc_hidden_cr_<?= (int)$order['id'] ?>">
-                                                    <input type="hidden" name="location" id="loc_hidden_cr_<?= (int)$order['id'] ?>" value="">
-                                                    <div class="dropdown-menu autocomplete-dropdown" id="loc_dropdown_cr_<?= (int)$order['id'] ?>"
-                                                         style="max-height: 250px; overflow-y: auto;">
-                                                        <?php foreach ($assetLocations as $loc): ?>
-                                                            <?php $locLabel = \App\Service\ScwService::formatLocationLabel($loc['name'], $loc['parent_name'] ?? ''); ?>
-                                                            <a href="#" class="dropdown-item autocomplete-option py-1"
-                                                               data-id="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>"
-                                                               data-name="<?= htmlspecialchars($locLabel) ?>">
-                                                                <?= htmlspecialchars($locLabel) ?>
-                                                            </a>
-                                                        <?php endforeach; ?>
-                                                    </div>
-                                                </div>
-                                                <button type="submit" class="btn btn-sm btn-primary"
-                                                        onclick="return confirm('<?= trans('assets.trading.confirm_receipt_confirm') ?>')">
-                                                    <i class="bi bi-check-circle"></i> <?= trans('assets.trading.confirm_receipt') ?>
-                                                </button>
-                                            </form>
-                                        <?php endif; ?>
-                                        <?php if ($canCancel): ?>
-                                            <form method="post" action="/assets/trade-manage" class="d-inline">
-                                                <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
-                                                <input type="hidden" name="action" value="cancel">
-                                                <input type="hidden" name="portal_order_id" value="<?= (int)$order['id'] ?>">
-                                                <input type="hidden" name="return_to" value="<?= htmlspecialchars($_currentPath) ?>">
-                                                <button type="submit" class="btn btn-sm btn-outline-danger"
-                                                        onclick="return confirm('<?= trans('assets.trading.cancel_confirm') ?>')">
-                                                    <i class="bi bi-x-circle"></i> <?= trans('general.cancel') ?>
-                                                </button>
-                                            </form>
+                                        <?php if ($buyerOpId > 0): ?>
+                                            <a href="/assets/merchant/operation?id=<?= $buyerOpId ?>"
+                                               class="btn btn-sm btn-outline-primary">
+                                                <i class="bi bi-folder2-open me-1"></i><?= trans('assets.trading.view_operation') ?>
+                                            </a>
+                                        <?php else: ?>
+                                            <span class="text-muted">—</span>
                                         <?php endif; ?>
                                     </td>
                                 </tr>
@@ -203,80 +165,3 @@ $assetLocations = (new \App\Service\ScwService())->getLocations('asset');
 
 <!-- Modal container for HTMX-loaded purchase modal -->
 <div id="trade-modal-container"></div>
-
-<script>
-document.querySelectorAll('.loc-autocomplete-input').forEach(function(input) {
-    var ddSelector = input.getAttribute('data-dropdown');
-    var hiddenSelector = input.getAttribute('data-hidden');
-    var dropdown = document.querySelector(ddSelector);
-    var hiddenInput = document.querySelector(hiddenSelector);
-    if (!dropdown || !hiddenInput) return;
-    var options = dropdown.querySelectorAll('.autocomplete-option');
-    var justSelected = false;
-
-    function filterAndShow() {
-        if (justSelected) { justSelected = false; return; }
-        var val = (input.value || '').toLowerCase().trim();
-        options.forEach(function(opt) {
-            var name = (opt.getAttribute('data-name') || '').toLowerCase();
-            opt.style.display = name.indexOf(val) !== -1 ? '' : 'none';
-        });
-        var rect = input.getBoundingClientRect();
-        dropdown.style.position = 'fixed';
-        dropdown.style.top = rect.bottom + 'px';
-        dropdown.style.left = rect.left + 'px';
-        dropdown.style.width = rect.width + 'px';
-        dropdown.style.zIndex = '1060';
-        dropdown.classList.add('show');
-    }
-    function hideDropdown() { dropdown.classList.remove('show'); }
-
-    function hideOnScroll(e) {
-        if (dropdown.contains(e.target)) return;
-        hideDropdown();
-    }
-    window.addEventListener('scroll', hideOnScroll, true);
-    window.addEventListener('resize', hideDropdown);
-
-    input.addEventListener('focus', filterAndShow);
-    input.addEventListener('click', filterAndShow);
-    input.addEventListener('input', filterAndShow);
-    input.addEventListener('input', function() {
-        var currentText = input.value.trim();
-        var matched = false;
-        options.forEach(function(opt) {
-            if (opt.getAttribute('data-name') === currentText) { matched = true; }
-        });
-        if (!matched) { hiddenInput.value = ''; }
-    });
-
-    options.forEach(function(opt) {
-        opt.addEventListener('click', function(e) {
-            e.preventDefault();
-            input.value = opt.getAttribute('data-name');
-            hiddenInput.value = opt.getAttribute('data-id');
-            justSelected = true;
-            hideDropdown();
-            input.focus();
-        });
-    });
-
-    document.addEventListener('click', function(e) {
-        if (!input.contains(e.target) && !dropdown.contains(e.target)) hideDropdown();
-    });
-
-    input.addEventListener('keydown', function(e) {
-        if (e.key === 'Escape') { hideDropdown(); }
-        else if (e.key === 'Enter') {
-            var firstVisible = null;
-            options.forEach(function(opt) {
-                if (opt.style.display !== 'none' && !firstVisible) firstVisible = opt;
-            });
-            if (firstVisible && dropdown.classList.contains('show')) {
-                e.preventDefault();
-                firstVisible.click();
-            }
-        }
-    });
-});
-</script>

@@ -33,45 +33,79 @@ $canChangeManager = $permissions['can_change_manager'] ?? false;
 $canCompleteEvent = $permissions['can_complete_event'] ?? false;
 $isEventPaymentOp = ($operation->type ?? '') === \App\Enum\OperationType::EVENT_PAYMENT->value;
 $isSalaryPaymentOp = ($operation->type ?? '') === \App\Enum\OperationType::SALARY_PAYMENT->value;
+
+// Cross-Org trading: portal order data (fetched by OperationController::show for CROSS_ORG_PURCHASE ops)
+$portalOrder = $portalOrder ?? null;
+// Asset snapshot extracted from the portal order — used by _asset_logs.php
+// to display the asset name + quality for cross-org logs with no local asset_id.
+$crossOrgAssetName    = $crossOrgAssetName ?? null;
+$crossOrgAssetQuality = $crossOrgAssetQuality ?? null;
+$crossOrgAssetType    = $crossOrgAssetType ?? null;
+$isCrossOrgPurchase = ($operation->type ?? '') === \App\Enum\OperationType::CROSS_ORG_PURCHASE->value;
+$crossOrgOrderStatus = $portalOrder ? trim((string)($portalOrder['status'] ?? '')) : '';
+$canCrossOrgCancel = $isCrossOrgPurchase && $isPendingOp && $canManageAsset
+    && $portalOrder !== null && in_array($crossOrgOrderStatus, ['pending', 'approved'], true);
 $managerRole = strtoupper($permissions['manager_role'] ?? 'PERSONAL');
 if ($managerRole === strtoupper(SystemRole::UNIT_ROLE->value)) $managerRole = 'PERSONAL';
 
 // Back URL and operation path — derive from current path to preserve role context.
-// If the controller passed a `backUrl` (from the `from` query param, e.g. when
-// arriving from an event show page), use it directly; otherwise derive from
-// the current request path (for /assets/{role}/operation and /bank/{role}/operation).
+// The controller may pass a `backUrl` (from the `return_to`/`from` query param,
+// e.g. when arriving from an event show page or the trading outgoing-orders
+// tab). When absent, the back URL is derived from the current request path.
+//
+// IMPORTANT: $viewContext (the role context used to gate workflow action
+// buttons, payment/complete-event buttons, etc.) is ALWAYS derived from the
+// current request path — it is NEVER influenced by the return-path/back URL.
+// Previously, when a `from` param set $backUrl to a non-null value, the entire
+// path-derivation block was skipped and $viewContext stayed null, causing
+// role-gated buttons to render inconsistently depending on the referrer
+// (e.g. a buyer CROSS_ORG_PURCHASE op viewed from /assets/trading showed the
+// wrong buttons). The two concerns (back URL vs view context) are now
+// decoupled.
 $backUrl = $backUrl ?? null;
 $operationPath = '/bank/operation'; // default for /operation?id=X URLs
 $viewContext = null; // Role context derived from URL path (null = personal, 'admin'|'banker'|'captain'|'merchant' = role-specific)
 $currentPath = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
-if ($backUrl === null) {
-    if (str_starts_with($currentPath, '/assets')) {
-        // Asset operation: back goes to the parent path (e.g. /assets/captain/operation → /assets/captain)
-        $trimmedPath = rtrim($currentPath, '/');
-        if (str_ends_with($trimmedPath, '/operation')) {
-            $backUrl = substr($trimmedPath, 0, -strlen('/operation'));
-        } else {
-            $backUrl = '/assets';
-        }
-        // Derive view context from assets path
-        if (preg_match('#^/assets/(admin|banker|captain|merchant|storekeeper)/#', $currentPath, $assetMatch)) {
-            $viewContext = $assetMatch[1];
-        }
-    } elseif (preg_match('#^/bank/(admin|banker|captain|merchant)/operation#', $currentPath, $roleMatch)) {
-        // Bank role-specific operation: back goes to the role dashboard (e.g. /bank/banker/operation → /bank/banker)
-        $backUrl = '/bank/' . $roleMatch[1];
-        $operationPath = '/bank/' . $roleMatch[1] . '/operation';
-        $viewContext = $roleMatch[1];
-    } elseif (str_starts_with($currentPath, '/bank/')) {
-        // Other bank sub-pages: derive back URL from path
-        $trimmedPath = rtrim($currentPath, '/');
-        if (str_ends_with($trimmedPath, '/operation')) {
-            $backUrl = substr($trimmedPath, 0, -strlen('/operation'));
-        }
+
+// Always derive view context from the current path, regardless of backUrl.
+if (preg_match('#^/assets/(admin|banker|captain|merchant|storekeeper)/#', $currentPath, $assetMatch)) {
+    $viewContext = $assetMatch[1];
+} elseif (preg_match('#^/bank/(admin|banker|captain|merchant)/operation#', $currentPath, $roleMatch)) {
+    $viewContext = $roleMatch[1];
+}
+
+// Derive a fallback back URL + operation path from the current path. This is
+// used only when the controller did not pass an explicit $backUrl.
+$pathDerivedBackUrl = null;
+$pathDerivedOperationPath = '/bank/operation';
+if (str_starts_with($currentPath, '/assets')) {
+    // Asset operation: back goes to the parent path (e.g. /assets/captain/operation → /assets/captain)
+    $trimmedPath = rtrim($currentPath, '/');
+    if (str_ends_with($trimmedPath, '/operation')) {
+        $pathDerivedBackUrl = substr($trimmedPath, 0, -strlen('/operation'));
     } else {
-        // /operation?id=X with no `from` param — default back to /bank
-        $backUrl = '/bank';
+        $pathDerivedBackUrl = '/assets';
     }
+} elseif (preg_match('#^/bank/(admin|banker|captain|merchant)/operation#', $currentPath, $roleMatch)) {
+    // Bank role-specific operation: back goes to the role dashboard (e.g. /bank/banker/operation → /bank/banker)
+    $pathDerivedBackUrl = '/bank/' . $roleMatch[1];
+    $pathDerivedOperationPath = '/bank/' . $roleMatch[1] . '/operation';
+} elseif (str_starts_with($currentPath, '/bank/')) {
+    // Other bank sub-pages: derive back URL from path
+    $trimmedPath = rtrim($currentPath, '/');
+    if (str_ends_with($trimmedPath, '/operation')) {
+        $pathDerivedBackUrl = substr($trimmedPath, 0, -strlen('/operation'));
+    }
+} else {
+    // /operation?id=X with no return path — default back to /bank
+    $pathDerivedBackUrl = '/bank';
+}
+
+// Use the controller-provided backUrl when valid; otherwise fall back to the
+// path-derived value (which also sets the role-specific operationPath).
+if ($backUrl === null) {
+    $backUrl = $pathDerivedBackUrl;
+    $operationPath = $pathDerivedOperationPath;
 }
 $currentUri = $_SERVER['REQUEST_URI'];
 
@@ -156,6 +190,14 @@ if ($isEventOp && $hasCompletedTransactions) {
     </div>
     <?php endif; ?>
     
+    <?php if ($canCrossOrgCancel): ?>
+    <div class="mb-4">
+        <button type="button" class="btn btn-outline-danger" data-bs-toggle="modal" data-bs-target="#cancelCrossOrgModal">
+            <i class="bi bi-x-circle me-1"></i> <?= trans('operations.cross_org_cancel') ?>
+        </button>
+    </div>
+    <?php endif; ?>
+    
     <?php if ($hasTransactions): ?>
         <?php include __DIR__ . '/_transactions.php'; ?>
     <?php endif; ?>
@@ -168,7 +210,7 @@ if ($isEventOp && $hasCompletedTransactions) {
         <?php include __DIR__ . '/_credit_movements.php'; ?>
     <?php endif; ?>
     
-    <?php if ($canManage || $canDelete || $canManageAsTargetBanker || $canDeleteAsTargetBanker): ?>
+    <?php if ($canManage || $canDelete || $canManageAsTargetBanker || $canDeleteAsTargetBanker || $canCrossOrgCancel): ?>
         <?php include __DIR__ . '/_modals.php'; ?>
     <?php endif; ?>
 </div>

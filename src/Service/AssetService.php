@@ -3321,14 +3321,15 @@ class AssetService
             throw new \Exception($errorMsg);
         }
 
-        // Store the portal order id in the operation description for later sync
+        // Store the portal order id in the operation description + structured column
         $portalOrderId = (int)($result['order_id'] ?? 0);
         if ($portalOrderId > 0) {
             $stmt = $this->db->prepare(
-                'UPDATE operations SET description = :desc WHERE id = :id'
+                'UPDATE operations SET description = :desc, portal_order_id = :pid WHERE id = :id'
             );
             $stmt->execute([
                 ':desc' => 'Cross-org purchase — portal order #' . $portalOrderId,
+                ':pid'  => $portalOrderId,
                 ':id'   => $operationId,
             ]);
         }
@@ -3441,11 +3442,16 @@ class AssetService
                 );
             }
 
-            // Complete the buyer's operation
-            $this->getOperationService()->forceUpdateOperationStatus(
-                $operationId,
-                OperationStatus::COMPLETED
-            );
+            // Complete the buyer's operation only when no movements are still
+            // PENDING (bank_transactions, asset_logs, user_credits). If pending
+            // movements remain the operation stays PENDING and will be
+            // auto-completed by a later dispatch/cron cycle once they clear.
+            if (!$this->getOperationService()->hasPendingMovements($operationId)) {
+                $this->getOperationService()->forceUpdateOperationStatus(
+                    $operationId,
+                    OperationStatus::COMPLETED
+                );
+            }
 
             $this->db->commit();
         } catch (\Exception $e) {
@@ -3549,6 +3555,12 @@ class AssetService
                 $asset->role_context,
                 $sellerId
             );
+
+            // Store portal_order_id in the structured column
+            $stmtPid = $this->db->prepare(
+                'UPDATE operations SET portal_order_id = :pid WHERE id = :id'
+            );
+            $stmtPid->execute([':pid' => $portalOrderId, ':id' => $operationId]);
 
             $this->logAction(
                 $localAssetId,
@@ -3736,10 +3748,17 @@ class AssetService
                 );
             }
 
-            $this->getOperationService()->forceUpdateOperationStatus(
-                $operationId,
-                OperationStatus::COMPLETED
-            );
+            // Complete the seller's operation only when no movements are still
+            // PENDING (bank_transactions, asset_logs, user_credits). The asset
+            // deduction and transaction confirmation above always run; only the
+            // operation status completion is deferred until all movements are
+            // in a terminal state.
+            if (!$this->getOperationService()->hasPendingMovements($operationId)) {
+                $this->getOperationService()->forceUpdateOperationStatus(
+                    $operationId,
+                    OperationStatus::COMPLETED
+                );
+            }
 
             $this->db->commit();
         } catch (\Exception $e) {

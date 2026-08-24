@@ -11,6 +11,7 @@ class Operation
     public ?string $created_by_username = null;
     public ?string $description;
     public ?int $source_operation_id = null;
+    public ?int $portal_order_id = null;
     public string $created_at;
     public string $updated_at;
 

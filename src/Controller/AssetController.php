@@ -1205,7 +1205,14 @@ class AssetController extends Controller
         if (empty($backUrl) || $backUrl === '') {
             $backUrl = '/assets';
         }
-        $_GET['return_to'] = $backUrl;
+        // Preserve an explicit `return_to` from the query string (e.g. the
+        // trading outgoing-orders "View Operation" link passes return_to=
+        // /assets/trading). Only fall back to the path-derived back URL when
+        // the caller did not supply one. OperationController::show() reads
+        // `return_to` (with `from` as a legacy fallback).
+        if (trim((string)($_GET['return_to'] ?? '')) === '') {
+            $_GET['return_to'] = $backUrl;
+        }
         // Forward without redirect — keeps the browser URL at /assets/.../operation
         $opController = new \App\Controller\OperationController();
         $opController->show();

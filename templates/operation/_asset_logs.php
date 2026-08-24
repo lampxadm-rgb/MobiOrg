@@ -21,6 +21,14 @@ $isPendingOp = $isPendingOp ?? false;
 $isAdmin = $isAdmin ?? false;
 $currentUserId = (int)($_SESSION['user_id'] ?? 0);
 
+// Cross-org asset snapshot — from the portal order. Used to display the asset
+// name + quality for cross-org logs whose asset_id is NULL (the asset belongs
+// to another org's DB, so there is no local row to JOIN on).
+$crossOrgAssetName    = $crossOrgAssetName ?? null;
+$crossOrgAssetQuality = $crossOrgAssetQuality ?? null;
+$crossOrgAssetType    = $crossOrgAssetType ?? null;
+$isCrossOrgLog = $crossOrgAssetName !== null;
+
 // --- Workflow state: last active log with request_type set (excludes CANCELLED) ---
 $workflowLog = null;
 foreach (array_reverse($assetLogs) as $log) {
@@ -255,16 +263,26 @@ $statusColors = [
                             $assetHistoryUrl = !empty($log->asset_id)
                                 ? $assetHistoryBase . '?id=' . (int)$log->asset_id
                                 : '';
+                            // For cross-org logs with no local asset_id, fall back
+                            // to the portal order's asset snapshot name + quality.
+                            $displayAssetName = $log->asset_name ?? '';
+                            $displayAssetType = $log->asset_type ?? null;
+                            $displayQuality   = null;
+                            if (empty($displayAssetName) && empty($log->asset_id) && $isCrossOrgLog) {
+                                $displayAssetName = $crossOrgAssetName;
+                                $displayAssetType = $crossOrgAssetType;
+                                $displayQuality   = $crossOrgAssetQuality;
+                            }
                             ?>
-                            <?php if (!empty($log->asset_name) && $assetHistoryUrl): ?>
-                                <a href="<?= $assetHistoryUrl ?>" class="fw-semibold text-decoration-none"><?= htmlspecialchars($log->asset_name) ?></a>
-                                <?php if (!empty($log->asset_type)): ?>
-                                    <small class="text-muted">(<?= htmlspecialchars(is_object($log->asset_type) ? $log->asset_type->value : $log->asset_type) ?>)</small>
+                            <?php if (!empty($displayAssetName) && $assetHistoryUrl): ?>
+                                <a href="<?= $assetHistoryUrl ?>" class="fw-semibold text-decoration-none"><?= htmlspecialchars($displayAssetName) ?></a>
+                                <?php if (!empty($displayAssetType)): ?>
+                                    <small class="text-muted">(<?= htmlspecialchars(is_object($displayAssetType) ? $displayAssetType->value : $displayAssetType) ?>)</small>
                                 <?php endif; ?>
-                            <?php elseif (!empty($log->asset_name)): ?>
-                                <span class="fw-semibold"><?= htmlspecialchars($log->asset_name) ?></span>
-                                <?php if (!empty($log->asset_type)): ?>
-                                    <small class="text-muted">(<?= htmlspecialchars(is_object($log->asset_type) ? $log->asset_type->value : $log->asset_type) ?>)</small>
+                            <?php elseif (!empty($displayAssetName)): ?>
+                                <span class="fw-semibold"><?= htmlspecialchars($displayAssetName) ?></span>
+                                <?php if (!empty($displayAssetType)): ?>
+                                    <small class="text-muted">(<?= htmlspecialchars(is_object($displayAssetType) ? $displayAssetType->value : $displayAssetType) ?>)</small>
                                 <?php endif; ?>
                             <?php elseif (!empty($log->asset_id) && $assetHistoryUrl): ?>
                                 <a href="<?= $assetHistoryUrl ?>" class="text-muted text-decoration-none">#<?= (int)$log->asset_id ?></a>
@@ -272,6 +290,9 @@ $statusColors = [
                                 <span class="text-muted">#<?= (int)$log->asset_id ?></span>
                             <?php else: ?>
                                 <span class="text-muted">—</span>
+                            <?php endif; ?>
+                            <?php if ($displayQuality !== null): ?>
+                                <br><small class="text-muted"><?= trans('assets.quality') ?>: <?= (int)$displayQuality ?></small>
                             <?php endif; ?>
                         </td>
                         <td>
@@ -909,6 +930,53 @@ $statusColors = [
                             <?php
                                     endif;
                                 endif;
+
+                                // ─────────────────────────────────────────────────────────
+                                // CROSS_ORG_PURCHASE — PENDING (BUY row) → Buyer confirms receipt
+                                // Shown only when the portal order status is 'approved' (seller approved).
+                                // The local BUY log stays PENDING regardless of seller approval —
+                                // the portal order status (fetched by OperationController::show)
+                                // is the source of truth for which action to show.
+                                // ─────────────────────────────────────────────────────────
+                                elseif ($logRequestType === AssetRequestType::CROSS_ORG_PURCHASE->value
+                                    && $logActionVal === AssetAction::BUY->value
+                                    && $logStatus === AssetStatus::PENDING->value
+                                    && $canManageAsset
+                                    && ($portalOrder ?? null) !== null
+                                    && trim((string)($portalOrder['status'] ?? '')) === 'approved'):
+                            ?>
+                                    <form method="post" action="/operation/manage" class="d-inline-flex gap-2 align-items-center flex-wrap" id="crossorg-receipt-form-<?= (int)$operation->id ?>">
+                                        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                        <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                        <input type="hidden" name="action" value="cross_org_confirm_receipt">
+                                        <input type="hidden" name="return_url" value="<?= htmlspecialchars($backUrl) ?>">
+                                        <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
+
+                                        <div class="position-relative autocomplete-wrap" style="min-width: 180px;">
+                                            <input type="text" class="form-control form-control-sm autocomplete-input loc-autocomplete-input" id="loc_search_cr_<?= (int)$operation->id ?>"
+                                                   placeholder="<?= trans('assets.search_location') ?>" autocomplete="off"
+                                                   data-dropdown="#loc_dropdown_cr_<?= (int)$operation->id ?>" data-hidden="#loc_hidden_cr_<?= (int)$operation->id ?>">
+                                            <input type="hidden" name="location" id="loc_hidden_cr_<?= (int)$operation->id ?>" value="">
+                                            <div class="dropdown-menu autocomplete-dropdown" id="loc_dropdown_cr_<?= (int)$operation->id ?>"
+                                                 style="max-height: 250px; overflow-y: auto;">
+                                                <?php foreach ($assetLocations as $loc): ?>
+                                                    <?php $locLabel = \App\Service\ScwService::formatLocationLabel($loc['name'], $loc['parent_name'] ?? ''); ?>
+                                                    <a href="#" class="dropdown-item autocomplete-option py-1"
+                                                       data-id="<?= htmlspecialchars($loc['type'] . '-' . $loc['id']) ?>"
+                                                       data-name="<?= htmlspecialchars($locLabel) ?>">
+                                                        <?= htmlspecialchars($locLabel) ?>
+                                                    </a>
+                                                <?php endforeach; ?>
+                                            </div>
+                                        </div>
+                                        <button type="submit" class="btn btn-sm btn-success">
+                                            <span class="spinner-grow spinner-grow-sm me-1 d-none" aria-hidden="true"></span>
+                                            <i class="bi bi-check2-all me-1"></i><?= trans('operations.cross_org_confirm_receipt') ?>
+                                        </button>
+                                    </form>
+                            <?php
+                                // No else/endif — falls through to the final else below if conditions not met.
+
                             else:
                                 // Not a workflow row or operation not pending
                             ?>

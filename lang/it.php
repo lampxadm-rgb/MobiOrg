@@ -757,6 +757,10 @@ return [
     'confirm_complete_event' => 'Conferma Completamento Evento',
     'complete_event_warning' => 'Questo segnerà l\'operazione evento come completata. Assicurati che tutti i movimenti siano stati risolti e non ci siano pagamenti in sospeso.',
     'completing' => 'Completamento...',
+    'cancelling' => 'Annullamento...',
+    'cross_org_cancel' => 'Annulla Acquisto',
+    'cross_org_confirm_receipt' => 'Conferma Ricezione',
+    'cross_org_cancel_warning' => 'Questo annullerà l\'acquisto cross-org e qualsiasi pagamento aUEC in sospeso. Il venditore verrà notificato dell\'annullamento.',
     'change_manager_no_completed' => 'Il manager può essere cambiato solo quando non ci sono movimenti completati.',
     'change_manager_event_only' => 'Il manager può essere cambiato solo per operazioni EVENTO.',
     'change_manager_no_target' => 'Devi selezionare un utente o un ruolo.',
@@ -837,6 +841,7 @@ return [
       'has_pending_movements' => 'Impossibile completare: ci sono movimenti in sospeso.',
       'complete_event_not_allowed' => 'Non autorizzato a completare questa operazione evento.',
       'not_pending' => 'L\'operazione non è in sospeso.',
+      'cross_org_not_purchase' => 'Questa azione è valida solo per le operazioni di acquisto cross-org.',
     ],
     'messages' => 
     [
@@ -850,6 +855,8 @@ return [
       'asset_log_deleted' => 'Log asset eliminato con successo.',
       'credit_deleted' => 'Movimento credito eliminato con successo.',
       'event_completed' => 'Operazione evento completata con successo.',
+      'cross_org_cancelled' => 'Acquisto cross-org annullato con successo.',
+      'cross_org_receipt_confirmed' => 'Ricevuta acquisto cross-org confermata con successo.',
     ],
   ],
   'assets' =>
@@ -1150,13 +1157,14 @@ return [
       'sale_dispatched' => 'Vendita spedita — pagamento aUEC ricevuto',
       'auto_confirmed_orders' => ':count ordine/i completato/i confermato/i automaticamente con tassa di trasferimento in-game applicata.',
       'auto_dispatched_orders' => ':count vendita/e completata/e spedita/e automaticamente (asset dedotto, aUEC ricevuto).',
-      'sc_handle_buyer' => 'Il Tuo Handle SC',
+      'sc_handle_buyer' => 'Handle SC',
       'sc_handle_seller' => 'Handle SC Venditore',
       'sc_handle_not_linked' => 'non collegato',
       'sc_handle_pending_seller' => 'in attesa di approvazione venditore',
       'sc_handle_not_linked_buyer' => 'Il tuo handle Star Citizen non è collegato. Il venditore non saprà con chi contattarsi in-game.',
       'sc_handle_link_here' => 'Collegalo nel tuo Profilo.',
       'sc_handle_help' => 'Questo handle verrà mostrato al venditore per sapere con chi contattarsi in-game. Ricavato dalla tua iscrizione all\'org, o dal handle dichiarato manualmente se non sei iscritto.',
+      'view_operation' => 'Operazione',
     ],
     'trade_status' => [
       'pending' => 'In Attesa',

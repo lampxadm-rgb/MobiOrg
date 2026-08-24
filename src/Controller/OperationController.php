@@ -52,28 +52,82 @@ class OperationController extends Controller
             return $this->redirect('/bank');
         }
 
-        // Read the `from` query param (ReturnPathResolver convention) so the
-        // detail page "back" button returns to the referring page (e.g. an
-        // event show page). Validated against open-redirect: must start with
-        // a single leading slash. When absent, the template falls back to its
-        // path-derived backUrl logic (for /assets/{role}/operation etc.).
-        $fromParam = trim((string)($_GET['from'] ?? ''));
+        // Read the return-path query param so the detail page "back" button
+        // returns to the referring page (e.g. an event show page, the trading
+        // outgoing-orders tab, etc.). The Operations domain uses the
+        // `return_to` GET param (per the ReturnPathResolver convention in
+        // copilot-instructions §8). The legacy `from` param is still accepted
+        // as a fallback for older links. Validated against open-redirect: must
+        // start with a single leading slash. When absent, the template falls
+        // back to its path-derived backUrl logic (for /assets/{role}/operation
+        // and /bank/{role}/operation).
+        //
+        // IMPORTANT: the return path is used ONLY for the back button. It must
+        // NOT influence the view-context ($viewContext) used to decide which
+        // workflow action buttons render — that is always derived from the
+        // current request path in the template. Previously the `from` param was
+        // also consumed by detail.php to set $backUrl, which (when non-null)
+        // skipped the path-based $viewContext derivation and left it null,
+        // causing role-gated buttons to render inconsistently depending on the
+        // referrer. Using `return_to` (read here, passed as $backUrl) plus the
+        // template fix below decouples the two concerns.
+        $returnParam = trim((string)($_GET['return_to'] ?? ''));
+        if ($returnParam === '') {
+            $returnParam = trim((string)($_GET['from'] ?? ''));
+        }
         $backUrl = null;
-        if ($fromParam !== '' && $fromParam[0] === '/' && !str_starts_with($fromParam, '//')) {
-            $backUrl = $fromParam;
+        if ($returnParam !== '' && $returnParam[0] === '/' && !str_starts_with($returnParam, '//')) {
+            $backUrl = $returnParam;
         }
 
         // Always render the unified template with ALL data
+        $operation = $context['detail']['operation'];
+
+        // For CROSS_ORG_PURCHASE / CROSS_ORG_SALE operations, fetch the portal
+        // order data so the detail page can show Cancel / Confirm Receipt
+        // actions (buyer) and the asset snapshot (name + quality) for asset
+        // logs whose asset_id is NULL (the asset lives in another org's DB).
+        $portalOrder = null;
+        $isCrossOrgOp = $operation->type === \App\Enum\OperationType::CROSS_ORG_PURCHASE->value
+            || $operation->type === \App\Enum\OperationType::CROSS_ORG_SALE->value;
+        if ($isCrossOrgOp && (int)($operation->portal_order_id ?? 0) > 0) {
+            try {
+                $tradeService = new \App\Service\TradeCollabService();
+                $portalOrder = $tradeService->getOrder((int)$operation->portal_order_id);
+            } catch (\Throwable $e) {
+                // Best-effort — if portal is unreachable, no action buttons shown
+                $portalOrder = null;
+            }
+        }
+
+        // Extract the cross-org asset snapshot (name + quality) so the asset
+        // logs partial can display them for logs with no local asset_id.
+        $crossOrgAssetName    = null;
+        $crossOrgAssetQuality = null;
+        $crossOrgAssetType    = null;
+        if ($portalOrder !== null) {
+            $snapshot = $portalOrder['asset_snapshot'] ?? [];
+            if (is_array($snapshot)) {
+                $crossOrgAssetName    = (string)($snapshot['name'] ?? '') ?: null;
+                $crossOrgAssetQuality = isset($snapshot['quality']) ? (int)$snapshot['quality'] : null;
+                $crossOrgAssetType    = (string)($snapshot['asset_type'] ?? '') ?: null;
+            }
+        }
+
         $this->render('operation/detail', [
-            'operation'        => $context['detail']['operation'],
-            'transactions'     => $context['detail']['transactions'],
-            'assetLogs'        => $context['detail']['asset_logs'] ?? [],
-            'creditMovements'  => $context['detail']['credit_movements'] ?? [],
-            'relatedEvents'    => $context['relatedEvents'],
-            'sellGroupEvents'  => $context['sellGroupEvents'],
-            'unassignedEvents' => $context['unassignedEvents'],
-            'permissions'      => $context['permissions'],
-            'backUrl'          => $backUrl,
+            'operation'             => $operation,
+            'transactions'          => $context['detail']['transactions'],
+            'assetLogs'             => $context['detail']['asset_logs'] ?? [],
+            'creditMovements'       => $context['detail']['credit_movements'] ?? [],
+            'relatedEvents'         => $context['relatedEvents'],
+            'sellGroupEvents'       => $context['sellGroupEvents'],
+            'unassignedEvents'      => $context['unassignedEvents'],
+            'permissions'           => $context['permissions'],
+            'backUrl'               => $backUrl,
+            'portalOrder'           => $portalOrder,
+            'crossOrgAssetName'     => $crossOrgAssetName,
+            'crossOrgAssetQuality'  => $crossOrgAssetQuality,
+            'crossOrgAssetType'     => $crossOrgAssetType,
         ]);
     }
 
@@ -647,6 +701,115 @@ class OperationController extends Controller
                 ], $adminId ?: null);
 
                 $this->addFlash('success', trans('assets.action_success'));
+                return $this->redirect($currentUrl);
+            }
+
+            // --- Cross-Org Trading actions (buyer side) ---
+            if ($action === 'cross_org_cancel') {
+                if (!$permissions['can_manage_asset']) {
+                    throw new \RuntimeException(trans('operations.errors.unauthorized'));
+                }
+                $operation = $context['detail']['operation'];
+                if ($operation->type !== \App\Enum\OperationType::CROSS_ORG_PURCHASE->value) {
+                    throw new \RuntimeException(trans('operations.errors.cross_org_not_purchase'));
+                }
+                if (!$permissions['is_pending_op']) {
+                    throw new \RuntimeException(trans('operations.errors.not_pending'));
+                }
+
+                $portalOrderId = (int)($operation->portal_order_id ?? 0);
+                if ($portalOrderId <= 0) {
+                    throw new \RuntimeException(trans('assets.errors.cross_org_order_not_found'));
+                }
+
+                // Cancel the local operation
+                $crossOrgAssetService = new \App\Service\AssetService();
+                $crossOrgAssetService->cancelCrossOrgPurchase($operationId, $adminId);
+
+                // Update the portal order status
+                try {
+                    $tradeService = new \App\Service\TradeCollabService();
+                    $tradeService->updateOrderStatus($portalOrderId, 'cancelled');
+                } catch (\Throwable $e) {
+                    // Best-effort portal update — local op is already cancelled
+                }
+
+                $this->logger->info('ASSET', 'Cross-org purchase cancelled', [
+                    'operation_id'    => $operationId,
+                    'portal_order_id' => $portalOrderId,
+                ], $adminId ?: null);
+
+                $this->addFlash('success', trans('operations.messages.cross_org_cancelled'));
+                // Operation is CANCELLED — redirect to return URL (list page)
+                return $this->redirect($returnUrl);
+            }
+
+            if ($action === 'cross_org_confirm_receipt') {
+                if (!$permissions['can_manage_asset']) {
+                    throw new \RuntimeException(trans('operations.errors.unauthorized'));
+                }
+                $operation = $context['detail']['operation'];
+                if ($operation->type !== \App\Enum\OperationType::CROSS_ORG_PURCHASE->value) {
+                    throw new \RuntimeException(trans('operations.errors.cross_org_not_purchase'));
+                }
+                if (!$permissions['is_pending_op']) {
+                    throw new \RuntimeException(trans('operations.errors.not_pending'));
+                }
+
+                $portalOrderId = (int)($operation->portal_order_id ?? 0);
+                if ($portalOrderId <= 0) {
+                    throw new \RuntimeException(trans('assets.errors.cross_org_order_not_found'));
+                }
+
+                // Fetch the portal order to get the asset snapshot + verify status
+                $tradeService = new \App\Service\TradeCollabService();
+                $order = $tradeService->getOrder($portalOrderId);
+                if ($order === null || isset($order['error'])) {
+                    throw new \RuntimeException(trans('assets.errors.cross_org_order_not_found'));
+                }
+
+                $orderStatus = trim((string)($order['status'] ?? ''));
+                if ($orderStatus !== 'approved') {
+                    throw new \RuntimeException(trans('assets.errors.cross_org_not_approved'));
+                }
+
+                $assetSnapshot = $order['asset_snapshot'] ?? [];
+
+                // Parse optional location (composite "{type}-{id}")
+                $locationInput = trim((string)($_POST['location'] ?? ''));
+                $locationType = null;
+                $locationId = null;
+                if ($locationInput !== '') {
+                    $parsed = \App\Enum\LocationType::parseComposite($locationInput, '-');
+                    if ($parsed !== null) {
+                        $locationType = $parsed['type'];
+                        $locationId = $parsed['id'];
+                    }
+                }
+
+                // Confirm receipt — creates local asset, confirms aUEC transaction, completes operation
+                $crossOrgAssetService = new \App\Service\AssetService();
+                $crossOrgAssetService->confirmCrossOrgReceipt(
+                    $operationId,
+                    $adminId,
+                    $assetSnapshot,
+                    $locationType,
+                    $locationId
+                );
+
+                // Update the portal order status to completed
+                try {
+                    $tradeService->updateOrderStatus($portalOrderId, 'completed');
+                } catch (\Throwable $e) {
+                    // Best-effort portal update — local receipt is already confirmed
+                }
+
+                $this->logger->info('ASSET', 'Cross-org purchase receipt confirmed', [
+                    'operation_id'    => $operationId,
+                    'portal_order_id' => $portalOrderId,
+                ], $adminId ?: null);
+
+                $this->addFlash('success', trans('operations.messages.cross_org_receipt_confirmed'));
                 return $this->redirect($currentUrl);
             }
 

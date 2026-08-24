@@ -483,8 +483,9 @@
     //   generic PENDING operation available) → link to /operation?id=XX
     //   + the operation's approved-transactions cash net.
     // - If sell_group=1 but no generic operation exists yet → badge only.
-    // The link uses the `from` param (ReturnPathResolver convention) so
-    // the operation detail "back" button returns to this event page.
+    // The link uses the `return_to` param (Operations domain convention,
+    // copilot-instructions §8) so the operation detail "back" button returns
+    // to this event page.
     // ===================================================================
     $linkedOperationId = $linkedOperationId ?? null;
     $operationCash     = $operationCash ?? null;
@@ -499,7 +500,7 @@
                 $cashSign   = $operationCash >= 0 ? '+' : '-';
                 $cashClass  = $operationCash >= 0 ? 'text-success' : 'text-danger';
                 $opLinkFrom = '/events/show?id=' . (int)$event['id'];
-                $opLink     = '/operation?id=' . (int)$linkedOperationId . '&from=' . urlencode($opLinkFrom);
+                $opLink     = '/operation?id=' . (int)$linkedOperationId . '&return_to=' . urlencode($opLinkFrom);
             ?>
             <p class="mb-0">
                 <i class="bi bi-link-45deg"></i>

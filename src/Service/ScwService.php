@@ -344,15 +344,4 @@ class ScwService
         );
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
-
-    /**
-     * Get a single vehicle by ID with all columns.
-     */
-    public function getVehicleById(int $id): ?array
-    {
-        $stmt = $this->db->prepare("SELECT * FROM scw_vehicles WHERE id = :id");
-        $stmt->execute(['id' => $id]);
-        $row = $stmt->fetch(PDO::FETCH_ASSOC);
-        return $row ?: null;
-    }
 }

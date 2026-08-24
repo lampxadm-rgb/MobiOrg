@@ -64,20 +64,27 @@ class UserVehicleService
     public function getAllVehicles(): array
     {
         $pdo = $this->db->getConnection();
-        // DISTINCT ON (name) collapses duplicate rows (real rows vs ship-matrix stubs)
-        // into one per name, preferring: (1) rows with a UUID (real, not stub),
-        // (2) rows with the most ports, (3) rows with the most components,
-        // (4) lowest id as tiebreaker.
+        // Lightweight query for the "Add Vehicle" dropdown.
+        //
+        // DISTINCT ON (name) collapses duplicate rows (real rows vs ship-matrix
+        // stubs) into one per name, preferring rows with a UUID (real, not stub)
+        // and then the lowest id as a stable tiebreaker. This is the cheap dedup
+        // safety net retained from the original query.
+        //
+        // Only id/name/production_status are selected — the only fields consumed
+        // by the dropdown in templates/user/vehicles.php. The ports/components
+        // tie-breakers and SELECT * (which pulled the large raw_json column)
+        // were removed for performance (the original query scanned + sorted the
+        // full raw_json of every row). Vehicle::fromArray() handles the partial
+        // row fine.
         $stmt = $pdo->query("
-            SELECT DISTINCT ON (name) *
+            SELECT DISTINCT ON (name) id, name, production_status
             FROM scw_vehicles
             ORDER BY name ASC,
                 (uuid IS NOT NULL) DESC,
-                jsonb_array_length(COALESCE(raw_json->'ports', '[]'::jsonb)) DESC,
-                jsonb_array_length(COALESCE(raw_json->'components', '[]'::jsonb)) DESC,
                 id ASC
         ");
-        
+
         $vehicles = [];
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
             $vehicles[] = Vehicle::fromArray($row);
@@ -216,9 +223,10 @@ class UserVehicleService
      * resolve them to scw_vehicles.id values for compatibility with the
      * users_vehicles.vehicle FK.
      *
-     * Replaces the former scw_vehicle_loaners table lookup. The table is
-     * deprecated: it required manual seeding and could not be propagated via
-     * the generic ON CONFLICT (uuid) upsert (composite PK).
+     * The scw_vehicle_loaners table has been removed (it required manual seeding
+     * and could not be propagated via the generic ON CONFLICT (uuid) upsert due
+     * to its composite PK). Loaners are now sourced exclusively from
+     * scw_vehicles.raw_json->'loaner'.
      *
      * @param PDO $pdo Database connection
      * @param int $vehicleId The scw_vehicles.id of the parent vehicle

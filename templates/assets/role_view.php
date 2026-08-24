@@ -48,6 +48,102 @@ $pendingOperations = $pendingOperations ?? [];
                 <span class="text-muted ms-1"><?= trans('assets.trading.loading_incoming') ?></span>
             </div>
         </div>
+
+        <?php // Cross-org trade confirmation modals (persist in parent DOM — partial refreshes every 60s) ?>
+
+        <!-- Approve Order Modal -->
+        <div class="modal fade" id="tradeApproveModal" tabindex="-1" aria-labelledby="tradeApproveModalLabel" aria-hidden="true" data-bs-backdrop="static">
+            <div class="modal-dialog">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="tradeApproveModalLabel"><?= trans('assets.trading.approve') ?></h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= trans('common.close') ?>"></button>
+                    </div>
+                    <div class="modal-body">
+                        <?= trans('assets.trading.approve_confirm') ?>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('common.cancel') ?></button>
+                        <form method="post" action="/assets/trade-manage" class="d-inline" id="tradeApproveForm">
+                            <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                            <input type="hidden" name="action" value="approve">
+                            <input type="hidden" name="portal_order_id" value="0">
+                            <input type="hidden" name="confirmed_quantity" value="0">
+                            <input type="hidden" name="return_to" value="/assets/merchant">
+                            <button type="submit" class="btn btn-success"><?= trans('assets.trading.approve') ?></button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Deny Order Modal -->
+        <div class="modal fade" id="tradeDenyModal" tabindex="-1" aria-labelledby="tradeDenyModalLabel" aria-hidden="true" data-bs-backdrop="static">
+            <div class="modal-dialog">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="tradeDenyModalLabel"><?= trans('assets.deny') ?></h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= trans('common.close') ?>"></button>
+                    </div>
+                    <div class="modal-body">
+                        <?= trans('assets.trading.deny_confirm') ?>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('common.cancel') ?></button>
+                        <form method="post" action="/assets/trade-manage" class="d-inline" id="tradeDenyForm">
+                            <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                            <input type="hidden" name="action" value="deny">
+                            <input type="hidden" name="portal_order_id" value="0">
+                            <input type="hidden" name="return_to" value="/assets/merchant">
+                            <button type="submit" class="btn btn-danger"><?= trans('assets.deny') ?></button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Cancel Order Modal -->
+        <div class="modal fade" id="tradeCancelModal" tabindex="-1" aria-labelledby="tradeCancelModalLabel" aria-hidden="true" data-bs-backdrop="static">
+            <div class="modal-dialog">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="tradeCancelModalLabel"><?= trans('general.cancel') ?></h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= trans('common.close') ?>"></button>
+                    </div>
+                    <div class="modal-body">
+                        <?= trans('assets.trading.cancel_confirm') ?>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('common.cancel') ?></button>
+                        <form method="post" action="/assets/trade-manage" class="d-inline" id="tradeCancelForm">
+                            <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                            <input type="hidden" name="action" value="cancel">
+                            <input type="hidden" name="portal_order_id" value="0">
+                            <input type="hidden" name="return_to" value="/assets/merchant">
+                            <button type="submit" class="btn btn-outline-secondary"><?= trans('general.cancel') ?></button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <script>
+        document.addEventListener('DOMContentLoaded', function() {
+            ['tradeApproveModal', 'tradeDenyModal', 'tradeCancelModal'].forEach(function(modalId) {
+                const modal = document.getElementById(modalId);
+                if (!modal) return;
+                modal.addEventListener('show.bs.modal', function(event) {
+                    const triggerButton = event.relatedTarget;
+                    if (!triggerButton) return;
+                    const portalOrderId = triggerButton.getAttribute('data-portal-order-id') || '0';
+                    const confirmedQty = triggerButton.getAttribute('data-confirmed-quantity') || '0';
+                    modal.querySelector('input[name="portal_order_id"]').value = portalOrderId;
+                    const qtyInput = modal.querySelector('input[name="confirmed_quantity"]');
+                    if (qtyInput) qtyInput.value = confirmedQty;
+                });
+            });
+        });
+        </script>
     <?php endif; ?>
 
     <!-- Role Hangar Table -->

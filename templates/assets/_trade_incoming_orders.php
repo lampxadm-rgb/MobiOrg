@@ -66,41 +66,26 @@ $statusBadgeMap = [
                                 <td><span class="badge <?= $badgeClass ?>"><?= trans('assets.trade_status.' . $status) ?></span></td>
                                 <td class="text-end">
                                     <?php if ($canApprove): ?>
-                                        <form method="post" action="/assets/trade-manage" class="d-inline">
-                                            <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
-                                            <input type="hidden" name="action" value="approve">
-                                            <input type="hidden" name="portal_order_id" value="<?= (int)$order['id'] ?>">
-                                            <input type="hidden" name="confirmed_quantity" value="<?= htmlspecialchars($order['quantity'] ?? 0) ?>">
-                                            <input type="hidden" name="return_to" value="<?= htmlspecialchars($_currentPath) ?>">
-                                            <button type="submit" class="btn btn-sm btn-success"
-                                                    onclick="return confirm('<?= trans('assets.trading.approve_confirm') ?>')">
-                                                <i class="bi bi-check-circle"></i> <?= trans('assets.trading.approve') ?>
-                                            </button>
-                                        </form>
+                                        <button type="button" class="btn btn-sm btn-success"
+                                                data-bs-toggle="modal" data-bs-target="#tradeApproveModal"
+                                                data-portal-order-id="<?= (int)$order['id'] ?>"
+                                                data-confirmed-quantity="<?= htmlspecialchars($order['quantity'] ?? 0) ?>">
+                                            <i class="bi bi-check-circle"></i> <?= trans('assets.trading.approve') ?>
+                                        </button>
                                     <?php endif; ?>
                                     <?php if ($canDeny): ?>
-                                        <form method="post" action="/assets/trade-manage" class="d-inline">
-                                            <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
-                                            <input type="hidden" name="action" value="deny">
-                                            <input type="hidden" name="portal_order_id" value="<?= (int)$order['id'] ?>">
-                                            <input type="hidden" name="return_to" value="<?= htmlspecialchars($_currentPath) ?>">
-                                            <button type="submit" class="btn btn-sm btn-outline-danger"
-                                                    onclick="return confirm('<?= trans('assets.trading.deny_confirm') ?>')">
-                                                <i class="bi bi-x-circle"></i> <?= trans('assets.deny') ?>
-                                            </button>
-                                        </form>
+                                        <button type="button" class="btn btn-sm btn-outline-danger"
+                                                data-bs-toggle="modal" data-bs-target="#tradeDenyModal"
+                                                data-portal-order-id="<?= (int)$order['id'] ?>">
+                                            <i class="bi bi-x-circle"></i> <?= trans('assets.deny') ?>
+                                        </button>
                                     <?php endif; ?>
                                     <?php if ($canCancel): ?>
-                                        <form method="post" action="/assets/trade-manage" class="d-inline">
-                                            <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
-                                            <input type="hidden" name="action" value="cancel">
-                                            <input type="hidden" name="portal_order_id" value="<?= (int)$order['id'] ?>">
-                                            <input type="hidden" name="return_to" value="<?= htmlspecialchars($_currentPath) ?>">
-                                            <button type="submit" class="btn btn-sm btn-outline-secondary"
-                                                    onclick="return confirm('<?= trans('assets.trading.cancel_confirm') ?>')">
-                                                <i class="bi bi-x-circle"></i> <?= trans('general.cancel') ?>
-                                            </button>
-                                        </form>
+                                        <button type="button" class="btn btn-sm btn-outline-secondary"
+                                                data-bs-toggle="modal" data-bs-target="#tradeCancelModal"
+                                                data-portal-order-id="<?= (int)$order['id'] ?>">
+                                            <i class="bi bi-x-circle"></i> <?= trans('general.cancel') ?>
+                                        </button>
                                     <?php endif; ?>
                                 </td>
                             </tr>

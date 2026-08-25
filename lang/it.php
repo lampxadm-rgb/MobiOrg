@@ -849,7 +849,7 @@ return [
       'cross_org_not_purchase' => 'Questa azione è valida solo per le operazioni di acquisto cross-org.',
       'cross_org_not_sale' => 'Questa azione è valida solo per le operazioni di vendita cross-org.',
       'cross_org_not_completed' => 'L\'acquirente non ha ancora confermato la ricezione.',
-      'cross_org_not_receipt_confirmed' => 'L\'acquirente non ha ancora confermato la ricezione dell\'asset. Puoi confermare la transazione aUEC solo dopo che l\'acquirente ha confermato la ricezione.',
+      'cross_org_not_receipt_confirmed' => 'L\'ordine deve essere approvato o con ricevuta confermata prima di poter confermare la transazione aUEC.',
     ],
     'messages' => 
     [
@@ -1183,11 +1183,13 @@ return [
       'pending' => 'In Attesa',
       'approved' => 'Approvato',
       'receipt_confirmed' => 'Ricevuta Confermata',
+      'auec_confirmed' => 'aUEC Confermato',
       'completed' => 'Completato',
       'cancelled' => 'Annullato',
       'denied' => 'Rifiutato',
       'waiting_buyer' => 'In attesa di conferma acquirente',
       'waiting_seller_auec' => 'In attesa di conferma aUEC venditore',
+      'waiting_buyer_receipt' => 'aUEC venditore confermato, in attesa di ricevuta',
       'sale_pending' => 'Vendita in corso',
     ],
   ],

@@ -3385,6 +3385,8 @@ class AssetService
      * @param array       $assetSnapshot Portal listing snapshot ({name, asset_type, reference_id, quantity, quality, auec_price, location_name, notes})
      * @param string|null $locationType  Optional location type (e.g. 'landing_zone', 'outpost')
      * @param int|null    $locationId    Optional location id
+     * @param float|null  $orderQuantity Buyer's ordered quantity (overrides snapshot quantity — the snapshot holds the seller's total, not the ordered amount)
+     * @param string|null $orderNotes    Buyer's order notes (overrides snapshot notes — the snapshot holds the seller's asset notes)
      * @return void
      */
     public function confirmCrossOrgReceipt(
@@ -3392,16 +3394,18 @@ class AssetService
         int $requesterId,
         array $assetSnapshot,
         ?string $locationType = null,
-        ?int $locationId = null
+        ?int $locationId = null,
+        ?float $orderQuantity = null,
+        ?string $orderNotes = null
     ): void {
         $this->db->beginTransaction();
         try {
             $referenceId = (int)($assetSnapshot['reference_id'] ?? 0);
             $assetTypeStr = (string)($assetSnapshot['asset_type'] ?? 'ITEM');
             $assetType = \App\Enum\AssetType::tryFrom(strtoupper($assetTypeStr)) ?? \App\Enum\AssetType::ITEM;
-            $quantity = (float)($assetSnapshot['quantity'] ?? 0);
+            $quantity = $orderQuantity ?? (float)($assetSnapshot['quantity'] ?? 0);
             $quality = (int)($assetSnapshot['quality'] ?? 1000);
-            $notes = (string)($assetSnapshot['notes'] ?? '');
+            $notes = $orderNotes ?? (string)($assetSnapshot['notes'] ?? '');
 
             // Create a new asset in the buyer's MERCHANT hangar (optionally at a selected location)
             $asset = $this->addAsset(

@@ -197,6 +197,46 @@ class TradeCollabService
     }
 
     /**
+     * Buyer confirms asset receipt on the portal.
+     *
+     * Calls the portal's confirm-receipt endpoint, which sets
+     * buyer_receipt_confirmed=true and determines the final status based on
+     * whether the seller has already confirmed aUEC. Returns the new status.
+     *
+     * @return array|null {success, status} or null on failure
+     */
+    public function confirmOrderReceipt(int $orderId): ?array
+    {
+        $orgId = $this->orgId();
+        if ($orgId === null) {
+            return null;
+        }
+        return $this->post('/collab/trade/orders/' . $orderId . '/confirm-receipt', [
+            'org_id' => $orgId,
+        ]);
+    }
+
+    /**
+     * Seller confirms aUEC receipt on the portal.
+     *
+     * Calls the portal's confirm-auec endpoint, which sets
+     * seller_auec_confirmed=true and determines the final status based on
+     * whether the buyer has already confirmed receipt. Returns the new status.
+     *
+     * @return array|null {success, status} or null on failure
+     */
+    public function confirmOrderAuec(int $orderId): ?array
+    {
+        $orgId = $this->orgId();
+        if ($orgId === null) {
+            return null;
+        }
+        return $this->post('/collab/trade/orders/' . $orderId . '/confirm-auec', [
+            'org_id' => $orgId,
+        ]);
+    }
+
+    /**
      * Count unnotified incoming trade orders for this org.
      *
      * @return int Count (0 on failure)

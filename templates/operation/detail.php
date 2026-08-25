@@ -49,7 +49,7 @@ $canCrossOrgCancel = $isCrossOrgPurchase && $isPendingOp && $canManageAsset
 $canCrossOrgCancelSale = $isCrossOrgSale && $isPendingOp && $canManageAsset
     && $portalOrder !== null && in_array($crossOrgOrderStatus, ['pending', 'approved'], true);
 $canCrossOrgConfirmSale = $isCrossOrgSale && $isPendingOp && $canManageAsset
-    && $portalOrder !== null && $crossOrgOrderStatus === 'receipt_confirmed';
+    && $portalOrder !== null && in_array($crossOrgOrderStatus, ['approved', 'receipt_confirmed'], true);
 $managerRole = strtoupper($permissions['manager_role'] ?? 'PERSONAL');
 if ($managerRole === strtoupper(SystemRole::UNIT_ROLE->value)) $managerRole = 'PERSONAL';
 
@@ -207,14 +207,6 @@ if ($isEventOp && $hasCompletedTransactions) {
     <div class="mb-4">
         <button type="button" class="btn btn-outline-danger" data-bs-toggle="modal" data-bs-target="#cancelCrossOrgSaleModal">
             <i class="bi bi-x-circle me-1"></i> <?= trans('operations.cross_org_cancel_sale') ?>
-        </button>
-    </div>
-    <?php endif; ?>
-    
-    <?php if ($canCrossOrgConfirmSale): ?>
-    <div class="mb-4">
-        <button type="button" class="btn btn-success" data-bs-toggle="modal" data-bs-target="#confirmCrossOrgSaleModal">
-            <i class="bi bi-check-circle me-1"></i> <?= trans('operations.cross_org_confirm_sale') ?>
         </button>
     </div>
     <?php endif; ?>

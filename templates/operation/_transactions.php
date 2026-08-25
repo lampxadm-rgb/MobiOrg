@@ -60,13 +60,23 @@ $isCrossOrgOp = in_array($operation->type, [
     \App\Enum\OperationType::CROSS_ORG_PURCHASE->value,
     \App\Enum\OperationType::CROSS_ORG_SALE->value,
 ], true);
+// Cross-org operations: suppress standard approve/cancel/delete actions.
+// BUT for CROSS_ORG_SALE with portal order status 'receipt_confirmed', we need
+// the actions column to show the seller's "Confirm aUEC Receipt" button on the
+// PENDING CROSS_ORG_SALE transaction row (originally this button was on the
+// transaction row, not in the operation header).
+$crossOrgSaleCanConfirm = $isCrossOrgSale
+    && $isPendingOp
+    && $canManageAsset
+    && $portalOrder !== null
+    && in_array($crossOrgOrderStatus, ['approved', 'receipt_confirmed'], true);
 if ($isCrossOrgOp) {
     $showRoleManageActions = false;
     $showDeleteActions = false;
     $showPersonalCancelOnly = false;
     $showBankerTargetActions = false;
 }
-$showActionsColumn = $showRoleManageActions || $showDeleteActions || $showPersonalCancelOnly || $showBankerTargetActions;
+$showActionsColumn = $showRoleManageActions || $showDeleteActions || $showPersonalCancelOnly || $showBankerTargetActions || $crossOrgSaleCanConfirm;
 
 $taxPercentage = (new \App\Service\TransactionService())->getTaxPercentage();
 ?>
@@ -279,6 +289,20 @@ $taxPercentage = (new \App\Service\TransactionService())->getTaxPercentage();
                                                     <i class="bi bi-x"></i>
                                                 </button>
                                             <?php endif; ?>
+                                        <?php endif; ?>
+
+                                        <?php if ($crossOrgSaleCanConfirm
+                                            && $tx->status === TransactionStatus::PENDING->value
+                                            && $tx->transaction_type === TransactionType::CROSS_ORG_SALE->value): ?>
+                                            <button
+                                                type="button"
+                                                class="btn btn-sm btn-success"
+                                                data-bs-toggle="modal"
+                                                data-bs-target="#confirmCrossOrgSaleModal"
+                                                title="<?= trans('operations.cross_org_confirm_sale') ?>"
+                                            >
+                                                <i class="bi bi-check-circle me-1"></i> <?= trans('operations.cross_org_confirm_sale') ?>
+                                            </button>
                                         <?php endif; ?>
                                     </td>
                                 <?php endif; ?>

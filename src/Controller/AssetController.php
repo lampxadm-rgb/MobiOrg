@@ -1508,8 +1508,6 @@ class AssetController extends Controller
                         throw new \Exception(trans('assets.errors.cross_org_not_authorized'));
                     }
                     $assetSnapshot = $order['asset_snapshot'] ?? [];
-                    // Use the confirmed quantity from the order, not the listing snapshot
-                    $assetSnapshot['quantity'] = $order['quantity'];
 
                     // Parse optional location selection (composite "type-id" format, hyphen separator)
                     $locationInput = trim((string)($_POST['location'] ?? ''));
@@ -1523,18 +1521,25 @@ class AssetController extends Controller
                         }
                     }
 
+                    // Use the order-level quantity + notes (buyer's), NOT the listing
+                    // snapshot quantity (seller's total) / notes (seller's asset notes).
+                    $orderNotes = trim((string)($order['notes'] ?? ''));
                     $this->assetService->confirmCrossOrgReceipt(
                         $order['buyer_local_op_id'] ? (int)$order['buyer_local_op_id'] : 0,
                         $user->id,
                         $assetSnapshot,
                         $locationType,
-                        $locationId
+                        $locationId,
+                        (float)($order['quantity'] ?? null),
+                        $orderNotes !== '' ? $orderNotes : null
                     );
                     // Receipt confirmation creates the local asset + updates logs.
-                    // The portal order goes to 'receipt_confirmed' (NOT 'completed')
-                    // — the order is completed only after the seller confirms aUEC
-                    // receipt. The buyer's PENDING transaction stays PENDING.
-                    $tradeService->updateOrderStatus($portalOrderId, 'receipt_confirmed');
+                    // Notify the portal that the buyer has confirmed receipt.
+                    // The portal sets buyer_receipt_confirmed=true and determines
+                    // the final status: 'completed' if the seller already confirmed
+                    // aUEC, otherwise 'receipt_confirmed'. The buyer's PENDING
+                    // transaction stays PENDING until the portal says 'completed'.
+                    $tradeService->confirmOrderReceipt($portalOrderId);
                     $this->addFlash('success', trans('assets.trading.receipt_confirmed'));
                     break;
 

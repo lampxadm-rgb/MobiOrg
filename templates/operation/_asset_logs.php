@@ -932,17 +932,19 @@ $statusColors = [
 
                                 // ─────────────────────────────────────────────────────────
                                 // CROSS_ORG_PURCHASE — PENDING (BUY row) → Buyer confirms receipt
-                                // Shown only when the portal order status is 'approved' (seller approved).
-                                // The local BUY log stays PENDING regardless of seller approval —
-                                // the portal order status (fetched by OperationController::show)
-                                // is the source of truth for which action to show.
+                                // Shown when the portal order status is 'approved' (seller approved)
+                                // or 'auec_confirmed' (seller confirmed aUEC but buyer hasn't
+                                // confirmed receipt yet). The local BUY log stays PENDING
+                                // regardless — the portal order status (fetched by
+                                // OperationController::show) is the source of truth for which
+                                // action to show.
                                 // ─────────────────────────────────────────────────────────
                                 elseif ($logRequestType === AssetRequestType::CROSS_ORG_PURCHASE->value
                                     && $logActionVal === AssetAction::BUY->value
                                     && $logStatus === AssetStatus::PENDING->value
                                     && $canManageAsset
                                     && ($portalOrder ?? null) !== null
-                                    && trim((string)($portalOrder['status'] ?? '')) === 'approved'):
+                                    && in_array(trim((string)($portalOrder['status'] ?? '')), ['approved', 'auec_confirmed'], true)):
                             ?>
                                     <form method="post" action="/operation/manage" class="d-inline-flex gap-2 align-items-center flex-wrap" id="crossorg-receipt-form-<?= (int)$operation->id ?>">
                                         <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
@@ -979,9 +981,9 @@ $statusColors = [
                                 // ─────────────────────────────────────────────────────────
                                 // CROSS_ORG_SALE — AVAILABLE (SELL row) → informational text
                                 // The seller manually confirms aUEC receipt via the "Confirm
-                                // Transaction" button (in detail.php, visible when portal order
-                                // status = 'receipt_confirmed'). No action button on the SELL
-                                // row itself — just status info.
+                                // Transaction" button (in _transactions.php, visible when portal
+                                // order status is 'approved' or 'receipt_confirmed'). No action
+                                // button on the SELL row itself — just status info.
                                 // ─────────────────────────────────────────────────────────
                                 elseif ($logRequestType === AssetRequestType::CROSS_ORG_SALE->value
                                     && $logActionVal === AssetAction::SELL->value
@@ -994,6 +996,8 @@ $statusColors = [
                                         echo trans('assets.trade_status.waiting_buyer');
                                     elseif ($portalSt === 'receipt_confirmed'):
                                         echo trans('assets.trade_status.waiting_seller_auec');
+                                    elseif ($portalSt === 'auec_confirmed'):
+                                        echo trans('assets.trade_status.waiting_buyer_receipt');
                                     else:
                                         echo trans('assets.trade_status.sale_pending');
                                     endif;

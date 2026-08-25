@@ -11,6 +11,7 @@ $statusBadgeMap = [
     'pending'          => 'bg-warning text-dark',
     'approved'         => 'bg-info text-dark',
     'receipt_confirmed'=> 'bg-primary',
+    'auec_confirmed'   => 'bg-info text-dark',
     'completed'        => 'bg-success',
     'cancelled'        => 'bg-secondary',
     'denied'           => 'bg-danger',

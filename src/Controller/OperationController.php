@@ -769,7 +769,7 @@ class OperationController extends Controller
                 }
 
                 $orderStatus = trim((string)($order['status'] ?? ''));
-                if ($orderStatus !== 'approved') {
+                if (!in_array($orderStatus, ['approved', 'auec_confirmed'], true)) {
                     throw new \RuntimeException(trans('assets.errors.cross_org_not_approved'));
                 }
 
@@ -790,22 +790,26 @@ class OperationController extends Controller
                 // Confirm receipt — creates local asset + updates logs.
                 // The PENDING ASSET_PURCHASE transaction stays PENDING and the
                 // operation stays PENDING — the aUEC transaction is confirmed
-                // later when the seller confirms aUEC receipt (portal order →
-                // 'completed') via confirmCrossOrgPurchaseCompletion().
+                // later when the portal order reaches 'completed' (both
+                // confirmations done) via confirmCrossOrgPurchaseCompletion().
                 $crossOrgAssetService = new \App\Service\AssetService();
+                $orderNotes = trim((string)($order['notes'] ?? ''));
                 $crossOrgAssetService->confirmCrossOrgReceipt(
                     $operationId,
                     $adminId,
                     $assetSnapshot,
                     $locationType,
-                    $locationId
+                    $locationId,
+                    (float)($order['quantity'] ?? null),
+                    $orderNotes !== '' ? $orderNotes : null
                 );
 
-                // Update the portal order status to 'receipt_confirmed' (NOT
-                // 'completed' — the order is completed only after the seller
-                // confirms aUEC receipt).
+                // Notify the portal that the buyer has confirmed receipt.
+                // The portal sets buyer_receipt_confirmed=true and determines
+                // the final status: 'completed' if the seller already confirmed
+                // aUEC, otherwise 'receipt_confirmed'.
                 try {
-                    $tradeService->updateOrderStatus($portalOrderId, 'receipt_confirmed');
+                    $tradeService->confirmOrderReceipt($portalOrderId);
                 } catch (\Throwable $e) {
                     // Best-effort portal update — local receipt is already confirmed
                 }
@@ -885,7 +889,7 @@ class OperationController extends Controller
                 }
 
                 $orderStatus = trim((string)($order['status'] ?? ''));
-                if ($orderStatus !== 'receipt_confirmed') {
+                if (!in_array($orderStatus, ['approved', 'receipt_confirmed'], true)) {
                     throw new \RuntimeException(trans('operations.errors.cross_org_not_receipt_confirmed'));
                 }
 
@@ -894,11 +898,14 @@ class OperationController extends Controller
                 $crossOrgAssetService = new \App\Service\AssetService();
                 $crossOrgAssetService->confirmCrossOrgSaleDispatch($operationId, $adminId);
 
-                // Push the portal order to 'completed' — this triggers the
-                // buyer's container to auto-complete its PENDING ASSET_PURCHASE
-                // transaction (cron + page-load detection).
+                // Notify the portal that the seller has confirmed aUEC receipt.
+                // The portal sets seller_auec_confirmed=true and determines
+                // the final status: 'completed' if the buyer already confirmed
+                // receipt, otherwise 'auec_confirmed'. When the status becomes
+                // 'completed', the buyer's container auto-completes its PENDING
+                // ASSET_PURCHASE transaction (cron + page-load detection).
                 try {
-                    $tradeService->updateOrderStatus($portalOrderId, 'completed');
+                    $tradeService->confirmOrderAuec($portalOrderId);
                 } catch (\Throwable $e) {
                     // Best-effort portal update — local dispatch is already done
                 }

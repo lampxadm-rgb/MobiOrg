@@ -7,6 +7,9 @@ $snap = $listing['asset_snapshot'] ?? [];
 $listingId = (int)($listing['listing_id'] ?? 0);
 $auecPrice = (int)($snap['auec_price'] ?? 0);
 $availableQty = (float)($snap['quantity'] ?? 0);
+$isItem = strtolower($snap['asset_type'] ?? 'item') === 'item';
+$step = $isItem ? '1' : '0.001';
+$min  = $isItem ? '1' : '0.001';
 ?>
 <div class="modal fade" id="tradePurchaseModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog">
@@ -70,8 +73,8 @@ $availableQty = (float)($snap['quantity'] ?? 0);
                     <div class="mb-3">
                         <label for="tradeQty" class="form-label"><?= trans('assets.trading.quantity') ?></label>
                         <input type="number" class="form-control" id="tradeQty" name="quantity"
-                               min="0.001" max="<?= htmlspecialchars($availableQty) ?>"
-                               step="0.001" value="1" required
+                               min="<?= $min ?>" max="<?= htmlspecialchars($availableQty) ?>"
+                               step="<?= $step ?>" value="1" required
                                oninput="updateTradeTotal()">
                         <small class="text-muted"><?= trans('assets.trading.max_available', ['qty' => $availableQty]) ?></small>
                     </div>

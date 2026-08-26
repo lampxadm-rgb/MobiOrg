@@ -1275,22 +1275,28 @@ class AssetController extends Controller
         }
         unset($order);
 
-        // Buyer-side auto-completion: when the seller confirms aUEC receipt
-        // (portal order status = 'completed'), the buyer's container auto-runs
-        // the completion logic — adds the in-game transfer tax to the PENDING
-        // ASSET_PURCHASE transaction, confirms it to COMPLETED, and completes
-        // the buyer's CROSS_ORG_PURCHASE operation.
+        // Buyer-side aUEC transaction confirmation + auto-completion:
+        // When the seller confirms aUEC receipt (portal order status =
+        // 'auec_confirmed' OR 'completed'), the buyer's container auto-runs
+        // confirmCrossOrgPurchaseCompletion() — adds the in-game transfer tax
+        // to the PENDING ASSET_PURCHASE transaction, confirms it to COMPLETED.
+        // The buyer's operation stays PENDING until the buyer also confirms
+        // receipt (BUY log stays PENDING → hasPendingMovements() = true).
+        // When both confirmations are done (portal = 'completed'), the BUY log
+        // is already COMPLETED (from confirmCrossOrgReceipt()), so the operation
+        // auto-completes here too.
         // Also runs in cron/trade_orders_sync.php for offline buyers.
         $autoCompleted = 0;
         foreach ($outgoingOrders as $order) {
-            if (($order['status'] ?? '') !== 'completed') {
+            $orderStatus = ($order['status'] ?? '');
+            if ($orderStatus !== 'completed' && $orderStatus !== 'auec_confirmed') {
                 continue;
             }
             $buyerOpId = (int)($order['buyer_local_op_id'] ?? 0);
             if ($buyerOpId <= 0) {
                 continue;
             }
-            // Only auto-complete if the local operation is still PENDING
+            // Only process if the local operation is still PENDING
             $opStatus = $opStatuses[$buyerOpId] ?? null;
             if ($opStatus !== \App\Enum\OperationStatus::PENDING->value) {
                 continue;

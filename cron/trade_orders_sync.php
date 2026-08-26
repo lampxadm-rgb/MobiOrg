@@ -3,20 +3,30 @@
 /**
  * cron/trade_orders_sync.php
  *
- * Periodic synchronization for cross-org merchant trade ORDERS (buyer side):
- *   Checks this org's OUTGOING orders on the portal. When the seller has
- *   confirmed aUEC receipt (order status = 'completed'), the buyer's container
- *   auto-completes — adds the in-game transfer tax to the PENDING
- *   ASSET_PURCHASE bank_transaction, confirms it to COMPLETED, and completes
- *   the buyer's CROSS_ORG_PURCHASE operation.
+ * Periodic synchronization for cross-org merchant trade ORDERS (buyer + seller):
  *
- * This complements the same auto-completion logic that runs when the buyer
- * visits the /assets/trading page. The cron ensures offline buyers get
- * their operations completed even without visiting the page.
+ * Buyer side (outgoing orders):
+ *   When the seller confirms aUEC receipt (order status = 'auec_confirmed' or
+ *   'completed'), the buyer's container confirms the PENDING ASSET_PURCHASE
+ *   bank_transaction (adds in-game transfer tax, confirms to COMPLETED).
+ *   On 'auec_confirmed', the operation stays PENDING (BUY log is still PENDING
+ *   — the buyer hasn't confirmed receipt yet). On 'completed' (both
+ *   confirmations done), the BUY log is already COMPLETED, so the operation
+ *   auto-completes too.
  *
- * NOTE: The seller's side is now manual — the seller must press "Confirm
- * Transaction" on their CROSS_ORG_SALE operation detail page to confirm they
- * received the aUEC in-game. There is no seller-side auto-dispatch.
+ * Seller side (incoming orders):
+ *   When both confirmations are done (order status = 'completed'), the
+ *   seller's container updates the SELL asset_log to COMPLETED (was left
+ *   PENDING in confirmCrossOrgSaleDispatch()) and completes the seller's
+ *   CROSS_ORG_SALE operation.
+ *
+ * This complements the same logic that runs on page-load (AssetController::
+ * trading() for buyers, OperationController::show() for sellers). The cron
+ * ensures offline users get their operations processed even without visiting
+ * the page.
+ *
+ * NOTE: The seller's aUEC receipt confirmation is manual — the seller must
+ * press "Confirm Transaction" on their CROSS_ORG_SALE operation detail page.
  *
  * Run every 5 minutes via crontab, e.g.:
  *   trade_orders_sync: php /var/www/html/cron/trade_orders_sync.php >> /var/log/cron/trade_orders_sync.log 2>&1
@@ -84,14 +94,20 @@ try {
 
     $completed = 0;
     foreach ($outgoingOrders as $order) {
-        if (($order['status'] ?? '') !== 'completed') {
+        $orderStatus = ($order['status'] ?? '');
+        // Process when the seller confirmed aUEC ('auec_confirmed') or when
+        // both confirmations are done ('completed'). On 'auec_confirmed', the
+        // ASSET_PURCHASE transaction is confirmed (with tax) but the operation
+        // stays PENDING (BUY log is still PENDING). On 'completed', the BUY log
+        // is already COMPLETED, so the operation auto-completes too.
+        if ($orderStatus !== 'completed' && $orderStatus !== 'auec_confirmed') {
             continue;
         }
         $buyerOpId = (int)($order['buyer_local_op_id'] ?? 0);
         if ($buyerOpId <= 0) {
             continue;
         }
-        // Only auto-complete if the local operation is still PENDING
+        // Only process if the local operation is still PENDING
         $opStatus = $opStatuses[$buyerOpId] ?? null;
         if ($opStatus !== \App\Enum\OperationStatus::PENDING->value) {
             continue;
@@ -99,13 +115,13 @@ try {
         try {
             $assetService->confirmCrossOrgPurchaseCompletion($buyerOpId, 0);
             $completed++;
-            echo "[" . date('Y-m-d H:i:s') . "] Auto-completed purchase for operation #{$buyerOpId} (order #{$order['id']}).\n";
+            echo "[" . date('Y-m-d H:i:s') . "] Processed purchase for operation #{$buyerOpId} (order #{$order['id']}, status: {$orderStatus}).\n";
         } catch (\Exception $e) {
             echo "[" . date('Y-m-d H:i:s') . "] ERROR: auto-completion failed for operation #{$buyerOpId}: " . $e->getMessage() . "\n";
         }
     }
 
-    echo "[" . date('Y-m-d H:i:s') . "] Buyer-side sync: {$completed} order(s) auto-completed.\n";
+    echo "[" . date('Y-m-d H:i:s') . "] Buyer-side sync: {$completed} order(s) processed.\n";
 
     // -----------------------------------------------------------------
     // Seller-side auto-completion:

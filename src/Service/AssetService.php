@@ -3821,6 +3821,9 @@ class AssetService
 
             // Log aUEC receipt confirmation (seller confirms they received
             // the in-game aUEC from the buyer — this also deducts the asset).
+            // The SELL log stays PENDING — it is completed only when the
+            // portal order reaches 'completed' (buyer also confirmed receipt)
+            // via confirmCrossOrgSaleCompletion().
             $this->logAction(
                 $assetId,
                 $sellerId,
@@ -3832,7 +3835,7 @@ class AssetService
                 trans('assets.cross_org_sale_auec_confirmed'),
                 $operationId,
                 AssetRequestType::CROSS_ORG_SALE,
-                AssetStatus::COMPLETED,
+                AssetStatus::PENDING,
                 false
             );
 
@@ -3871,10 +3874,10 @@ class AssetService
      *
      * Called by cron/trade_orders_sync.php and OperationController::show() when
      * the portal order status is 'completed' (the buyer confirmed receipt AND
-     * the seller confirmed aUEC). Completes the seller's CROSS_ORG_SALE
-     * operation. The local movements (SELL asset_log + CROSS_ORG_SALE
-     * bank_transaction) are already COMPLETED from confirmCrossOrgSaleDispatch(),
-     * so this method only needs to flip the operation status.
+     * the seller confirmed aUEC). Updates the SELL asset_log to COMPLETED
+     * (it was left PENDING in confirmCrossOrgSaleDispatch()), then completes
+     * the seller's CROSS_ORG_SALE operation. The CROSS_ORG_SALE bank_transaction
+     * is already COMPLETED from confirmCrossOrgSaleDispatch().
      *
      * @param int $operationId Seller's local CROSS_ORG_SALE operation id
      * @param int $sellerId    Seller user id (0 when called from cron)
@@ -3900,6 +3903,16 @@ class AssetService
 
         $this->db->beginTransaction();
         try {
+            // Update the SELL asset_log from PENDING to COMPLETED
+            // (it was left PENDING in confirmCrossOrgSaleDispatch() because
+            // the buyer hadn't confirmed receipt yet — now both confirmations
+            // are done, so the sale is truly complete).
+            $this->updateFirstWorkflowLogStatus(
+                $operationId,
+                AssetRequestType::CROSS_ORG_SALE,
+                AssetStatus::COMPLETED->value
+            );
+
             // Log the auto-completion for audit trail
             $this->logAction(
                 null,
@@ -3917,8 +3930,7 @@ class AssetService
             );
 
             // Complete the seller's operation — all local movements are
-            // already terminal (SELL log + CROSS_ORG_SALE transaction were
-            // confirmed in confirmCrossOrgSaleDispatch()).
+            // now terminal (SELL log + CROSS_ORG_SALE transaction).
             if (!$this->getOperationService()->hasPendingMovements($operationId)) {
                 $this->getOperationService()->forceUpdateOperationStatus(
                     $operationId,

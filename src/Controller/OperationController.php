@@ -117,9 +117,9 @@ class OperationController extends Controller
         // Seller-side auto-completion: when the portal order status is
         // 'completed' (both the seller confirmed aUEC AND the buyer confirmed
         // receipt), and the seller's local CROSS_ORG_SALE operation is still
-        // PENDING, auto-complete it. This mirrors the buyer's page-load
-        // auto-completion in AssetController::trading(). Also runs in
-        // cron/trade_orders_sync.php for offline sellers.
+        // PENDING, auto-complete it (updates SELL log to COMPLETED + completes
+        // the operation). Also runs in cron/trade_orders_sync.php for offline
+        // sellers.
         $saleAutoCompleted = false;
         if ($portalOrder !== null
             && ($portalOrder['status'] ?? '') === 'completed'
@@ -142,6 +142,35 @@ class OperationController extends Controller
             $operation->status = \App\Enum\OperationStatus::COMPLETED->value;
             // Re-fetch the context so the rendered page reflects the new state
             $context = $this->operationService->getOperationContext($operation->id, $viewer);
+        }
+
+        // Buyer-side aUEC transaction confirmation: when the seller has
+        // confirmed aUEC receipt (portal status = 'auec_confirmed' or
+        // 'completed'), and the buyer's local CROSS_ORG_PURCHASE operation is
+        // still PENDING, confirm the PENDING ASSET_PURCHASE transaction (add
+        // tax + confirm to COMPLETED). The operation stays PENDING if the BUY
+        // log is still PENDING (buyer hasn't confirmed receipt yet). Also runs
+        // in AssetController::trading() + cron/trade_orders_sync.php.
+        $purchaseTxConfirmed = false;
+        if ($portalOrder !== null
+            && in_array(($portalOrder['status'] ?? ''), ['auec_confirmed', 'completed'], true)
+            && $operation->type === \App\Enum\OperationType::CROSS_ORG_PURCHASE->value
+            && $operation->status === \App\Enum\OperationStatus::PENDING->value
+        ) {
+            try {
+                $assetService = new \App\Service\AssetService();
+                $assetService->confirmCrossOrgPurchaseCompletion($operation->id, $viewer->id);
+                $purchaseTxConfirmed = true;
+            } catch (\Throwable $e) {
+                // Best-effort — don't crash the page if confirmation fails
+                error_log('Cross-org purchase tx confirmation failed for op ' . $operation->id . ': ' . $e->getMessage());
+            }
+        }
+
+        if ($purchaseTxConfirmed) {
+            // Re-fetch the context so the rendered page reflects the new state
+            $context = $this->operationService->getOperationContext($operation->id, $viewer);
+            $operation = $context['detail']['operation'];
         }
 
         $this->render('operation/detail', [

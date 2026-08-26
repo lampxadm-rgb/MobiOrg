@@ -866,7 +866,8 @@ return [
       'cross_org_cancelled' => 'Acquisto cross-org annullato con successo.',
       'cross_org_receipt_confirmed' => 'Ricevuta acquisto cross-org confermata con successo.',
       'cross_org_sale_cancelled' => 'Vendita cross-org annullata con successo.',
-      'cross_org_sale_confirmed' => 'Vendita cross-org completata — ricevuta aUEC confermata, asset dedotto.',
+      'cross_org_sale_confirmed' => 'Ricevuta aUEC vendita cross-org confermata. L\'operazione si completarà automaticamente quando l\'acquirente confermerà la ricezione.',
+      'cross_org_sale_auto_completed' => 'Vendita cross-org completata — l\'acquirente ha confermato la ricezione, operazione completata automaticamente.',
     ],
   ],
   'assets' =>
@@ -1126,6 +1127,7 @@ return [
     'cross_org_purchase_auto_confirmed' => 'Acquisto cross-org confermato automaticamente (tassa di trasferimento in-game: :tax aUEC).',
     'cross_org_purchase_receipt_confirmed' => 'Ricevuta acquisto cross-org confermata.',
     'cross_org_sale_auec_confirmed' => 'Ricevuta aUEC vendita cross-org confermata (asset dedotto).',
+    'cross_org_sale_auto_completed' => 'Vendita cross-org completata automaticamente — l\'acquirente ha confermato la ricezione.',
     'trading' => [
       'title' => 'Commercio Cross-Org',
       'browse' => 'Sfoglia Annunci',

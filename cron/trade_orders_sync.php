@@ -105,7 +105,57 @@ try {
         }
     }
 
-    echo "[" . date('Y-m-d H:i:s') . "] Trade orders sync complete. {$completed} buyer order(s) auto-completed.\n";
+    echo "[" . date('Y-m-d H:i:s') . "] Buyer-side sync: {$completed} order(s) auto-completed.\n";
+
+    // -----------------------------------------------------------------
+    // Seller-side auto-completion:
+    // When the buyer confirms receipt of the asset, the portal order
+    // status becomes 'completed' (if the seller already confirmed aUEC)
+    // or 'receipt_confirmed' (if the seller hasn't confirmed aUEC yet).
+    // When the status is 'completed', the seller's CROSS_ORG_SALE
+    // operation should auto-complete — both confirmations are done.
+    // The seller's local movements (SELL asset_log + CROSS_ORG_SALE
+    // bank_transaction) are already COMPLETED from
+    // confirmCrossOrgSaleDispatch(); we only need to flip the operation
+    // status to COMPLETED.
+    // -----------------------------------------------------------------
+    $incomingResult = $tradeService->listIncomingOrders();
+    $incomingOrders = $incomingResult['orders'] ?? [];
+
+    $sellerOpIds = [];
+    foreach ($incomingOrders as $order) {
+        $opId = (int)($order['seller_local_op_id'] ?? 0);
+        if ($opId > 0) {
+            $sellerOpIds[] = $opId;
+        }
+    }
+    $sellerOpStatuses = $assetService->getOperationStatusesByIds($sellerOpIds);
+
+    $saleCompleted = 0;
+    foreach ($incomingOrders as $order) {
+        if (($order['status'] ?? '') !== 'completed') {
+            continue;
+        }
+        $sellerOpId = (int)($order['seller_local_op_id'] ?? 0);
+        if ($sellerOpId <= 0) {
+            continue;
+        }
+        // Only auto-complete if the local operation is still PENDING
+        $opStatus = $sellerOpStatuses[$sellerOpId] ?? null;
+        if ($opStatus !== \App\Enum\OperationStatus::PENDING->value) {
+            continue;
+        }
+        try {
+            $assetService->confirmCrossOrgSaleCompletion($sellerOpId, 0);
+            $saleCompleted++;
+            echo "[" . date('Y-m-d H:i:s') . "] Auto-completed sale for operation #{$sellerOpId} (order #{$order['id']}).\n";
+        } catch (\Exception $e) {
+            echo "[" . date('Y-m-d H:i:s') . "] ERROR: sale auto-completion failed for operation #{$sellerOpId}: " . $e->getMessage() . "\n";
+        }
+    }
+
+    echo "[" . date('Y-m-d H:i:s') . "] Seller-side sync: {$saleCompleted} sale operation(s) auto-completed.\n";
+    echo "[" . date('Y-m-d H:i:s') . "] Trade orders sync complete.\n";
 } catch (\Throwable $e) {
     echo "[" . date('Y-m-d H:i:s') . "] FATAL: " . $e->getMessage() . "\n";
     exit(1);

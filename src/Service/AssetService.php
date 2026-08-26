@@ -3845,11 +3845,80 @@ class AssetService
                 );
             }
 
-            // Complete the seller's operation only when no movements are still
-            // PENDING (bank_transactions, asset_logs, user_credits). The asset
-            // deduction and transaction confirmation above always run; only the
-            // operation status completion is deferred until all movements are
-            // in a terminal state.
+            // NOTE: The seller's operation is intentionally left PENDING here.
+            // The seller has confirmed they received the aUEC in-game, but the
+            // operation should only complete when BOTH the seller confirmed
+            // aUEC AND the buyer confirmed receipt of the asset. The portal
+            // order status becomes 'completed' only when both confirmations
+            // are done. At that point, the seller's container auto-completes
+            // the operation via confirmCrossOrgSaleCompletion() (cron +
+            // page-load detection in OperationController::show()).
+            // This mirrors the buyer's side: confirmCrossOrgReceipt() also
+            // leaves the buyer's operation PENDING until the portal says
+            // 'completed'.
+
+            $this->db->commit();
+        } catch (\Exception $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Phase 4 (Seller): Auto-completion when the portal order becomes 'completed'.
+     *
+     * Called by cron/trade_orders_sync.php and OperationController::show() when
+     * the portal order status is 'completed' (the buyer confirmed receipt AND
+     * the seller confirmed aUEC). Completes the seller's CROSS_ORG_SALE
+     * operation. The local movements (SELL asset_log + CROSS_ORG_SALE
+     * bank_transaction) are already COMPLETED from confirmCrossOrgSaleDispatch(),
+     * so this method only needs to flip the operation status.
+     *
+     * @param int $operationId Seller's local CROSS_ORG_SALE operation id
+     * @param int $sellerId    Seller user id (0 when called from cron)
+     * @return void
+     */
+    public function confirmCrossOrgSaleCompletion(int $operationId, int $sellerId): void
+    {
+        // Idempotency guard: if the operation is already COMPLETED, do nothing.
+        $opCheck = $this->db->prepare('SELECT status, type FROM operations WHERE id = :id');
+        $opCheck->execute([':id' => $operationId]);
+        $opRow = $opCheck->fetch(\PDO::FETCH_ASSOC);
+        if (!$opRow) {
+            return;
+        }
+        if ($opRow['status'] === OperationStatus::COMPLETED->value) {
+            return; // Already completed — nothing to do
+        }
+
+        // Safety: only complete CROSS_ORG_SALE operations
+        if ($opRow['type'] !== \App\Enum\OperationType::CROSS_ORG_SALE->value) {
+            return;
+        }
+
+        $this->db->beginTransaction();
+        try {
+            // Log the auto-completion for audit trail
+            $this->logAction(
+                null,
+                $sellerId,
+                \App\Enum\SystemRole::MERCHANT->value,
+                $sellerId,
+                \App\Enum\SystemRole::MERCHANT->value,
+                AssetAction::APPROVE,
+                0,
+                trans('assets.cross_org_sale_auto_completed'),
+                $operationId,
+                AssetRequestType::CROSS_ORG_SALE,
+                AssetStatus::COMPLETED,
+                false
+            );
+
+            // Complete the seller's operation — all local movements are
+            // already terminal (SELL log + CROSS_ORG_SALE transaction were
+            // confirmed in confirmCrossOrgSaleDispatch()).
             if (!$this->getOperationService()->hasPendingMovements($operationId)) {
                 $this->getOperationService()->forceUpdateOperationStatus(
                     $operationId,

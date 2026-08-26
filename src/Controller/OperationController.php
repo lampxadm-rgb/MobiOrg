@@ -114,6 +114,36 @@ class OperationController extends Controller
             }
         }
 
+        // Seller-side auto-completion: when the portal order status is
+        // 'completed' (both the seller confirmed aUEC AND the buyer confirmed
+        // receipt), and the seller's local CROSS_ORG_SALE operation is still
+        // PENDING, auto-complete it. This mirrors the buyer's page-load
+        // auto-completion in AssetController::trading(). Also runs in
+        // cron/trade_orders_sync.php for offline sellers.
+        $saleAutoCompleted = false;
+        if ($portalOrder !== null
+            && ($portalOrder['status'] ?? '') === 'completed'
+            && $operation->type === \App\Enum\OperationType::CROSS_ORG_SALE->value
+            && $operation->status === \App\Enum\OperationStatus::PENDING->value
+        ) {
+            try {
+                $assetService = new \App\Service\AssetService();
+                $assetService->confirmCrossOrgSaleCompletion($operation->id, $viewer->id);
+                $saleAutoCompleted = true;
+            } catch (\Throwable $e) {
+                // Best-effort — don't crash the page if auto-completion fails
+                error_log('Cross-org sale auto-completion failed for op ' . $operation->id . ': ' . $e->getMessage());
+            }
+        }
+
+        if ($saleAutoCompleted) {
+            $this->addFlash('success', trans('operations.messages.cross_org_sale_auto_completed'));
+            // Refresh the operation object so the rendered page shows COMPLETED
+            $operation->status = \App\Enum\OperationStatus::COMPLETED->value;
+            // Re-fetch the context so the rendered page reflects the new state
+            $context = $this->operationService->getOperationContext($operation->id, $viewer);
+        }
+
         $this->render('operation/detail', [
             'operation'             => $operation,
             'transactions'          => $context['detail']['transactions'],
@@ -881,7 +911,11 @@ class OperationController extends Controller
                     throw new \RuntimeException(trans('assets.errors.cross_org_order_not_found'));
                 }
 
-                // Fetch the portal order to verify the buyer has confirmed receipt
+                // Fetch the portal order to verify it's in a valid state for
+                // aUEC confirmation. The seller can confirm aUEC when the
+                // order is 'approved' (buyer hasn't confirmed receipt yet) OR
+                // 'receipt_confirmed' (buyer has already confirmed receipt).
+                // The two confirmations are independent — either can happen first.
                 $tradeService = new \App\Service\TradeCollabService();
                 $order = $tradeService->getOrder($portalOrderId);
                 if ($order === null || isset($order['error'])) {
@@ -894,7 +928,11 @@ class OperationController extends Controller
                 }
 
                 // Confirm aUEC receipt — deducts asset, confirms PENDING
-                // CROSS_ORG_SALE transaction, completes the seller's operation.
+                // CROSS_ORG_SALE transaction. The operation stays PENDING
+                // until the portal order reaches 'completed' (both seller
+                // confirmed aUEC AND buyer confirmed receipt), at which point
+                // confirmCrossOrgSaleCompletion() auto-completes it
+                // (page-load detection + cron).
                 $crossOrgAssetService = new \App\Service\AssetService();
                 $crossOrgAssetService->confirmCrossOrgSaleDispatch($operationId, $adminId);
 

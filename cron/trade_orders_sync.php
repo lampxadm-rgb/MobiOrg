@@ -3,30 +3,35 @@
 /**
  * cron/trade_orders_sync.php
  *
- * Periodic synchronization for cross-org merchant trade ORDERS (buyer + seller):
+ * Periodic synchronization for cross-org merchant trade ORDERS (buyer + seller).
+ * Asset and transaction are INDEPENDENT — each side handles its own half:
  *
  * Buyer side (outgoing orders):
  *   When the seller confirms aUEC receipt (order status = 'auec_confirmed' or
  *   'completed'), the buyer's container confirms the PENDING ASSET_PURCHASE
- *   bank_transaction (adds in-game transfer tax, confirms to COMPLETED).
- *   On 'auec_confirmed', the operation stays PENDING (BUY log is still PENDING
- *   — the buyer hasn't confirmed receipt yet). On 'completed' (both
- *   confirmations done), the BUY log is already COMPLETED, so the operation
- *   auto-completes too.
+ *   bank_transaction (adds in-game transfer tax, confirms to COMPLETED). This
+ *   is a PURE financial action — it does NOT touch the asset. On 'auec_confirmed',
+ *   the operation stays PENDING (BUY log is still PENDING — the buyer hasn't
+ *   confirmed receipt yet). On 'completed' (both confirmations done), the BUY
+ *   log is already COMPLETED, so the operation auto-completes too.
  *
  * Seller side (incoming orders):
- *   When both confirmations are done (order status = 'completed'), the
- *   seller's container updates the SELL asset_log to COMPLETED (was left
- *   PENDING in confirmCrossOrgSaleDispatch()) and completes the seller's
- *   CROSS_ORG_SALE operation.
+ *   - When the buyer confirms receipt (order status = 'receipt_confirmed' or
+ *     'completed'): deduct the sold asset quantity + update the SELL asset_log
+ *     to COMPLETED (via confirmCrossOrgSaleReceipt()). This is a PURE asset
+ *     action — it does NOT touch the transaction.
+ *   - When both confirmations are done (order status = 'completed'): complete
+ *     the seller's CROSS_ORG_SALE operation (via confirmCrossOrgSaleCompletion()).
  *
  * This complements the same logic that runs on page-load (AssetController::
  * trading() for buyers, OperationController::show() for sellers). The cron
  * ensures offline users get their operations processed even without visiting
  * the page.
  *
- * NOTE: The seller's aUEC receipt confirmation is manual — the seller must
- * press "Confirm Transaction" on their CROSS_ORG_SALE operation detail page.
+ * NOTE: The seller's aUEC receipt confirmation (confirmCrossOrgSaleDispatch) and
+ * the buyer's asset receipt confirmation (confirmCrossOrgReceipt) are manual
+ * actions — the cron only handles the auto-detection of the other party's
+ * confirmation.
  *
  * Run every 5 minutes via crontab, e.g.:
  *   trade_orders_sync: php /var/www/html/cron/trade_orders_sync.php >> /var/log/cron/trade_orders_sync.log 2>&1
@@ -124,16 +129,13 @@ try {
     echo "[" . date('Y-m-d H:i:s') . "] Buyer-side sync: {$completed} order(s) processed.\n";
 
     // -----------------------------------------------------------------
-    // Seller-side auto-completion:
-    // When the buyer confirms receipt of the asset, the portal order
-    // status becomes 'completed' (if the seller already confirmed aUEC)
-    // or 'receipt_confirmed' (if the seller hasn't confirmed aUEC yet).
-    // When the status is 'completed', the seller's CROSS_ORG_SALE
-    // operation should auto-complete — both confirmations are done.
-    // The seller's local movements (SELL asset_log + CROSS_ORG_SALE
-    // bank_transaction) are already COMPLETED from
-    // confirmCrossOrgSaleDispatch(); we only need to flip the operation
-    // status to COMPLETED.
+    // Seller-side asset deduction + operation completion:
+    // - When portal = 'receipt_confirmed' (buyer confirmed receipt, seller
+    //   hasn't confirmed aUEC yet) OR 'completed' (both done): deduct the
+    //   sold asset quantity + update the SELL asset_log to COMPLETED (via
+    //   confirmCrossOrgSaleReceipt()). Asset and transaction are independent.
+    // - When portal = 'completed' (both confirmations done): complete the
+    //   seller's CROSS_ORG_SALE operation (via confirmCrossOrgSaleCompletion()).
     // -----------------------------------------------------------------
     $incomingResult = $tradeService->listIncomingOrders();
     $incomingOrders = $incomingResult['orders'] ?? [];
@@ -147,30 +149,46 @@ try {
     }
     $sellerOpStatuses = $assetService->getOperationStatusesByIds($sellerOpIds);
 
+    $saleReceiptProcessed = 0;
     $saleCompleted = 0;
     foreach ($incomingOrders as $order) {
-        if (($order['status'] ?? '') !== 'completed') {
-            continue;
-        }
+        $orderStatus = ($order['status'] ?? '');
         $sellerOpId = (int)($order['seller_local_op_id'] ?? 0);
         if ($sellerOpId <= 0) {
             continue;
         }
-        // Only auto-complete if the local operation is still PENDING
+        // Only process if the local operation is still PENDING
         $opStatus = $sellerOpStatuses[$sellerOpId] ?? null;
         if ($opStatus !== \App\Enum\OperationStatus::PENDING->value) {
             continue;
         }
-        try {
-            $assetService->confirmCrossOrgSaleCompletion($sellerOpId, 0);
-            $saleCompleted++;
-            echo "[" . date('Y-m-d H:i:s') . "] Auto-completed sale for operation #{$sellerOpId} (order #{$order['id']}).\n";
-        } catch (\Exception $e) {
-            echo "[" . date('Y-m-d H:i:s') . "] ERROR: sale auto-completion failed for operation #{$sellerOpId}: " . $e->getMessage() . "\n";
+
+        // Deduct asset + update SELL log to COMPLETED when buyer confirmed
+        // receipt (portal = 'receipt_confirmed' or 'completed').
+        if (in_array($orderStatus, ['receipt_confirmed', 'completed'], true)) {
+            try {
+                $assetService->confirmCrossOrgSaleReceipt($sellerOpId, 0);
+                $saleReceiptProcessed++;
+                echo "[" . date('Y-m-d H:i:s') . "] Deducted asset for sale operation #{$sellerOpId} (order #{$order['id']}, status: {$orderStatus}).\n";
+            } catch (\Exception $e) {
+                echo "[" . date('Y-m-d H:i:s') . "] ERROR: sale receipt (asset deduction) failed for operation #{$sellerOpId}: " . $e->getMessage() . "\n";
+            }
+        }
+
+        // Complete the operation only when both confirmations are done
+        // (portal = 'completed').
+        if ($orderStatus === 'completed') {
+            try {
+                $assetService->confirmCrossOrgSaleCompletion($sellerOpId, 0);
+                $saleCompleted++;
+                echo "[" . date('Y-m-d H:i:s') . "] Auto-completed sale for operation #{$sellerOpId} (order #{$order['id']}).\n";
+            } catch (\Exception $e) {
+                echo "[" . date('Y-m-d H:i:s') . "] ERROR: sale auto-completion failed for operation #{$sellerOpId}: " . $e->getMessage() . "\n";
+            }
         }
     }
 
-    echo "[" . date('Y-m-d H:i:s') . "] Seller-side sync: {$saleCompleted} sale operation(s) auto-completed.\n";
+    echo "[" . date('Y-m-d H:i:s') . "] Seller-side sync: {$saleReceiptProcessed} asset deduction(s), {$saleCompleted} sale operation(s) auto-completed.\n";
     echo "[" . date('Y-m-d H:i:s') . "] Trade orders sync complete.\n";
 } catch (\Throwable $e) {
     echo "[" . date('Y-m-d H:i:s') . "] FATAL: " . $e->getMessage() . "\n";

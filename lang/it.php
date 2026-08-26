@@ -1127,6 +1127,7 @@ return [
     'cross_org_purchase_auto_confirmed' => 'Acquisto cross-org confermato automaticamente (tassa di trasferimento in-game: :tax aUEC).',
     'cross_org_purchase_receipt_confirmed' => 'Ricevuta acquisto cross-org confermata.',
     'cross_org_sale_auec_confirmed' => 'Ricevuta aUEC vendita cross-org confermata (asset dedotto).',
+    'cross_org_sale_asset_dispatched' => 'Asset vendita cross-org inviato (quantità dedotta).',
     'cross_org_sale_auto_completed' => 'Vendita cross-org completata automaticamente — l\'acquirente ha confermato la ricezione.',
     'trading' => [
       'title' => 'Commercio Cross-Org',

@@ -114,25 +114,43 @@ class OperationController extends Controller
             }
         }
 
-        // Seller-side auto-completion: when the portal order status is
-        // 'completed' (both the seller confirmed aUEC AND the buyer confirmed
-        // receipt), and the seller's local CROSS_ORG_SALE operation is still
-        // PENDING, auto-complete it (updates SELL log to COMPLETED + completes
-        // the operation). Also runs in cron/trade_orders_sync.php for offline
-        // sellers.
+        // Seller-side asset deduction + operation completion:
+        // - When portal = 'receipt_confirmed' (buyer confirmed receipt, seller
+        //   hasn't confirmed aUEC yet) OR 'completed' (both done): deduct the
+        //   sold asset quantity + update the SELL asset_log to COMPLETED (via
+        //   confirmCrossOrgSaleReceipt()). Asset and transaction are independent.
+        // - When portal = 'completed' (both confirmations done): complete the
+        //   seller's CROSS_ORG_SALE operation (via confirmCrossOrgSaleCompletion()).
+        // Both also run in cron/trade_orders_sync.php for offline sellers.
+        $saleReceiptProcessed = false;
         $saleAutoCompleted = false;
         if ($portalOrder !== null
-            && ($portalOrder['status'] ?? '') === 'completed'
             && $operation->type === \App\Enum\OperationType::CROSS_ORG_SALE->value
             && $operation->status === \App\Enum\OperationStatus::PENDING->value
         ) {
-            try {
-                $assetService = new \App\Service\AssetService();
-                $assetService->confirmCrossOrgSaleCompletion($operation->id, $viewer->id);
-                $saleAutoCompleted = true;
-            } catch (\Throwable $e) {
-                // Best-effort — don't crash the page if auto-completion fails
-                error_log('Cross-org sale auto-completion failed for op ' . $operation->id . ': ' . $e->getMessage());
+            $portalStatus = ($portalOrder['status'] ?? '');
+            $assetService = new \App\Service\AssetService();
+
+            // Deduct asset + update SELL log to COMPLETED when buyer confirmed
+            // receipt (portal = 'receipt_confirmed' or 'completed').
+            if (in_array($portalStatus, ['receipt_confirmed', 'completed'], true)) {
+                try {
+                    $assetService->confirmCrossOrgSaleReceipt($operation->id, $viewer->id);
+                    $saleReceiptProcessed = true;
+                } catch (\Throwable $e) {
+                    error_log('Cross-org sale receipt (asset deduction) failed for op ' . $operation->id . ': ' . $e->getMessage());
+                }
+            }
+
+            // Complete the operation only when both confirmations are done
+            // (portal = 'completed').
+            if ($portalStatus === 'completed') {
+                try {
+                    $assetService->confirmCrossOrgSaleCompletion($operation->id, $viewer->id);
+                    $saleAutoCompleted = true;
+                } catch (\Throwable $e) {
+                    error_log('Cross-org sale auto-completion failed for op ' . $operation->id . ': ' . $e->getMessage());
+                }
             }
         }
 
@@ -140,6 +158,9 @@ class OperationController extends Controller
             $this->addFlash('success', trans('operations.messages.cross_org_sale_auto_completed'));
             // Refresh the operation object so the rendered page shows COMPLETED
             $operation->status = \App\Enum\OperationStatus::COMPLETED->value;
+            // Re-fetch the context so the rendered page reflects the new state
+            $context = $this->operationService->getOperationContext($operation->id, $viewer);
+        } elseif ($saleReceiptProcessed) {
             // Re-fetch the context so the rendered page reflects the new state
             $context = $this->operationService->getOperationContext($operation->id, $viewer);
         }

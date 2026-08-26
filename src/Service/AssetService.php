@@ -3767,17 +3767,55 @@ class AssetService
     public function confirmCrossOrgSaleDispatch(int $operationId, int $sellerId): void
     {
         // Idempotency guard: if the operation is already COMPLETED, do nothing.
-        // This makes it safe to call repeatedly (cron + page-load auto-dispatch).
         $opCheck = $this->db->prepare('SELECT status FROM operations WHERE id = :id');
         $opCheck->execute([':id' => $operationId]);
         $opRow = $opCheck->fetch(\PDO::FETCH_ASSOC);
         if ($opRow && $opRow['status'] === OperationStatus::COMPLETED->value) {
-            return; // Already dispatched — nothing to do
+            return; // Already completed — nothing to do
         }
 
-        // Find the SELL log for this operation
+        // Confirm the PENDING CROSS_ORG_SALE transaction (aUEC received).
+        // This is a PURE financial action — it does NOT touch the asset or
+        // create any asset_log. The asset deduction + SELL log completion
+        // happen when the BUYER confirms receipt (portal = 'receipt_confirmed'
+        // or 'completed'), via confirmCrossOrgSaleReceipt(). Asset and
+        // transaction are independent.
+        $existingTx = $this->findPendingSaleTransactionForOperation($operationId);
+        if ($existingTx) {
+            $this->getTransactionService()->updateTransactionStatus(
+                (int)$existingTx['id'],
+                \App\Enum\TransactionStatus::COMPLETED
+            );
+        }
+
+        // The operation stays PENDING — it completes only when both the
+        // seller confirmed aUEC (this method) AND the buyer confirmed receipt
+        // (confirmCrossOrgSaleReceipt() updates the SELL log to COMPLETED).
+        // When both are done, portal = 'completed' and confirmCrossOrgSaleCompletion()
+        // completes the operation.
+    }
+
+    /**
+     * Phase 3c (Seller): Confirm asset receipt by the buyer — deduct the asset.
+     *
+     * Called when the seller's container detects the portal order status is
+     * 'receipt_confirmed' (buyer confirmed receipt, seller hasn't confirmed
+     * aUEC yet) OR 'completed' (both confirmations done). Deducts the sold
+     * quantity from the seller's asset (sets EMPTY if 0) and updates the SELL
+     * asset_log (created in approveCrossOrgSale() with status AVAILABLE) to
+     * COMPLETED. The CROSS_ORG_SALE bank_transaction is confirmed separately
+     * in confirmCrossOrgSaleDispatch() (when the seller confirms aUEC). Asset
+     * and transaction are independent.
+     *
+     * @param int $operationId Seller's local CROSS_ORG_SALE operation id
+     * @param int $sellerId    Seller user id (0 when called from cron)
+     * @return void
+     */
+    public function confirmCrossOrgSaleReceipt(int $operationId, int $sellerId): void
+    {
+        // Idempotency guard: if the SELL log is already COMPLETED, do nothing.
         $stmt = $this->db->prepare(
-            "SELECT * FROM asset_logs
+            "SELECT id, asset_id, quantity, status FROM asset_logs
              WHERE operation_id = :opId
                AND request_type = :reqType
                AND action = :action
@@ -3790,14 +3828,17 @@ class AssetService
         ]);
         $sellLog = $stmt->fetch(\PDO::FETCH_ASSOC);
         if (!$sellLog) {
-            throw new \Exception(trans('assets.errors.cross_org_sale_log_not_found'));
+            return; // No SELL log — nothing to do
+        }
+        if ($sellLog['status'] === AssetStatus::COMPLETED->value) {
+            return; // Already completed — asset already deducted
         }
 
         $assetId = (int)$sellLog['asset_id'];
         $quantity = (float)$sellLog['quantity'];
         $asset = $this->getAssetById($assetId);
         if (!$asset) {
-            throw new \Exception(trans('assets.errors.not_found'));
+            return; // Asset no longer exists — nothing to deduct
         }
 
         $this->db->beginTransaction();
@@ -3819,11 +3860,15 @@ class AssetService
                 $stmtUpd->execute([':qty' => $newQty, ':id' => $assetId]);
             }
 
-            // Log aUEC receipt confirmation (seller confirms they received
-            // the in-game aUEC from the buyer — this also deducts the asset).
-            // The SELL log stays PENDING — it is completed only when the
-            // portal order reaches 'completed' (buyer also confirmed receipt)
-            // via confirmCrossOrgSaleCompletion().
+            // Update the SELL asset_log (created in approveCrossOrgSale() with
+            // status AVAILABLE) to COMPLETED — the buyer confirmed receipt.
+            $this->updateFirstWorkflowLogStatus(
+                $operationId,
+                AssetRequestType::CROSS_ORG_SALE,
+                AssetStatus::COMPLETED->value
+            );
+
+            // Log the asset deduction for audit trail
             $this->logAction(
                 $assetId,
                 $sellerId,
@@ -3832,33 +3877,12 @@ class AssetService
                 null,
                 AssetAction::SELL,
                 $quantity,
-                trans('assets.cross_org_sale_auec_confirmed'),
+                trans('assets.cross_org_sale_asset_dispatched'),
                 $operationId,
                 AssetRequestType::CROSS_ORG_SALE,
-                AssetStatus::PENDING,
+                AssetStatus::COMPLETED,
                 false
             );
-
-            // Confirm the PENDING CROSS_ORG_SALE transaction (aUEC received)
-            $existingTx = $this->findPendingSaleTransactionForOperation($operationId);
-            if ($existingTx) {
-                $this->getTransactionService()->updateTransactionStatus(
-                    (int)$existingTx['id'],
-                    \App\Enum\TransactionStatus::COMPLETED
-                );
-            }
-
-            // NOTE: The seller's operation is intentionally left PENDING here.
-            // The seller has confirmed they received the aUEC in-game, but the
-            // operation should only complete when BOTH the seller confirmed
-            // aUEC AND the buyer confirmed receipt of the asset. The portal
-            // order status becomes 'completed' only when both confirmations
-            // are done. At that point, the seller's container auto-completes
-            // the operation via confirmCrossOrgSaleCompletion() (cron +
-            // page-load detection in OperationController::show()).
-            // This mirrors the buyer's side: confirmCrossOrgReceipt() also
-            // leaves the buyer's operation PENDING until the portal says
-            // 'completed'.
 
             $this->db->commit();
         } catch (\Exception $e) {
@@ -3874,10 +3898,12 @@ class AssetService
      *
      * Called by cron/trade_orders_sync.php and OperationController::show() when
      * the portal order status is 'completed' (the buyer confirmed receipt AND
-     * the seller confirmed aUEC). Updates the SELL asset_log to COMPLETED
-     * (it was left PENDING in confirmCrossOrgSaleDispatch()), then completes
-     * the seller's CROSS_ORG_SALE operation. The CROSS_ORG_SALE bank_transaction
-     * is already COMPLETED from confirmCrossOrgSaleDispatch().
+     * the seller confirmed aUEC). Completes the seller's CROSS_ORG_SALE
+     * operation. By this point, both the SELL asset_log (updated to COMPLETED
+     * by confirmCrossOrgSaleReceipt() when the buyer confirmed receipt) and
+     * the CROSS_ORG_SALE bank_transaction (confirmed to COMPLETED by
+     * confirmCrossOrgSaleDispatch() when the seller confirmed aUEC) are
+     * already terminal, so this method only completes the operation.
      *
      * @param int $operationId Seller's local CROSS_ORG_SALE operation id
      * @param int $sellerId    Seller user id (0 when called from cron)
@@ -3903,16 +3929,6 @@ class AssetService
 
         $this->db->beginTransaction();
         try {
-            // Update the SELL asset_log from PENDING to COMPLETED
-            // (it was left PENDING in confirmCrossOrgSaleDispatch() because
-            // the buyer hadn't confirmed receipt yet — now both confirmations
-            // are done, so the sale is truly complete).
-            $this->updateFirstWorkflowLogStatus(
-                $operationId,
-                AssetRequestType::CROSS_ORG_SALE,
-                AssetStatus::COMPLETED->value
-            );
-
             // Log the auto-completion for audit trail
             $this->logAction(
                 null,

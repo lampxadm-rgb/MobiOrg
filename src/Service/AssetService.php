@@ -3506,34 +3506,11 @@ class AssetService
                     \App\Enum\TransactionStatus::COMPLETED
                 );
 
-                // Find the asset_id from the BUY log for the audit log
-                $stmtBuy = $this->db->prepare(
-                    "SELECT asset_id, quantity FROM asset_logs
-                     WHERE operation_id = :opId AND action = 'BUY'
-                     ORDER BY created_at ASC LIMIT 1"
-                );
-                $stmtBuy->execute([':opId' => $operationId]);
-                $buyLog = $stmtBuy->fetch(\PDO::FETCH_ASSOC);
-                $assetId = $buyLog ? (int)$buyLog['asset_id'] : null;
-                $quantity = $buyLog ? (float)$buyLog['quantity'] : 0;
-
-                // Log the auto-confirmation with tax info for audit trail
-                $this->logAction(
-                    $assetId,
-                    $buyerId,
-                    \App\Enum\SystemRole::MERCHANT->value,
-                    $buyerId,
-                    \App\Enum\SystemRole::MERCHANT->value,
-                    AssetAction::APPROVE,
-                    $quantity,
-                    trans('assets.cross_org_purchase_auto_confirmed', [
-                        'tax' => number_format($taxAmount, 0, ',', '.'),
-                    ]),
-                    $operationId,
-                    AssetRequestType::CROSS_ORG_PURCHASE,
-                    AssetStatus::COMPLETED,
-                    false
-                );
+                // NOTE: This is a PURE financial action — no asset_log is
+                // created. The audit trail is in the bank_transaction itself
+                // (amount includes the tax, status is COMPLETED). The asset
+                // is created separately by confirmCrossOrgReceipt() when the
+                // buyer confirms receipt. Asset and transaction are independent.
             }
 
             // Complete the buyer's operation only when no movements are still

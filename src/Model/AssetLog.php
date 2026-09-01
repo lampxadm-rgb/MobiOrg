@@ -50,6 +50,18 @@ class AssetLog
     public ?string $asset_name  = null;
     public ?string $asset_model = null;
 
+    // Cross-org trading cart item metadata (JSONB column item_data, decoded)
+    // {listing_id, asset_ref, name, asset_type, reference_id, quality, unit_price, seller_org_id, seller_org_name}
+    public ?array $item_data = null;
+
+    public function getItemData(): ?array
+    {
+        if (is_array($this->item_data)) {
+            return $this->item_data;
+        }
+        return null;
+    }
+
     public function __construct(array $data = [])
     {
         if (isset($data['id'])) $this->id = (int)$data['id'];
@@ -82,5 +94,16 @@ class AssetLog
         $this->original_notes        = $data['original_notes']         ?? null;
         $this->asset_name            = $data['asset_name']             ?? null;
         $this->asset_model           = $data['asset_model']            ?? null;
+
+        // Cross-org cart item metadata (JSONB decoded by PDO pgsql driver
+        // into an array, or a raw JSON string when fetched manually)
+        if (isset($data['item_data'])) {
+            if (is_array($data['item_data'])) {
+                $this->item_data = $data['item_data'];
+            } elseif (is_string($data['item_data']) && $data['item_data'] !== '') {
+                $decoded = json_decode($data['item_data'], true);
+                $this->item_data = is_array($decoded) ? $decoded : null;
+            }
+        }
     }
 }

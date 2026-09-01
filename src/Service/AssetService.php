@@ -1123,12 +1123,13 @@ class AssetService
         ?int $operationId = null,
         ?AssetRequestType $requestType = null,
         AssetStatus $workflowStatus = AssetStatus::COMPLETED,
-        bool $isOffer = false
+        bool $isOffer = false,
+        ?array $itemData = null
     ): void {
         $sql = "INSERT INTO asset_logs 
                 (asset_id, initiator_id, initiator_role_context, target_id, target_role_context,
-                 action, quantity, notes, operation_id, request_type, status, is_offer)
-                VALUES (:ast, :ini, :ini_r, :tgt, :tgt_r, :act, :qty, :nts, :op, :req_type, :status, :is_offer)";
+                 action, quantity, notes, operation_id, request_type, status, is_offer, item_data)
+                VALUES (:ast, :ini, :ini_r, :tgt, :tgt_r, :act, :qty, :nts, :op, :req_type, :status, :is_offer, :item_data)";
                 
         $stmt = $this->db->prepare($sql);
         $stmt->execute([
@@ -1144,6 +1145,7 @@ class AssetService
             ':req_type' => $requestType?->value,
             ':status'   => $workflowStatus->value,
             ':is_offer' => $isOffer ? 'true' : 'false',
+            ':item_data' => $itemData !== null ? json_encode($itemData) : null,
         ]);
     }
 
@@ -3259,64 +3261,479 @@ class AssetService
         ?string $buyerScHandle,
         ?string $assetName = null
     ): int {
+        // DEPRECATED 2026-08-29 — superseded by the cart model (getOrCreateDraftCart
+        // + addCartItem + submitCart). Kept temporarily: the single-asset path is
+        // emulated on top of the cart so any residual caller keeps working.
+        $listing = (new \App\Service\TradeCollabService())->getListing($listingId);
+        if ($listing === null) {
+            throw new \Exception(trans('assets.errors.cross_org_listing_not_found'));
+        }
+        $cartId = $this->getOrCreateDraftCart($requesterId, (int)$listing['org']['id']);
+        $this->addCartItem($cartId, $requesterId, $requesterRole, $listing, $quantity);
+        return $this->submitCart($cartId, $requesterId, $payWithCredits, $payWithAuec, $notes, $buyerScHandle);
+    }
+
+    /**
+     * Get (or create) the buyer's DRAFT cart operation for a given seller org.
+     *
+     * One cart per (buyer, seller org). The cart is a CROSS_ORG_PURCHASE
+     * operation in DRAFT status with portal_seller_org_id set. While DRAFT
+     * it holds only BUY asset_logs (PENDING) with item_data metadata and no
+     * portal order — nothing is pushed to the portal until submitCart().
+     *
+     * @param int $userId     Buyer user id
+     * @param int $sellerOrgId Seller org id (portal registry)
+     * @return int Operation id (the cart)
+     */
+    public function getOrCreateDraftCart(int $userId, int $sellerOrgId): int
+    {
+        // Reuse an existing DRAFT cart for this (buyer, seller org) pair
+        $stmt = $this->db->prepare(
+            "SELECT id FROM operations
+             WHERE type = :type
+               AND status = :draft
+               AND created_by = :user_id
+               AND portal_seller_org_id = :seller_org
+             ORDER BY id DESC LIMIT 1"
+        );
+        $stmt->execute([
+            ':type'       => OperationType::CROSS_ORG_PURCHASE->value,
+            ':draft'      => OperationStatus::DRAFT->value,
+            ':user_id'    => $userId,
+            ':seller_org' => $sellerOrgId,
+        ]);
+        $existing = (int)$stmt->fetchColumn();
+        if ($existing > 0) {
+            return $existing;
+        }
+
+        $operationService = $this->getOperationService();
+        return $operationService->createAssetOperation(
+            $userId,
+            OperationType::CROSS_ORG_PURCHASE,
+            OperationStatus::DRAFT,
+            trans('assets.trading.cart_title'),
+            SystemRole::MERCHANT->value,
+            $userId
+        );
+        // portal_seller_org_id is set by addCartItem() right after (the cart
+        // row must exist first to get an id).
+    }
+
+    /**
+     * Add an item to the buyer's DRAFT cart (or merge if the same listing is
+     * already in the cart).
+     *
+     * Creates a BUY asset_log (PENDING, asset_id NULL) with frozen item_data
+     * metadata. If the cart already contains the same listing_id, the
+     * quantities are merged (validated against the live listing availability).
+     *
+     * @param int   $cartId        Cart operation id (from getOrCreateDraftCart)
+     * @param int   $userId        Buyer user id
+     * @param ?string $requesterRole Buyer role context (MERCHANT)
+     * @param array $listing       Portal listing {listing_id, org, asset_ref, asset_snapshot}
+     * @param float $quantity      Quantity to add
+     * @return void
+     */
+    public function addCartItem(int $cartId, int $userId, ?string $requesterRole, array $listing, float $quantity): void
+    {
         if ($quantity <= 0) {
             throw new \Exception(trans('assets.errors.invalid_request_quantity'));
+        }
+
+        $listingId = (int)($listing['listing_id'] ?? 0);
+        $snapshot = $listing['asset_snapshot'] ?? [];
+        $availableQty = (float)($snapshot['quantity'] ?? 0);
+        if ($quantity > $availableQty) {
+            throw new \Exception(trans('assets.errors.cross_org_qty_exceeds_available'));
+        }
+
+        $sellerOrg = $listing['org'] ?? [];
+
+        $this->db->beginTransaction();
+        try {
+            // Ensure the cart carries the seller org id (also marks a newly
+            // created DRAFT operation as belonging to this seller org).
+            $stmtOrg = $this->db->prepare(
+                'UPDATE operations SET portal_seller_org_id = :sid, updated_at = NOW() WHERE id = :id'
+            );
+            $stmtOrg->execute([
+                ':sid' => (int)($sellerOrg['id'] ?? 0),
+                ':id'  => $cartId,
+            ]);
+
+            // Merge if the same listing is already in the cart
+            $stmtFind = $this->db->prepare(
+                "SELECT id, quantity FROM asset_logs
+                 WHERE operation_id = :op
+                   AND request_type = :reqType
+                   AND action = :action
+                   AND status = :pending
+                   AND item_data->>'listing_id' = :listing_id
+                 LIMIT 1"
+            );
+            $stmtFind->execute([
+                ':op'         => $cartId,
+                ':reqType'    => AssetRequestType::CROSS_ORG_PURCHASE->value,
+                ':action'     => AssetAction::BUY->value,
+                ':pending'    => AssetStatus::PENDING->value,
+                ':listing_id' => (string)$listingId,
+            ]);
+            $existing = $stmtFind->fetch(\PDO::FETCH_ASSOC);
+            if ($existing) {
+                $newQty = (float)$existing['quantity'] + $quantity;
+                if ($newQty > $availableQty) {
+                    throw new \Exception(trans('assets.errors.cross_org_qty_exceeds_available'));
+                }
+                $stmtMerge = $this->db->prepare(
+                    'UPDATE asset_logs SET quantity = :qty, updated_at = NOW() WHERE id = :id'
+                );
+                $stmtMerge->execute([':qty' => $newQty, ':id' => (int)$existing['id']]);
+                $this->db->commit();
+                return;
+            }
+
+            // Freeze the item metadata (never mutates on later listing re-pushes)
+            $itemData = [
+                'listing_id'     => $listingId,
+                'asset_ref'      => (string)($listing['asset_ref'] ?? ''),
+                'name'           => (string)($snapshot['name'] ?? ''),
+                'asset_type'     => (string)($snapshot['asset_type'] ?? 'ITEM'),
+                'reference_id'   => (int)($snapshot['reference_id'] ?? 0),
+                'quality'        => (int)($snapshot['quality'] ?? 1000),
+                'unit_price'     => (int)($snapshot['auec_price'] ?? 0),
+                'seller_org_id'  => (int)($sellerOrg['id'] ?? 0),
+                'seller_org_name'=> (string)($sellerOrg['name'] ?? ''),
+            ];
+
+            $assetName = $itemData['name'];
+            $this->logAction(
+                null,
+                $userId,
+                $requesterRole,
+                $userId,
+                SystemRole::MERCHANT->value,
+                AssetAction::BUY,
+                $quantity,
+                $assetName,
+                $cartId,
+                AssetRequestType::CROSS_ORG_PURCHASE,
+                AssetStatus::PENDING,
+                false,
+                $itemData
+            );
+
+            // Touch the operation so updated_at reflects cart activity
+            // (used by the 30-day abandoned-cart cleanup).
+            $stmtTouch = $this->db->prepare('UPDATE operations SET updated_at = NOW() WHERE id = :id');
+            $stmtTouch->execute([':id' => $cartId]);
+
+            $this->db->commit();
+        } catch (\Exception $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Remove an item from a DRAFT cart. If the cart becomes empty the whole
+     * DRAFT operation is deleted (no orphan empty carts).
+     *
+     * @param int $logId   asset_log id (the cart item)
+     * @param int $userId  Buyer user id (must own the cart)
+     * @return void
+     */
+    public function removeCartItem(int $logId, int $userId): void
+    {
+        $stmt = $this->db->prepare(
+            "SELECT l.id, l.operation_id, o.status, o.type, o.created_by
+             FROM asset_logs l
+             JOIN operations o ON o.id = l.operation_id
+             WHERE l.id = :id
+               AND l.request_type = :reqType
+               AND l.action = :action
+               AND l.status = :pending
+             LIMIT 1"
+        );
+        $stmt->execute([
+            ':id'      => $logId,
+            ':reqType' => AssetRequestType::CROSS_ORG_PURCHASE->value,
+            ':action'  => AssetAction::BUY->value,
+            ':pending' => AssetStatus::PENDING->value,
+        ]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if (!$row) {
+            throw new \Exception(trans('assets.errors.cross_org_item_not_found'));
+        }
+        if ((int)$row['created_by'] !== $userId) {
+            throw new \Exception(trans('assets.errors.cross_org_not_authorized'));
+        }
+        if ($row['status'] !== OperationStatus::DRAFT->value || $row['type'] !== OperationType::CROSS_ORG_PURCHASE->value) {
+            throw new \Exception(trans('assets.errors.cross_org_not_draft'));
+        }
+
+        $this->db->beginTransaction();
+        try {
+            $this->db->prepare('DELETE FROM asset_logs WHERE id = :id')
+                ->execute([':id' => $logId]);
+
+            // Purge the empty cart operation (no movements → delete)
+            $this->getOperationService()->purgeOperationIfEmpty((int)$row['operation_id']);
+
+            $this->db->commit();
+        } catch (\Exception $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Update the quantity of a cart item (DRAFT carts only).
+     *
+     * @param int   $logId   asset_log id (the cart item)
+     * @param int   $userId  Buyer user id (must own the cart)
+     * @param float $quantity New quantity (> 0, <= listing availability)
+     * @return void
+     */
+    public function updateCartItemQty(int $logId, int $userId, float $quantity): void
+    {
+        if ($quantity <= 0) {
+            throw new \Exception(trans('assets.errors.invalid_request_quantity'));
+        }
+
+        $stmt = $this->db->prepare(
+            "SELECT l.id, l.operation_id, l.item_data, o.status, o.type, o.created_by
+             FROM asset_logs l
+             JOIN operations o ON o.id = l.operation_id
+             WHERE l.id = :id
+               AND l.request_type = :reqType
+               AND l.action = :action
+               AND l.status = :pending
+             LIMIT 1"
+        );
+        $stmt->execute([
+            ':id'      => $logId,
+            ':reqType' => AssetRequestType::CROSS_ORG_PURCHASE->value,
+            ':action'  => AssetAction::BUY->value,
+            ':pending' => AssetStatus::PENDING->value,
+        ]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if (!$row) {
+            throw new \Exception(trans('assets.errors.cross_org_item_not_found'));
+        }
+        if ((int)$row['created_by'] !== $userId) {
+            throw new \Exception(trans('assets.errors.cross_org_not_authorized'));
+        }
+        if ($row['status'] !== OperationStatus::DRAFT->value || $row['type'] !== OperationType::CROSS_ORG_PURCHASE->value) {
+            throw new \Exception(trans('assets.errors.cross_org_not_draft'));
+        }
+
+        // Validate against the LIVE listing availability (re-fetched from portal)
+        $itemData = $row['item_data'];
+        if (is_string($itemData)) {
+            $itemData = json_decode($itemData, true) ?: [];
+        }
+        $listingId = (int)($itemData['listing_id'] ?? 0);
+        $tradeService = new \App\Service\TradeCollabService();
+        $listing = $listingId > 0 ? $tradeService->getListing($listingId) : null;
+        if ($listing === null) {
+            throw new \Exception(trans('assets.errors.cross_org_listing_not_found'));
+        }
+        $availableQty = (float)($listing['asset_snapshot']['quantity'] ?? 0);
+        if ($quantity > $availableQty) {
+            throw new \Exception(trans('assets.errors.cross_org_qty_exceeds_available'));
+        }
+
+        $this->db->beginTransaction();
+        try {
+            $this->db->prepare('UPDATE asset_logs SET quantity = :qty, updated_at = NOW() WHERE id = :id')
+                ->execute([':qty' => $quantity, ':id' => $logId]);
+            $this->db->prepare('UPDATE operations SET updated_at = NOW() WHERE id = :id')
+                ->execute([':id' => (int)$row['operation_id']]);
+            $this->db->commit();
+        } catch (\Exception $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * List the buyer's DRAFT carts with item summary (org, item count, total).
+     *
+     * @param int $userId Buyer user id
+     * @return array [{operation_id, seller_org_id, seller_org_name, item_count, total_auec, updated_at}]
+     */
+    public function getDraftCarts(int $userId): array
+    {
+        $stmt = $this->db->prepare(
+            "SELECT o.id, o.portal_seller_org_id, o.updated_at,
+                    COUNT(l.id) AS item_count,
+                    COALESCE(SUM(
+                        COALESCE((l.item_data->>'unit_price')::numeric, 0) * l.quantity
+                    ), 0) AS total_auec
+             FROM operations o
+             LEFT JOIN asset_logs l
+                    ON l.operation_id = o.id
+                   AND l.request_type = :reqType
+                   AND l.action = :action
+                   AND l.status = :pending
+             WHERE o.type = :type
+               AND o.status = :draft
+               AND o.created_by = :user_id
+             GROUP BY o.id, o.portal_seller_org_id, o.updated_at
+             ORDER BY o.updated_at DESC"
+        );
+        $stmt->execute([
+            ':reqType' => AssetRequestType::CROSS_ORG_PURCHASE->value,
+            ':action'  => AssetAction::BUY->value,
+            ':pending' => AssetStatus::PENDING->value,
+            ':type'    => OperationType::CROSS_ORG_PURCHASE->value,
+            ':draft'   => OperationStatus::DRAFT->value,
+            ':user_id' => $userId,
+        ]);
+        $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+
+        // Resolve seller org names from the item_data (avoids a portal call
+        // per cart — the name is frozen in each item's metadata).
+        $carts = [];
+        foreach ($rows as $row) {
+            $sellerOrgName = '';
+            if ((int)$row['item_count'] > 0) {
+                $stmtName = $this->db->prepare(
+                    "SELECT item_data->>'seller_org_name' AS org_name
+                     FROM asset_logs
+                     WHERE operation_id = :op
+                       AND request_type = :reqType
+                       AND action = :action
+                       AND status = :pending
+                     LIMIT 1"
+                );
+                $stmtName->execute([
+                    ':op'      => (int)$row['id'],
+                    ':reqType' => AssetRequestType::CROSS_ORG_PURCHASE->value,
+                    ':action'  => AssetAction::BUY->value,
+                    ':pending' => AssetStatus::PENDING->value,
+                ]);
+                $sellerOrgName = (string)$stmtName->fetchColumn();
+            }
+            $carts[] = [
+                'operation_id'    => (int)$row['id'],
+                'seller_org_id'   => (int)$row['portal_seller_org_id'],
+                'seller_org_name' => $sellerOrgName,
+                'item_count'      => (int)$row['item_count'],
+                'total_auec'      => (int)round((float)$row['total_auec']),
+                'updated_at'      => $row['updated_at'],
+            ];
+        }
+        return $carts;
+    }
+
+    /**
+     * Submit a DRAFT cart to the seller org: re-fetches LIVE listings,
+     * re-validates quantities/prices, creates the total PENDING
+     * ASSET_PURCHASE transaction, pushes the multi-item order to the
+     * portal and moves the operation DRAFT → PENDING.
+     *
+     * On portal failure the cart stays DRAFT (items preserved — the user
+     * can retry or remove items).
+     *
+     * @param int      $operationId   Cart operation id
+     * @param int      $userId        Buyer user id (must own the cart)
+     * @param bool     $payWithCredits Pay with credits (schema compat — unused, cross-org is aUEC-only)
+     * @param bool     $payWithAuec   Pay with aUEC
+     * @param ?string  $notes         Order-level notes
+     * @param ?string  $buyerScHandle Buyer SC in-game handle
+     * @return int The same operation id (now PENDING)
+     */
+    public function submitCart(
+        int $operationId,
+        int $userId,
+        bool $payWithCredits,
+        bool $payWithAuec,
+        ?string $notes,
+        ?string $buyerScHandle
+    ): int {
+        // Load the cart + its items
+        $stmt = $this->db->prepare(
+            'SELECT id, status, type, created_by, portal_seller_org_id FROM operations WHERE id = :id'
+        );
+        $stmt->execute([':id' => $operationId]);
+        $op = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if (!$op) {
+            throw new \Exception(trans('assets.errors.operation_not_found'));
+        }
+        if ($op['type'] !== OperationType::CROSS_ORG_PURCHASE->value) {
+            throw new \Exception(trans('operations.errors.cross_org_not_purchase'));
+        }
+        if ((int)$op['created_by'] !== $userId) {
+            throw new \Exception(trans('assets.errors.cross_org_not_authorized'));
+        }
+        if ($op['status'] !== OperationStatus::DRAFT->value) {
+            throw new \Exception(trans('assets.errors.cross_org_not_draft'));
+        }
+
+        $items = $this->getCartItems($operationId);
+        if (count($items) === 0) {
+            throw new \Exception(trans('assets.errors.cross_org_cart_empty'));
         }
         if (!$payWithCredits && !$payWithAuec) {
             throw new \Exception(trans('assets.errors.no_payment_method'));
         }
 
-        $auecCost = $payWithAuec ? (int)round($auecUnitPrice * $quantity) : 0;
+        // Re-fetch LIVE listings and re-validate each item (price/qty may
+        // have changed since add-to-cart — the LIVE price wins at submit)
+        $tradeService = new \App\Service\TradeCollabService();
+        $portalItems = [];
+        $totalAuec = 0;
+        $sellerOrgId = 0;
+        foreach ($items as $item) {
+            $itemData = $item['item_data'] ?? [];
+            $listingId = (int)($itemData['listing_id'] ?? 0);
+            $listing = $listingId > 0 ? $tradeService->getListing($listingId) : null;
+            if ($listing === null) {
+                $name = (string)($itemData['name'] ?? trans('assets.trading.item'));
+                throw new \Exception(trans('assets.errors.cross_org_listing_gone', ['name' => $name]));
+            }
+            $liveQty = (float)($listing['asset_snapshot']['quantity'] ?? 0);
+            if ((float)$item['quantity'] > $liveQty) {
+                throw new \Exception(trans('assets.errors.cross_org_qty_exceeds_available_item', [
+                    'name' => (string)($itemData['name'] ?? trans('assets.trading.item')),
+                ]));
+            }
+            // LIVE unit price at submit time (frozen by the portal at order creation)
+            $unitPrice = (int)($listing['asset_snapshot']['auec_price'] ?? 0);
+            $sellerOrgId = (int)($listing['org']['id'] ?? 0);
 
-        // Build a composite notes string that includes the asset name for the
-        // asset_log (since there is no local asset row to JOIN on for display).
-        $logNotes = $notes ?? '';
-        if ($assetName !== null && $assetName !== '') {
-            $logNotes = $assetName . ($notes !== null && $notes !== '' ? ' — ' . $notes : '');
+            $portalItems[] = [
+                'listing_id' => $listingId,
+                'quantity'   => (float)$item['quantity'],
+                'unit_price' => $unitPrice,
+            ];
+            $totalAuec += (int)round($unitPrice * (float)$item['quantity']);
         }
+
+        $sellerOrgName = (string)($items[0]['item_data']['seller_org_name'] ?? '');
 
         $this->db->beginTransaction();
         try {
-            $operationService = $this->getOperationService();
-            $operationId = $operationService->createAssetOperation(
-                $requesterId,
-                OperationType::CROSS_ORG_PURCHASE,
-                OperationStatus::PENDING,
-                $notes ?? 'Cross-org purchase request',
-                SystemRole::MERCHANT->value,
-                $requesterId
-            );
-
-            // Log BUY action (no local asset_id — the asset is in another org's DB).
-            // Set target_role_context to 'merchant' so the operation detail shows
-            // the MERCHANT account as the counterpart.
-            $this->logAction(
-                null,
-                $requesterId,
-                $requesterRole,
-                $requesterId,
-                SystemRole::MERCHANT->value,
-                AssetAction::BUY,
-                $quantity,
-                $logNotes,
-                $operationId,
-                AssetRequestType::CROSS_ORG_PURCHASE,
-                AssetStatus::PENDING,
-                false
-            );
-
-            if ($payWithAuec && $auecCost > 0) {
-                $transactionService = $this->getTransactionService();
-                $transactionService->createTransaction(
-                    $requesterId,
+            // Total PENDING ASSET_PURCHASE transaction (buyer's MERCHANT account debited)
+            if ($payWithAuec && $totalAuec > 0) {
+                $this->getTransactionService()->createTransaction(
+                    $userId,
                     \App\Enum\TransactionType::ASSET_PURCHASE,
-                    $auecCost,
+                    $totalAuec,
                     '-',
-                    $logNotes ?? trans('assets.cross_org_purchase_title'),
+                    $sellerOrgName !== '' ? trans('assets.trading.cart_tx_notes', ['org' => $sellerOrgName]) : trans('assets.trading.cart_tx_notes_no_org'),
                     \App\Enum\TransactionStatus::PENDING,
-                    $requesterId,
+                    $userId,
                     SystemRole::MERCHANT,
-                    $requesterRole !== null ? SystemRole::tryFrom($requesterRole) : null,
+                    SystemRole::MERCHANT,
                     $operationId
                 );
             }
@@ -3329,13 +3746,9 @@ class AssetService
             throw $e;
         }
 
-        // Push order to portal (best-effort — if it fails, the local operation
-        // stays PENDING and the user can retry or cancel)
-        $tradeService = new \App\Service\TradeCollabService();
+        // Push the multi-item order to the portal
         $result = $tradeService->createOrder([
-            'listing_id'        => $listingId,
-            'quantity'          => $quantity,
-            'auec_unit_price'   => $auecUnitPrice,
+            'items'             => $portalItems,
             'pay_with_credits'  => $payWithCredits,
             'pay_with_auec'     => $payWithAuec,
             'notes'             => $notes ?? '',
@@ -3344,35 +3757,148 @@ class AssetService
         ]);
 
         if ($result === null || isset($result['error'])) {
-            // Portal order creation failed — cancel the local operation
-            $this->cancelCrossOrgPurchase($operationId, $requesterId);
+            // Portal order creation failed — delete the local tx so the cart
+            // can be retried, and keep the cart in DRAFT.
+            $existingTx = $this->findPendingAuecTransactionForOperation($operationId);
+            if ($existingTx) {
+                $this->getTransactionService()->deleteTransaction((int)$existingTx['id']);
+            }
             $errorMsg = $result['error'] ?? trans('assets.errors.cross_org_order_failed');
             throw new \Exception($errorMsg);
         }
 
-        // Store the portal order id in the operation description + structured column
+        // Success: DRAFT → PENDING + store the portal order id
         $portalOrderId = (int)($result['order_id'] ?? 0);
-        if ($portalOrderId > 0) {
-            $stmt = $this->db->prepare(
-                'UPDATE operations SET description = :desc, portal_order_id = :pid WHERE id = :id'
+        $this->db->beginTransaction();
+        try {
+            $stmtUpd = $this->db->prepare(
+                'UPDATE operations
+                 SET status = :pending,
+                     description = :desc,
+                     portal_order_id = :pid,
+                     updated_at = NOW()
+                 WHERE id = :id'
             );
-            $stmt->execute([
-                ':desc' => 'Cross-org purchase — portal order #' . $portalOrderId,
-                ':pid'  => $portalOrderId,
-                ':id'   => $operationId,
+            $stmtUpd->execute([
+                ':pending' => OperationStatus::PENDING->value,
+                ':desc'    => 'Cross-org purchase — portal order #' . $portalOrderId,
+                ':pid'     => $portalOrderId > 0 ? $portalOrderId : null,
+                ':id'      => $operationId,
             ]);
+            $this->db->commit();
+        } catch (\Exception $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
         }
 
         return $operationId;
     }
 
     /**
-     * Phase 3 (Buyer): Confirm receipt of a cross-org purchase.
+     * Get the cart items (BUY logs with item_data) of a DRAFT cart.
      *
-     * Creates a new local asset in the buyer's MERCHANT hangar from
-     * the portal listing snapshot, backfills the BUY log with the new
-     * asset_id, updates the BUY log to COMPLETED, and logs the receipt
-     * confirmation.
+     * @param int $operationId Cart operation id
+     * @return array [{id, quantity, item_data}]
+     */
+    public function getCartItems(int $operationId): array
+    {
+        $stmt = $this->db->prepare(
+            "SELECT id, quantity, item_data
+             FROM asset_logs
+             WHERE operation_id = :op
+               AND request_type = :reqType
+               AND action = :action
+               AND status = :pending
+             ORDER BY id ASC"
+        );
+        $stmt->execute([
+            ':op'      => $operationId,
+            ':reqType' => AssetRequestType::CROSS_ORG_PURCHASE->value,
+            ':action'  => AssetAction::BUY->value,
+            ':pending' => AssetStatus::PENDING->value,
+        ]);
+        $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+
+        return array_map(function (array $row): array {
+            $itemData = $row['item_data'];
+            if (is_string($itemData)) {
+                $itemData = json_decode($itemData, true) ?: [];
+            }
+            return [
+                'id'         => (int)$row['id'],
+                'quantity'   => (float)$row['quantity'],
+                'item_data'  => is_array($itemData) ? $itemData : [],
+            ];
+        }, $rows);
+    }
+
+    /**
+     * Delete abandoned DRAFT carts older than the given number of days.
+     * Called by cron/trade_orders_sync.php. Notifies the buyer.
+     *
+     * @param int $days Age threshold in days
+     * @return int Number of carts deleted
+     */
+    public function cleanupDraftCarts(int $days = 30): int
+    {
+        $stmt = $this->db->prepare(
+            "SELECT id, created_by FROM operations
+             WHERE type = :type
+               AND status = :draft
+               AND updated_at < NOW() - (:days || ' days')::interval"
+        );
+        $stmt->execute([
+            ':type' => OperationType::CROSS_ORG_PURCHASE->value,
+            ':draft'=> OperationStatus::DRAFT->value,
+            ':days' => (string)$days,
+        ]);
+        $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+
+        $notificationService = new \App\Service\NotificationService();
+        $deleted = 0;
+        foreach ($rows as $row) {
+            $cartId = (int)$row['id'];
+            $userId = (int)$row['created_by'];
+
+            $this->db->beginTransaction();
+            try {
+                // Delete the cart items (BUY logs)
+                $this->db->prepare('DELETE FROM asset_logs WHERE operation_id = :op')
+                    ->execute([':op' => $cartId]);
+                // Delete the empty DRAFT operation
+                $this->db->prepare('DELETE FROM operations WHERE id = :id')
+                    ->execute([':id' => $cartId]);
+                $this->db->commit();
+                $deleted++;
+
+                $notificationService->createNotification(
+                    $userId,
+                    trans('assets.trading.cart_expired'),
+                    '/assets/trading'
+                );
+            } catch (\Exception $e) {
+                if ($this->db->inTransaction()) {
+                    $this->db->rollBack();
+                }
+                // Skip this cart — try the next one
+            }
+        }
+        return $deleted;
+    }
+
+    /**
+     * Phase 3 (Buyer): Confirm receipt of a cross-org purchase — ALL items.
+     *
+     * For each PENDING BUY log of the operation the item's frozen metadata
+     * (asset_logs.item_data) is used to create a local asset in the buyer's
+     * MERCHANT hangar at the chosen location; each BUY log is backfilled
+     * with the new asset_id and updated to COMPLETED. A single APPROVE log
+     * records the overall receipt confirmation.
+     *
+     * Legacy single-item orders without item_data fall back to the portal
+     * order-level snapshot (assetSnapshot parameter).
      *
      * IMPORTANT: The buyer's PENDING ASSET_PURCHASE bank_transaction is
      * NOT confirmed here and the operation stays PENDING. The transaction
@@ -3382,11 +3908,12 @@ class AssetService
      *
      * @param int         $operationId   Local operation id
      * @param int         $requesterId   Buyer user id
-     * @param array       $assetSnapshot Portal listing snapshot ({name, asset_type, reference_id, quantity, quality, auec_price, location_name, notes})
-     * @param string|null $locationType  Optional location type (e.g. 'landing_zone', 'outpost')
-     * @param int|null    $locationId    Optional location id
-     * @param float|null  $orderQuantity Buyer's ordered quantity (overrides snapshot quantity — the snapshot holds the seller's total, not the ordered amount)
-     * @param string|null $orderNotes    Buyer's order notes (overrides snapshot notes — the snapshot holds the seller's asset notes)
+     * @param array       $assetSnapshot Portal order-level snapshot (legacy fallback: {name, asset_type, reference_id, quantity, quality, auec_price, location_name, notes})
+     * @param string|null $locationType  Optional location type (e.g. 'landing_zone', 'outpost') — applied to ALL items (single confirmation)
+     * @param int|null    $locationId    Optional location id — applied to ALL items
+     * @param float|null  $orderQuantity Legacy fallback quantity (single-item orders)
+     * @param string|null $orderNotes    Legacy fallback notes
+     * @param array|null  $portalItems   Portal order items (fallback when a BUY log has no item_data — maps by position)
      * @return void
      */
     public function confirmCrossOrgReceipt(
@@ -3396,47 +3923,132 @@ class AssetService
         ?string $locationType = null,
         ?int $locationId = null,
         ?float $orderQuantity = null,
-        ?string $orderNotes = null
+        ?string $orderNotes = null,
+        ?array $portalItems = null
     ): void {
         $this->db->beginTransaction();
         try {
-            $referenceId = (int)($assetSnapshot['reference_id'] ?? 0);
-            $assetTypeStr = (string)($assetSnapshot['asset_type'] ?? 'ITEM');
-            $assetType = \App\Enum\AssetType::tryFrom(strtoupper($assetTypeStr)) ?? \App\Enum\AssetType::ITEM;
-            $quantity = $orderQuantity ?? (float)($assetSnapshot['quantity'] ?? 0);
-            $quality = (int)($assetSnapshot['quality'] ?? 1000);
-            $notes = $orderNotes ?? (string)($assetSnapshot['notes'] ?? '');
-
-            // Create a new asset in the buyer's MERCHANT hangar (optionally at a selected location)
-            $asset = $this->addAsset(
-                $requesterId,
-                \App\Enum\SystemRole::MERCHANT->value,
-                $referenceId,
-                $assetType,
-                $quantity,
-                $quality,
-                $notes,
-                $locationType,
-                $locationId,
-                $operationId
+            // Load ALL PENDING BUY logs of this operation (cart = N items).
+            // NOTE: asset_id is NULL at this stage for every BUY log — it is
+            // backfilled inside the loop below once the received asset is
+            // created. The column is selected so the key exists, but the
+            // operation-level APPROVE audit log anchors to the FIRST created
+            // asset via $firstReceivedAssetId (the in-memory $buyLogs array
+            // is stale — it still holds the pre-backfill NULL values).
+            $stmtLogs = $this->db->prepare(
+                "SELECT id, asset_id, quantity, item_data, notes FROM asset_logs
+                 WHERE operation_id = :op
+                   AND request_type = :reqType
+                   AND action = :action
+                   AND status = :pending
+                 ORDER BY id ASC"
             );
+            $stmtLogs->execute([
+                ':op'      => $operationId,
+                ':reqType' => AssetRequestType::CROSS_ORG_PURCHASE->value,
+                ':action'  => AssetAction::BUY->value,
+                ':pending' => AssetStatus::PENDING->value,
+            ]);
+            $buyLogs = $stmtLogs->fetchAll(\PDO::FETCH_ASSOC);
 
-            // Backfill BUY log with the newly created asset_id
-            $this->db->prepare("UPDATE asset_logs SET asset_id = :asset_id WHERE operation_id = :op_id AND action = 'BUY' AND asset_id IS NULL")
-                ->execute([':asset_id' => $asset->id, ':op_id' => $operationId]);
+            if (count($buyLogs) === 0) {
+                throw new \Exception(trans('assets.errors.cross_org_no_pending_items'));
+            }
 
-            // Update the original BUY log to COMPLETED
-            $this->updateFirstWorkflowLogStatus($operationId, AssetRequestType::CROSS_ORG_PURCHASE, AssetStatus::COMPLETED->value);
+            // Audit anchor for the operation-level APPROVE log below: the id
+            // of the first asset created by this receipt confirmation.
+            $firstReceivedAssetId = null;
 
-            // Log receipt confirmation
+            foreach ($buyLogs as $index => $log) {
+                // Resolve the item metadata: frozen item_data (cart model) or
+                // fallback to the order-level legacy snapshot (pre-cart orders)
+                $itemData = $log['item_data'];
+                if (is_string($itemData)) {
+                    $itemData = json_decode($itemData, true) ?: null;
+                }
+                $portalItem = is_array($portalItems) ? ($portalItems[$index] ?? null) : null;
+                if (!is_array($itemData) || $itemData === []) {
+                    // Cart items submitted via submitCart() always carry item_data;
+                    // for legacy orders fall back: portal items by position, then
+                    // the order-level snapshot.
+                    $snapshotForItem = is_array($portalItem) && isset($portalItem['asset_snapshot'])
+                        ? $portalItem['asset_snapshot']
+                        : $assetSnapshot;
+                    $qtyForItem = is_array($portalItem) && isset($portalItem['quantity'])
+                        ? (float)$portalItem['quantity']
+                        : ($orderQuantity ?? (float)($snapshotForItem['quantity'] ?? 0));
+                    $notesForItem = $orderNotes ?? (string)($snapshotForItem['notes'] ?? '');
+                } else {
+                    $snapshotForItem = $itemData; // item_data mirrors the snapshot shape + extras
+                    $qtyForItem = (float)$log['quantity'];
+                    $notesForItem = (string)($log['notes'] ?? '');
+                }
+
+                // Seller's confirmed quantity wins over the ordered quantity when
+                // present (the seller may have reduced the quantity at approval —
+                // the buyer receives what was actually shipped, not what was ordered).
+                if (is_array($portalItem)
+                    && isset($portalItem['confirmed_quantity'])
+                    && $portalItem['confirmed_quantity'] !== null
+                    && (float)$portalItem['confirmed_quantity'] > 0
+                ) {
+                    $qtyForItem = (float)$portalItem['confirmed_quantity'];
+                }
+
+                $referenceId = (int)($snapshotForItem['reference_id'] ?? 0);
+                $assetTypeStr = (string)($snapshotForItem['asset_type'] ?? 'ITEM');
+                $assetType = \App\Enum\AssetType::tryFrom(strtoupper($assetTypeStr)) ?? \App\Enum\AssetType::ITEM;
+                $quality = (int)($snapshotForItem['quality'] ?? 1000);
+
+                // Create a new asset in the buyer's MERCHANT hangar (optionally at a selected location)
+                $asset = $this->addAsset(
+                    $requesterId,
+                    \App\Enum\SystemRole::MERCHANT->value,
+                    $referenceId,
+                    $assetType,
+                    $qtyForItem,
+                    $quality,
+                    $notesForItem,
+                    $locationType,
+                    $locationId,
+                    $operationId
+                );
+
+                // Capture the first created asset id (audit anchor for the
+                // operation-level APPROVE log below).
+                if ($firstReceivedAssetId === null) {
+                    $firstReceivedAssetId = (int)$asset->id;
+                }
+
+                // Backfill THIS BUY log with the newly created asset_id
+                $this->db->prepare(
+                    "UPDATE asset_logs SET asset_id = :asset_id, updated_at = NOW() WHERE id = :id"
+                )->execute([':asset_id' => $asset->id, ':id' => (int)$log['id']]);
+
+                // Update THIS BUY log to COMPLETED
+                $this->db->prepare(
+                    "UPDATE asset_logs SET status = :status, updated_at = NOW() WHERE id = :id"
+                )->execute([
+                    ':status' => AssetStatus::COMPLETED->value,
+                    ':id'     => (int)$log['id'],
+                ]);
+            }
+
+            // Single receipt-confirmation log (operation level): the APPROVE
+            // row is the operation-level receipt-confirmation marker — one per
+            // order, even for a multi-item cart (a single confirmation covers
+            // ALL items), hence quantity 0 by design. It anchors to the FIRST
+            // received asset as audit reference (captured in the loop above;
+            // $buyLogs[0]['asset_id'] cannot be used because the in-memory
+            // rows still hold the pre-backfill NULL).
             $this->logAction(
-                $asset->id,
+                $firstReceivedAssetId,
                 $requesterId,
                 \App\Enum\SystemRole::MERCHANT->value,
                 $requesterId,
                 \App\Enum\SystemRole::MERCHANT->value,
                 AssetAction::APPROVE,
-                $quantity,
+                0,
                 trans('assets.cross_org_purchase_receipt_confirmed'),
                 $operationId,
                 AssetRequestType::CROSS_ORG_PURCHASE,
@@ -3445,7 +4057,7 @@ class AssetService
             );
 
             // NOTE: The PENDING ASSET_PURCHASE bank_transaction is intentionally
-            // left untouched here. The buyer confirms receipt of the ASSET, but
+            // left untouched here. The buyer confirms receipt of the ASSETS, but
             // the aUEC transaction stays PENDING until the seller confirms they
             // received the aUEC in-game. At that point the portal order status
             // becomes 'completed' and the buyer's container auto-completes via
@@ -3552,6 +4164,22 @@ class AssetService
                 $this->getTransactionService()->deleteTransaction((int)$existingTx['id']);
             }
 
+            // Cancel ALL pending BUY logs (cart model: N items)
+            $this->db->prepare(
+                "UPDATE asset_logs
+                 SET status = :cancelled, updated_at = NOW()
+                 WHERE operation_id = :op
+                   AND request_type = :reqType
+                   AND action = :action
+                   AND status = :pending"
+            )->execute([
+                ':cancelled' => AssetStatus::CANCELLED->value,
+                ':op'        => $operationId,
+                ':reqType'   => AssetRequestType::CROSS_ORG_PURCHASE->value,
+                ':action'    => AssetAction::BUY->value,
+                ':pending'   => AssetStatus::PENDING->value,
+            ]);
+
             // Log cancellation
             $this->logAction(
                 null,
@@ -3561,7 +4189,7 @@ class AssetService
                 null,
                 AssetAction::DENY,
                 0,
-                'Cross-org purchase cancelled by buyer',
+                trans('assets.cross_org_purchase_cancelled'),
                 $operationId,
                 AssetRequestType::CROSS_ORG_PURCHASE,
                 AssetStatus::CANCELLED,
@@ -3583,35 +4211,92 @@ class AssetService
     }
 
     /**
-     * Phase 2 (Seller): Approve a cross-org sale.
+     * Phase 2 (Seller): Approve a cross-org sale (multi-item).
      *
-     * Creates a local CROSS_ORG_SALE operation (PENDING) and logs a SELL
-     * action (status=AVAILABLE). Does NOT deduct quantity yet — deduction
-     * happens when the buyer confirms receipt (confirmCrossOrgSaleDispatch).
+     * For each order item: resolves the local MERCHANT asset by (asset_type,
+     * reference_id) from the item's frozen snapshot (all-or-nothing — if any
+     * item cannot be resolved or the confirmed qty exceeds the local stack,
+     * the approval fails and NOTHING is created), validates the confirmed
+     * quantity, then creates a single local CROSS_ORG_SALE operation with
+     * one SELL log per item (status AVAILABLE, asset_id set) and ONE total
+     * PENDING CROSS_ORG_SALE bank_transaction.
+     *
+     * Legacy single-item orders (no items in the portal order) fall back to
+     * the order-level snapshot + confirmedQty parameters.
+     *
+     * Does NOT deduct quantities yet — deduction happens per item when the
+     * buyer confirms receipt (confirmCrossOrgSaleReceipt).
      *
      * @param int      $portalOrderId  Portal order id (for tracking)
      * @param int      $sellerId       Seller user id
-     * @param int      $localAssetId   Local asset id to sell
-     * @param float    $confirmedQty   Confirmed quantity
+     * @param array    $items          Order items [{id (portal item id), asset_snapshot, confirmed_quantity, unit_price}]
      * @param ?string  $sellerScHandle Seller SC in-game handle
-     * @param int       $auecUnitPrice aUEC unit price (0 = no aUEC involved)
+     * @param float    $legacyConfirmedQty Legacy fallback confirmed qty (single-item orders)
+     * @param int      $legacyLocalAssetId Legacy fallback local asset id (single-item orders)
+     * @param int      $auecUnitPrice  Legacy fallback unit price (single-item orders)
      * @return int Local operation id
      */
     public function approveCrossOrgSale(
         int $portalOrderId,
         int $sellerId,
-        int $localAssetId,
-        float $confirmedQty,
+        array $items,
         ?string $sellerScHandle,
+        float $legacyConfirmedQty = 0,
+        int $legacyLocalAssetId = 0,
         int $auecUnitPrice = 0
     ): int {
-        $asset = $this->getAssetById($localAssetId);
-        if (!$asset) {
-            throw new \Exception(trans('assets.errors.not_found'));
+        // Normalize to a per-item list (legacy single-item fallback)
+        $normalized = [];
+        if (count($items) > 0) {
+            foreach ($items as $item) {
+                $snapshot = $item['asset_snapshot'] ?? [];
+                $confirmedQty = (float)($item['confirmed_quantity'] ?? 0);
+                $assetType = (string)($snapshot['asset_type'] ?? '');
+                $referenceId = (int)($snapshot['reference_id'] ?? 0);
+
+                // Resolve the local MERCHANT asset for this item (all-or-nothing)
+                $localAsset = $this->findMerchantAssetByTypeAndRef($assetType, $referenceId);
+                if ($localAsset === null) {
+                    throw new \Exception(trans('assets.errors.cross_org_local_asset_missing', [
+                        'name' => (string)($snapshot['name'] ?? trans('assets.trading.item')),
+                    ]));
+                }
+                if ($confirmedQty <= 0 || $confirmedQty > $localAsset->quantity) {
+                    throw new \Exception(trans('assets.errors.invalid_request_quantity'));
+                }
+
+                $normalized[] = [
+                    'asset'         => $localAsset,
+                    'confirmed_qty' => $confirmedQty,
+                    'unit_price'    => (int)($item['unit_price'] ?? 0),
+                ];
+            }
+        } else {
+            // Legacy single-item order
+            $asset = $this->getAssetById($legacyLocalAssetId);
+            if (!$asset) {
+                throw new \Exception(trans('assets.errors.not_found'));
+            }
+            if ($legacyConfirmedQty <= 0 || $legacyConfirmedQty > $asset->quantity) {
+                throw new \Exception(trans('assets.errors.invalid_request_quantity'));
+            }
+            $normalized[] = [
+                'asset'         => $asset,
+                'confirmed_qty' => $legacyConfirmedQty,
+                'unit_price'    => $auecUnitPrice,
+            ];
         }
-        if ($confirmedQty <= 0 || $confirmedQty > $asset->quantity) {
-            throw new \Exception(trans('assets.errors.invalid_request_quantity'));
+
+        if (count($normalized) === 0) {
+            throw new \Exception(trans('assets.errors.cross_org_cart_empty'));
         }
+
+        // Total incoming aUEC (single transaction for the whole order)
+        $totalAuec = 0;
+        foreach ($normalized as $n) {
+            $totalAuec += (int)round($n['unit_price'] * $n['confirmed_qty']);
+        }
+        $firstAsset = $normalized[0]['asset'];
 
         $this->db->beginTransaction();
         try {
@@ -3621,7 +4306,7 @@ class AssetService
                 OperationType::CROSS_ORG_SALE,
                 OperationStatus::PENDING,
                 'Cross-org sale — portal order #' . $portalOrderId,
-                $asset->role_context,
+                $firstAsset->role_context,
                 $sellerId
             );
 
@@ -3631,35 +4316,38 @@ class AssetService
             );
             $stmtPid->execute([':pid' => $portalOrderId, ':id' => $operationId]);
 
-            $this->logAction(
-                $localAssetId,
-                $sellerId,
-                $asset->role_context,
-                null,
-                null,
-                AssetAction::SELL,
-                $confirmedQty,
-                'Cross-org sale approved',
-                $operationId,
-                AssetRequestType::CROSS_ORG_SALE,
-                AssetStatus::AVAILABLE,
-                false
-            );
+            // One SELL log per item (status AVAILABLE, local asset linked)
+            foreach ($normalized as $n) {
+                $asset = $n['asset'];
+                $this->logAction(
+                    $asset->id,
+                    $sellerId,
+                    $asset->role_context,
+                    null,
+                    null,
+                    AssetAction::SELL,
+                    $n['confirmed_qty'],
+                    'Cross-org sale approved',
+                    $operationId,
+                    AssetRequestType::CROSS_ORG_SALE,
+                    AssetStatus::AVAILABLE,
+                    false
+                );
+            }
 
-            // Create PENDING incoming aUEC transaction for the seller (MERCHANT account)
-            $auecTotal = $auecUnitPrice * (int)$confirmedQty;
-            if ($auecUnitPrice > 0 && $auecTotal > 0) {
+            // Single PENDING incoming aUEC transaction for the seller (MERCHANT account)
+            if ($totalAuec > 0) {
                 $transactionService = $this->getTransactionService();
                 $transactionService->createTransaction(
                     $sellerId,
                     \App\Enum\TransactionType::CROSS_ORG_SALE,
-                    $auecTotal,
+                    $totalAuec,
                     '+',
                     'Cross-org sale — portal order #' . $portalOrderId,
                     \App\Enum\TransactionStatus::PENDING,
                     $sellerId,
                     SystemRole::MERCHANT,
-                    $asset->role_context !== null ? SystemRole::tryFrom($asset->role_context) : null,
+                    $firstAsset->role_context !== null ? SystemRole::tryFrom($firstAsset->role_context) : null,
                     $operationId
                 );
             }
@@ -3677,18 +4365,17 @@ class AssetService
     /**
      * Deny a cross-org sale (seller denies in phases 1-2).
      *
-     * No local operation is created (the seller never accepted). Just logs
-     * a DENY action for audit purposes if a temporary operation was created.
+     * Creates a lightweight CANCELLED operation for the audit trail with one
+     * DENIED log per order item (asset_id NULL — the seller never accepted).
      *
      * @param int    $portalOrderId Portal order id
      * @param int    $sellerId      Seller user id
-     * @param int    $localAssetId  Local asset id
+     * @param array  $items         Order items [{asset_snapshot}] (legacy: single item via $legacyAssetId)
+     * @param int    $legacyAssetId Legacy fallback local asset id (single-item orders)
      * @return void
      */
-    public function denyCrossOrgSale(int $portalOrderId, int $sellerId, int $localAssetId): void
+    public function denyCrossOrgSale(int $portalOrderId, int $sellerId, array $items = [], int $legacyAssetId = 0): void
     {
-        $asset = $this->getAssetById($localAssetId);
-
         $this->db->beginTransaction();
         try {
             // Create a lightweight operation for audit trail
@@ -3698,24 +4385,49 @@ class AssetService
                 OperationType::CROSS_ORG_SALE,
                 OperationStatus::CANCELLED,
                 'Cross-org sale denied — portal order #' . $portalOrderId,
-                $asset?->role_context,
+                null,
                 $sellerId
             );
+            $this->db->prepare(
+                'UPDATE operations SET portal_order_id = :pid WHERE id = :id'
+            )->execute([':pid' => $portalOrderId, ':id' => $operationId]);
 
-            $this->logAction(
-                $localAssetId,
-                $sellerId,
-                $asset?->role_context,
-                null,
-                null,
-                AssetAction::SELL,
-                0,
-                'Cross-org sale denied by seller',
-                $operationId,
-                AssetRequestType::CROSS_ORG_SALE,
-                AssetStatus::DENIED,
-                false
-            );
+            // One DENIED log per item (audit)
+            if (count($items) > 0) {
+                foreach ($items as $item) {
+                    $snapshot = $item['asset_snapshot'] ?? [];
+                    $this->logAction(
+                        null,
+                        $sellerId,
+                        null,
+                        null,
+                        null,
+                        AssetAction::SELL,
+                        0,
+                        (string)($snapshot['name'] ?? '') . ' — Cross-org sale denied by seller',
+                        $operationId,
+                        AssetRequestType::CROSS_ORG_SALE,
+                        AssetStatus::DENIED,
+                        false
+                    );
+                }
+            } else {
+                $asset = $this->getAssetById($legacyAssetId);
+                $this->logAction(
+                    $legacyAssetId > 0 ? $legacyAssetId : null,
+                    $sellerId,
+                    $asset?->role_context,
+                    null,
+                    null,
+                    AssetAction::SELL,
+                    0,
+                    'Cross-org sale denied by seller',
+                    $operationId,
+                    AssetRequestType::CROSS_ORG_SALE,
+                    AssetStatus::DENIED,
+                    false
+                );
+            }
 
             $this->db->commit();
         } catch (\Exception $e) {
@@ -3790,76 +4502,93 @@ class AssetService
      */
     public function confirmCrossOrgSaleReceipt(int $operationId, int $sellerId): void
     {
-        // Idempotency guard: if the SELL log is already COMPLETED, do nothing.
+        // Load ALL SELL logs (cart model: N items) — process each one that is
+        // not yet COMPLETED (idempotent per item).
         $stmt = $this->db->prepare(
             "SELECT id, asset_id, quantity, status FROM asset_logs
              WHERE operation_id = :opId
                AND request_type = :reqType
                AND action = :action
-             ORDER BY created_at ASC LIMIT 1"
+             ORDER BY id ASC"
         );
         $stmt->execute([
             ':opId'    => $operationId,
             ':reqType' => AssetRequestType::CROSS_ORG_SALE->value,
             ':action'  => AssetAction::SELL->value,
         ]);
-        $sellLog = $stmt->fetch(\PDO::FETCH_ASSOC);
-        if (!$sellLog) {
-            return; // No SELL log — nothing to do
-        }
-        if ($sellLog['status'] === AssetStatus::COMPLETED->value) {
-            return; // Already completed — asset already deducted
+        $sellLogs = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+        if (count($sellLogs) === 0) {
+            return; // No SELL logs — nothing to do
         }
 
-        $assetId = (int)$sellLog['asset_id'];
-        $quantity = (float)$sellLog['quantity'];
-        $asset = $this->getAssetById($assetId);
-        if (!$asset) {
-            return; // Asset no longer exists — nothing to deduct
+        $allCompleted = true;
+        foreach ($sellLogs as $log) {
+            if ($log['status'] !== AssetStatus::COMPLETED->value) {
+                $allCompleted = false;
+                break;
+            }
+        }
+        if ($allCompleted) {
+            return; // All items already dispatched — nothing to do
         }
 
         $this->db->beginTransaction();
         try {
-            // Deduct quantity from the seller's asset
-            $newQty = $asset->quantity - $quantity;
-            if ($newQty <= 0) {
-                $stmtUpd = $this->db->prepare(
-                    "UPDATE assets SET quantity = 0, status = :emptyStatus WHERE id = :id"
-                );
-                $stmtUpd->execute([
-                    ':emptyStatus' => AssetStatus::EMPTY->value,
-                    ':id'          => $assetId,
+            $dispatchedCount = 0;
+            foreach ($sellLogs as $log) {
+                if ($log['status'] === AssetStatus::COMPLETED->value) {
+                    continue; // Already dispatched — skip (idempotent)
+                }
+
+                $assetId = (int)$log['asset_id'];
+                $quantity = (float)$log['quantity'];
+                $asset = $assetId > 0 ? $this->getAssetById($assetId) : null;
+
+                if ($asset) {
+                    // Deduct quantity from the seller's asset
+                    $newQty = $asset->quantity - $quantity;
+                    if ($newQty <= 0) {
+                        $stmtUpd = $this->db->prepare(
+                            "UPDATE assets SET quantity = 0, status = :emptyStatus WHERE id = :id"
+                        );
+                        $stmtUpd->execute([
+                            ':emptyStatus' => AssetStatus::EMPTY->value,
+                            ':id'          => $assetId,
+                        ]);
+                    } else {
+                        $stmtUpd = $this->db->prepare(
+                            "UPDATE assets SET quantity = :qty WHERE id = :id"
+                        );
+                        $stmtUpd->execute([':qty' => $newQty, ':id' => $assetId]);
+                    }
+
+                    // Log the asset deduction for audit trail
+                    $this->logAction(
+                        $assetId,
+                        $sellerId,
+                        $asset->role_context,
+                        null,
+                        null,
+                        AssetAction::SELL,
+                        $quantity,
+                        trans('assets.cross_org_sale_asset_dispatched'),
+                        $operationId,
+                        AssetRequestType::CROSS_ORG_SALE,
+                        AssetStatus::COMPLETED,
+                        false
+                    );
+                }
+
+                // Update THIS SELL log (created in approveCrossOrgSale() with
+                // status AVAILABLE) to COMPLETED — the buyer confirmed receipt.
+                $this->db->prepare(
+                    "UPDATE asset_logs SET status = :status, updated_at = NOW() WHERE id = :id"
+                )->execute([
+                    ':status' => AssetStatus::COMPLETED->value,
+                    ':id'     => (int)$log['id'],
                 ]);
-            } else {
-                $stmtUpd = $this->db->prepare(
-                    "UPDATE assets SET quantity = :qty WHERE id = :id"
-                );
-                $stmtUpd->execute([':qty' => $newQty, ':id' => $assetId]);
+                $dispatchedCount++;
             }
-
-            // Update the SELL asset_log (created in approveCrossOrgSale() with
-            // status AVAILABLE) to COMPLETED — the buyer confirmed receipt.
-            $this->updateFirstWorkflowLogStatus(
-                $operationId,
-                AssetRequestType::CROSS_ORG_SALE,
-                AssetStatus::COMPLETED->value
-            );
-
-            // Log the asset deduction for audit trail
-            $this->logAction(
-                $assetId,
-                $sellerId,
-                $asset->role_context,
-                null,
-                null,
-                AssetAction::SELL,
-                $quantity,
-                trans('assets.cross_org_sale_asset_dispatched'),
-                $operationId,
-                AssetRequestType::CROSS_ORG_SALE,
-                AssetStatus::COMPLETED,
-                false
-            );
 
             $this->db->commit();
         } catch (\Exception $e) {

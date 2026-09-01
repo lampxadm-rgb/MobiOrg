@@ -8,10 +8,14 @@ use App\Core\Database;
 $dotenv = Dotenv::createImmutable(__DIR__ . '/../');
 $dotenv->safeLoad();
 
-// DEBUG: Abilita visualizzazione errori (Rimuovere in produzione)
-ini_set('display_errors', 1);
-ini_set('display_startup_errors', 1);
-error_reporting(E_ALL);
+// Debug: mostra gli errori nell'output SOLO se APP_DEBUG=true (dev).
+// In produzione (container) il debug resta OFF: un warning nel body della
+// risposta (es. 302) viene intercettato da ModSecurity CRS sull'host che
+// sostituisce la risposta con 403. Gli errori vanno comunque nell'error log.
+$appDebug = filter_var((string)($_ENV['APP_DEBUG'] ?? 'false'), FILTER_VALIDATE_BOOLEAN);
+ini_set('display_errors', $appDebug ? '1' : '0');
+ini_set('display_startup_errors', $appDebug ? '1' : '0');
+error_reporting(E_ALL); // log sempre attivo; il display solo in debug
 
 // Load Helpers
 require_once __DIR__ . '/../src/Core/helpers.php';
@@ -360,8 +364,10 @@ $routes = [
 
     // --- ASSETS: Cross-Org Trading ---
     'GET /assets/trading'                 => [\App\Controller\AssetController::class, 'trading'],
-    'GET /assets/trading/purchase'        => [\App\Controller\AssetController::class, 'tradePurchase'],
-    'POST /assets/trading/purchase'       => [\App\Controller\AssetController::class, 'tradePurchase'],
+    'GET /assets/trading/cart-add'        => [\App\Controller\AssetController::class, 'cartAdd'],
+    'POST /assets/trading/cart-add'       => [\App\Controller\AssetController::class, 'cartAdd'],
+    'GET /assets/trading/cart-review'     => [\App\Controller\AssetController::class, 'cartReview'],
+    'GET /assets/trade-approve-modal'     => [\App\Controller\AssetController::class, 'tradeApproveModal'],
     'POST /assets/trade-manage'           => [\App\Controller\AssetController::class, 'tradeManage'],
     'GET /assets/trade-incoming-widget'   => [\App\Controller\AssetController::class, 'tradeIncomingWidget'],
 

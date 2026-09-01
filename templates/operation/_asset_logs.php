@@ -28,6 +28,9 @@ $crossOrgAssetName    = $crossOrgAssetName ?? null;
 $crossOrgAssetQuality = $crossOrgAssetQuality ?? null;
 $crossOrgAssetType    = $crossOrgAssetType ?? null;
 $isCrossOrgLog = $crossOrgAssetName !== null;
+// DRAFT cart flag (buyer's cart before submission) — BUY rows show the
+// cart-draft info text instead of workflow actions.
+$isDraftCart = $isDraftCart ?? false;
 
 // --- Workflow state: last active log with request_type set (excludes CANCELLED) ---
 $workflowLog = null;
@@ -196,6 +199,12 @@ if ($sourceAsset && $sourceAsset->location_type && $sourceAsset->location_id) {
 // multiple pending operations on the same page.
 $assetLocations = (new \App\Service\ScwService())->getLocations('asset');
 
+// Cross-org receipt confirmation form is rendered ONCE per operation (on the
+// FIRST PENDING BUY log row) — it confirms ALL items of a multi-item cart
+// order with a single location choice. Suffixing element IDs with the log id
+// (not the operation id) keeps the autocomplete JS selectors unique.
+$crossOrgReceiptFormRendered = false;
+
 $showActionsCol = ($isPendingOp && $canManageAsset) || $isAdmin;
 
 $actionColors = [
@@ -263,15 +272,24 @@ $statusColors = [
                             $assetHistoryUrl = !empty($log->asset_id)
                                 ? $assetHistoryBase . '?id=' . (int)$log->asset_id
                                 : '';
-                            // For cross-org logs with no local asset_id, fall back
-                            // to the portal order's asset snapshot name + quality.
+                            // For cross-org logs with no local asset_id, fall back to
+                            // the PER-LOG frozen item_data name + quality (cart model —
+                            // each BUY log is a different item), then to the portal
+                            // order-level snapshot (legacy single-item orders).
                             $displayAssetName = $log->asset_name ?? '';
                             $displayAssetType = $log->asset_type ?? null;
                             $displayQuality   = null;
-                            if (empty($displayAssetName) && empty($log->asset_id) && $isCrossOrgLog) {
-                                $displayAssetName = $crossOrgAssetName;
-                                $displayAssetType = $crossOrgAssetType;
-                                $displayQuality   = $crossOrgAssetQuality;
+                            $logItemData = is_array($log->item_data ?? null) ? $log->item_data : null;
+                            if (empty($displayAssetName) && empty($log->asset_id)) {
+                                if ($logItemData !== null && !empty($logItemData['name'])) {
+                                    $displayAssetName = (string)$logItemData['name'];
+                                    $displayAssetType = $displayAssetType ?? ($logItemData['asset_type'] ?? null);
+                                    $displayQuality   = isset($logItemData['quality']) ? (int)$logItemData['quality'] : null;
+                                } elseif ($isCrossOrgLog) {
+                                    $displayAssetName = $crossOrgAssetName;
+                                    $displayAssetType = $crossOrgAssetType;
+                                    $displayQuality   = $crossOrgAssetQuality;
+                                }
                             }
                             ?>
                             <?php if (!empty($displayAssetName) && $assetHistoryUrl): ?>
@@ -938,15 +956,20 @@ $statusColors = [
                                 // regardless — the portal order status (fetched by
                                 // OperationController::show) is the source of truth for which
                                 // action to show.
+                                // Rendered ONCE (first PENDING BUY row) — the confirmation is
+                                // operation-level: ALL items are confirmed with the single
+                                // chosen location.
                                 // ─────────────────────────────────────────────────────────
                                 elseif ($logRequestType === AssetRequestType::CROSS_ORG_PURCHASE->value
                                     && $logActionVal === AssetAction::BUY->value
                                     && $logStatus === AssetStatus::PENDING->value
                                     && $canManageAsset
                                     && ($portalOrder ?? null) !== null
-                                    && in_array(trim((string)($portalOrder['status'] ?? '')), ['approved', 'auec_confirmed'], true)):
+                                    && in_array(trim((string)($portalOrder['status'] ?? '')), ['approved', 'auec_confirmed'], true)
+                                    && !$crossOrgReceiptFormRendered):
+                                    $crossOrgReceiptFormRendered = true;
                             ?>
-                                    <form method="post" action="/operation/manage" class="d-inline-flex gap-2 align-items-center flex-wrap" id="crossorg-receipt-form-<?= (int)$operation->id ?>">
+                                    <form method="post" action="/operation/manage" class="d-inline-flex gap-2 align-items-center flex-wrap" id="crossorg-receipt-form-<?= (int)$log->id ?>">
                                         <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                                         <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
                                         <input type="hidden" name="action" value="cross_org_confirm_receipt">
@@ -954,11 +977,11 @@ $statusColors = [
                                         <input type="hidden" name="current_url" value="<?= htmlspecialchars($currentUri) ?>">
 
                                         <div class="position-relative autocomplete-wrap" style="min-width: 180px;">
-                                            <input type="text" class="form-control form-control-sm autocomplete-input loc-autocomplete-input" id="loc_search_cr_<?= (int)$operation->id ?>"
+                                            <input type="text" class="form-control form-control-sm autocomplete-input loc-autocomplete-input" id="loc_search_cr_<?= (int)$log->id ?>"
                                                    placeholder="<?= trans('assets.search_location') ?>" autocomplete="off"
-                                                   data-dropdown="#loc_dropdown_cr_<?= (int)$operation->id ?>" data-hidden="#loc_hidden_cr_<?= (int)$operation->id ?>">
-                                            <input type="hidden" name="location" id="loc_hidden_cr_<?= (int)$operation->id ?>" value="">
-                                            <div class="dropdown-menu autocomplete-dropdown" id="loc_dropdown_cr_<?= (int)$operation->id ?>"
+                                                   data-dropdown="#loc_dropdown_cr_<?= (int)$log->id ?>" data-hidden="#loc_hidden_cr_<?= (int)$log->id ?>">
+                                            <input type="hidden" name="location" id="loc_hidden_cr_<?= (int)$log->id ?>" value="">
+                                            <div class="dropdown-menu autocomplete-dropdown" id="loc_dropdown_cr_<?= (int)$log->id ?>"
                                                  style="max-height: 250px; overflow-y: auto;">
                                                 <?php foreach ($assetLocations as $loc): ?>
                                                     <?php $locLabel = \App\Service\ScwService::formatLocationLabel($loc['name'], $loc['parent_name'] ?? ''); ?>
@@ -974,6 +997,20 @@ $statusColors = [
                                             <span class="spinner-grow spinner-grow-sm me-1 d-none" aria-hidden="true"></span>
                                             <i class="bi bi-check2-all me-1"></i><?= trans('operations.cross_org_confirm_receipt') ?>
                                         </button>
+                                        <?php
+                                        // Multi-item hint: the button confirms ALL pending items
+                                        $pendingBuyCount = 0;
+                                        foreach ($assetLogs as $cntLog) {
+                                            if ((string)($cntLog->request_type ?? '') === AssetRequestType::CROSS_ORG_PURCHASE->value
+                                                && (string)($cntLog->action?->value ?? ($cntLog->action ?? '')) === AssetAction::BUY->value
+                                                && (string)($cntLog->status ?? '') === AssetStatus::PENDING->value) {
+                                                $pendingBuyCount++;
+                                            }
+                                        }
+                                        if ($pendingBuyCount > 1):
+                                        ?>
+                                            <span class="badge bg-primary"><?= $pendingBuyCount ?> <?= trans('assets.trading.items_short') ?></span>
+                                        <?php endif; ?>
                                     </form>
                             <?php
                                 // No else/endif — falls through to the final else below if conditions not met.
@@ -1003,6 +1040,20 @@ $statusColors = [
                                     endif;
                                     ?>
                                 </span>
+                            <?php
+                                // No else/endif — falls through to the final else below if conditions not met.
+
+                                // ─────────────────────────────────────────────────────────
+                                // CROSS_ORG_PURCHASE — DRAFT cart BUY row → informational text
+                                // (cart not yet submitted to the portal — managed from the
+                                // cart table in detail.php, not from this row)
+                                // ─────────────────────────────────────────────────────────
+                                elseif ($logRequestType === AssetRequestType::CROSS_ORG_PURCHASE->value
+                                    && $logActionVal === AssetAction::BUY->value
+                                    && $logStatus === AssetStatus::PENDING->value
+                                    && ($isDraftCart ?? false)):
+                            ?>
+                                <span class="text-muted small"><?= trans('assets.trading.cart_draft_row') ?></span>
                             <?php
                                 // No else/endif — falls through to the final else below if conditions not met.
 

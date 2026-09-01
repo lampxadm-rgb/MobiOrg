@@ -189,6 +189,23 @@ try {
     }
 
     echo "[" . date('Y-m-d H:i:s') . "] Seller-side sync: {$saleReceiptProcessed} asset deduction(s), {$saleCompleted} sale operation(s) auto-completed.\n";
+
+    // -----------------------------------------------------------------
+    // Abandoned DRAFT cart cleanup (30 days):
+    // CROSS_ORG_PURCHASE operations in DRAFT status (never submitted to the
+    // portal) older than 30 days are deleted — items + operation — and the
+    // buyer gets a notification. Prevents orphan draft carts accumulating
+    // forever.
+    // -----------------------------------------------------------------
+    try {
+        $expiredCarts = $assetService->cleanupDraftCarts(30);
+        if ($expiredCarts > 0) {
+            echo "[" . date('Y-m-d H:i:s') . "] Cleaned up {$expiredCarts} abandoned draft cart(s) (30+ days old).\n";
+        }
+    } catch (\Exception $e) {
+        echo "[" . date('Y-m-d H:i:s') . "] ERROR: draft cart cleanup failed: " . $e->getMessage() . "\n";
+    }
+
     echo "[" . date('Y-m-d H:i:s') . "] Trade orders sync complete.\n";
 } catch (\Throwable $e) {
     echo "[" . date('Y-m-d H:i:s') . "] FATAL: " . $e->getMessage() . "\n";

@@ -108,11 +108,14 @@ class TradeCollabService
     // -------------------------------------------------------------------------
 
     /**
-     * Create a trade order (purchase request).
+     * Create a trade order (purchase request) — multi-item (cart) model.
      *
-     * @param array $data listing_id, quantity, auec_unit_price, pay_with_credits,
-     *                    pay_with_auec, notes, buyer_sc_handle (string|null),
-     *                    buyer_local_op_id (string)
+     * @param array $data items: [{listing_id, quantity, unit_price?}] (all
+     *                    items from the SAME seller org — one cart per org),
+     *                    pay_with_credits, pay_with_auec, notes,
+     *                    buyer_sc_handle (string|null), buyer_local_op_id (string).
+     *                    Legacy single-item callers may pass flat
+     *                    listing_id + quantity instead of items.
      * @return array|null {order_id} or error body on 4xx, null on failure
      */
     public function createOrder(array $data): ?array
@@ -165,9 +168,11 @@ class TradeCollabService
      * @param string      $status   New status
      * @param string|null $localOpId Optional local operation id
      * @param string|null $scHandle  Optional seller SC handle (on approve)
+     * @param array|null  $items     Optional per-item confirmed quantities (on approve):
+     *                               [{id: portal item id, confirmed_quantity: float}]
      * @return array|null {success: true} or error body on 4xx
      */
-    public function updateOrderStatus(int $orderId, string $status, ?string $localOpId = null, ?string $scHandle = null): ?array
+    public function updateOrderStatus(int $orderId, string $status, ?string $localOpId = null, ?string $scHandle = null, ?array $items = null): ?array
     {
         $orgId = $this->orgId();
         if ($orgId === null) {
@@ -182,6 +187,9 @@ class TradeCollabService
         }
         if ($scHandle !== null) {
             $body['sc_handle'] = $scHandle;
+        }
+        if ($items !== null) {
+            $body['items'] = $items;
         }
         return $this->post('/collab/trade/orders/' . $orderId . '/status', $body);
     }

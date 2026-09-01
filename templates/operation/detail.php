@@ -44,7 +44,12 @@ $crossOrgAssetType    = $crossOrgAssetType ?? null;
 $isCrossOrgPurchase = ($operation->type ?? '') === \App\Enum\OperationType::CROSS_ORG_PURCHASE->value;
 $isCrossOrgSale = ($operation->type ?? '') === \App\Enum\OperationType::CROSS_ORG_SALE->value;
 $crossOrgOrderStatus = $portalOrder ? trim((string)($portalOrder['status'] ?? '')) : '';
-$canCrossOrgCancel = $isCrossOrgPurchase && $isPendingOp && $canManageAsset
+// DRAFT cart (buyer, not yet submitted to the portal): the detail page shows
+// the editable cart table + submit button instead of the workflow buttons.
+$isDraftCart = $isDraftCart ?? false;
+$cartItems = $cartItems ?? [];
+$isDraftCartOwner = $isDraftCart && ((int)($operation->created_by ?? 0) === (int)($_SESSION['user_id'] ?? 0));
+$canCrossOrgCancel = $isCrossOrgPurchase && $isPendingOp && $canManageAsset && !$isDraftCart
     && $portalOrder !== null && in_array($crossOrgOrderStatus, ['pending', 'approved'], true);
 $canCrossOrgCancelSale = $isCrossOrgSale && $isPendingOp && $canManageAsset
     && $portalOrder !== null && in_array($crossOrgOrderStatus, ['pending', 'approved'], true);
@@ -210,7 +215,119 @@ if ($isEventOp && $hasCompletedTransactions) {
         </button>
     </div>
     <?php endif; ?>
-    
+
+    <?php if ($isDraftCart): ?>
+    <div class="mb-4">
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span><i class="bi bi-cart3 me-1"></i><?= trans('assets.trading.cart_title') ?>
+                    <span class="badge bg-secondary ms-1"><?= trans('operations.status.draft') ?></span>
+                </span>
+                <?php if (!empty($cartItems)): ?>
+                    <span class="text-muted small">
+                        <?php
+                        $cartSellerOrg = $cartItems[0]['item_data']['seller_org_name'] ?? '';
+                        if ($cartSellerOrg !== '') {
+                            echo '<span class="badge bg-success me-1">' . htmlspecialchars($cartSellerOrg) . '</span>';
+                        }
+                        $cartTotal = 0;
+                        foreach ($cartItems as $ci) {
+                            $cartTotal += (int)round((int)($ci['item_data']['unit_price'] ?? 0) * (float)$ci['quantity']);
+                        }
+                        echo number_format($cartTotal, 0, ',', '.') . ' aUEC';
+                        ?>
+                    </span>
+                <?php endif; ?>
+            </div>
+            <div class="card-body p-0">
+                <?php if (empty($cartItems)): ?>
+                    <div class="p-3 text-muted"><?= trans('assets.trading.cart_empty') ?></div>
+                <?php else: ?>
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0">
+                            <thead>
+                                <tr>
+                                    <th><?= trans('assets.name') ?></th>
+                                    <th><?= trans('assets.qty') ?></th>
+                                    <th><?= trans('assets.trading.unit_price') ?></th>
+                                    <th class="text-end"><?= trans('assets.trading.subtotal') ?></th>
+                                    <?php if ($isDraftCartOwner): ?>
+                                        <th class="text-end"><?= trans('common.actions') ?></th>
+                                    <?php endif; ?>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <?php foreach ($cartItems as $ci): ?>
+                                    <?php
+                                    $ciData = $ci['item_data'];
+                                    $ciQty = (float)$ci['quantity'];
+                                    $ciUnit = (int)($ciData['unit_price'] ?? 0);
+                                    $ciSub = (int)round($ciUnit * $ciQty);
+                                    $ciIsItem = strtolower($ciData['asset_type'] ?? 'item') === 'item';
+                                    $ciStep = $ciIsItem ? '1' : '0.001';
+                                    $ciMin = $ciIsItem ? '1' : '0.001';
+                                    ?>
+                                    <tr>
+                                        <td>
+                                            <?= htmlspecialchars($ciData['name'] ?? '?') ?>
+                                            <span class="badge bg-secondary ms-1"><?= strtoupper($ciData['asset_type'] ?? 'ITEM') ?></span>
+                                        </td>
+                                        <td>
+                                            <?php if ($isDraftCartOwner): ?>
+                                                <form method="post" action="/operation/manage" class="d-flex align-items-center gap-1"
+                                                      id="cartQtyForm-<?= (int)$ci['id'] ?>">
+                                                    <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                                    <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                                    <input type="hidden" name="action" value="cross_org_cart_update_qty">
+                                                    <input type="hidden" name="log_id" value="<?= (int)$ci['id'] ?>">
+                                                    <input type="number" class="form-control form-control-sm" style="width: 100px;"
+                                                           name="quantity" min="<?= $ciMin ?>" step="<?= $ciStep ?>"
+                                                           value="<?= htmlspecialchars((string)$ciQty) ?>" required>
+                                                    <button type="submit" class="btn btn-sm btn-outline-primary" title="<?= trans('general.save') ?>">
+                                                        <i class="bi bi-check2"></i>
+                                                    </button>
+                                                </form>
+                                            <?php else: ?>
+                                                <?= htmlspecialchars((string)$ciQty) ?>
+                                            <?php endif; ?>
+                                        </td>
+                                        <td><?= number_format($ciUnit, 0, ',', '.') ?> aUEC</td>
+                                        <td class="text-end"><strong><?= number_format($ciSub, 0, ',', '.') ?></strong> aUEC</td>
+                                        <?php if ($isDraftCartOwner): ?>
+                                            <td class="text-end">
+                                                <form method="post" action="/operation/manage"
+                                                      onsubmit="return confirm('<?= htmlspecialchars(trans('assets.trading.cart_remove_confirm')) ?>')">
+                                                    <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+                                                    <input type="hidden" name="operation_id" value="<?= (int)$operation->id ?>">
+                                                    <input type="hidden" name="action" value="cross_org_cart_remove">
+                                                    <input type="hidden" name="log_id" value="<?= (int)$ci['id'] ?>">
+                                                    <button type="submit" class="btn btn-sm btn-outline-danger">
+                                                        <i class="bi bi-trash"></i>
+                                                    </button>
+                                                </form>
+                                            </td>
+                                        <?php endif; ?>
+                                    </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                <?php endif; ?>
+            </div>
+            <?php if ($isDraftCartOwner && !empty($cartItems)): ?>
+                <div class="card-footer d-flex justify-content-end">
+                    <button class="btn btn-success"
+                            hx-get="/assets/trading/cart-review?operation_id=<?= (int)$operation->id ?>"
+                            hx-target="#trade-modal-container"
+                            hx-swap="innerHTML">
+                        <i class="bi bi-send me-1"></i><?= trans('assets.trading.send_order') ?>
+                    </button>
+                </div>
+            <?php endif; ?>
+        </div>
+    </div>
+    <?php endif; ?>
+
     <?php if ($hasTransactions): ?>
         <?php include __DIR__ . '/_transactions.php'; ?>
     <?php endif; ?>
@@ -227,3 +344,6 @@ if ($isEventOp && $hasCompletedTransactions) {
         <?php include __DIR__ . '/_modals.php'; ?>
     <?php endif; ?>
 </div>
+
+<!-- Modal container for HTMX-loaded cart review modal (DRAFT carts) -->
+<div id="trade-modal-container"></div>

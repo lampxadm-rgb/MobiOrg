@@ -87,10 +87,17 @@ class OperationController extends Controller
         // order data so the detail page can show Cancel / Confirm Receipt
         // actions (buyer) and the asset snapshot (name + quality) for asset
         // logs whose asset_id is NULL (the asset lives in another org's DB).
+        // DRAFT carts (not yet submitted) have no portal order — the detail
+        // page renders the cart UI instead (remove items / edit qty / submit).
         $portalOrder = null;
+        $isDraftCart = false;
+        $cartItems = [];
         $isCrossOrgOp = $operation->type === \App\Enum\OperationType::CROSS_ORG_PURCHASE->value
             || $operation->type === \App\Enum\OperationType::CROSS_ORG_SALE->value;
-        if ($isCrossOrgOp && (int)($operation->portal_order_id ?? 0) > 0) {
+        $isDraftCart = $isCrossOrgOp
+            && $operation->type === \App\Enum\OperationType::CROSS_ORG_PURCHASE->value
+            && $operation->status === \App\Enum\OperationStatus::DRAFT->value;
+        if ($isCrossOrgOp && !$isDraftCart && (int)($operation->portal_order_id ?? 0) > 0) {
             try {
                 $tradeService = new \App\Service\TradeCollabService();
                 $portalOrder = $tradeService->getOrder((int)$operation->portal_order_id);
@@ -102,6 +109,8 @@ class OperationController extends Controller
 
         // Extract the cross-org asset snapshot (name + quality) so the asset
         // logs partial can display them for logs with no local asset_id.
+        // For DRAFT carts the per-log item_data carries the name (handled in
+        // the asset_logs partial) — the order-level snapshot stays null.
         $crossOrgAssetName    = null;
         $crossOrgAssetQuality = null;
         $crossOrgAssetType    = null;
@@ -112,6 +121,13 @@ class OperationController extends Controller
                 $crossOrgAssetQuality = isset($snapshot['quality']) ? (int)$snapshot['quality'] : null;
                 $crossOrgAssetType    = (string)($snapshot['asset_type'] ?? '') ?: null;
             }
+        }
+
+        // DRAFT cart: load the cart items (BUY logs with item_data) for the
+        // cart UI (editable qty table + submit button).
+        if ($isDraftCart) {
+            $assetServiceDraft = new \App\Service\AssetService();
+            $cartItems = $assetServiceDraft->getCartItems($operation->id);
         }
 
         // Seller-side asset deduction + operation completion:
@@ -208,6 +224,8 @@ class OperationController extends Controller
             'crossOrgAssetName'     => $crossOrgAssetName,
             'crossOrgAssetQuality'  => $crossOrgAssetQuality,
             'crossOrgAssetType'     => $crossOrgAssetType,
+            'isDraftCart'           => $isDraftCart,
+            'cartItems'             => $cartItems,
         ]);
     }
 
@@ -784,6 +802,93 @@ class OperationController extends Controller
                 return $this->redirect($currentUrl);
             }
 
+            // --- Cross-Org Trading cart actions (buyer side, DRAFT carts) ---
+            // These act on CROSS_ORG_PURCHASE operations in DRAFT status
+            // (before the order is submitted to the portal). Ownership is
+            // enforced strictly: only the operation creator (cart owner).
+            if ($action === 'cross_org_cart_remove'
+                || $action === 'cross_org_cart_update_qty'
+                || $action === 'cross_org_submit') {
+                $operation = $context['detail']['operation'];
+                if ($operation->type !== \App\Enum\OperationType::CROSS_ORG_PURCHASE->value) {
+                    throw new \RuntimeException(trans('operations.errors.cross_org_not_purchase'));
+                }
+                if ($operation->status !== \App\Enum\OperationStatus::DRAFT->value) {
+                    throw new \RuntimeException(trans('assets.errors.cross_org_not_draft'));
+                }
+                if ((int)$operation->created_by !== $adminId) {
+                    throw new \RuntimeException(trans('assets.errors.cross_org_not_authorized'));
+                }
+
+                $crossOrgAssetService = new \App\Service\AssetService();
+
+                if ($action === 'cross_org_cart_remove') {
+                    $logId = (int)($_POST['log_id'] ?? 0);
+                    if ($logId <= 0) {
+                        throw new \RuntimeException(trans('assets.errors.cross_org_item_not_found'));
+                    }
+                    $crossOrgAssetService->removeCartItem($logId, $adminId);
+                    $this->logger->info('ASSET', 'Cross-org cart item removed', [
+                        'operation_id' => $operationId,
+                        'log_id'       => $logId,
+                    ], $adminId ?: null);
+                    $this->addFlash('success', trans('assets.trading.cart_item_removed'));
+                    // The cart may have been deleted (empty) — redirect to list
+                    $checkStmt = \App\Core\Database::getInstance()->getConnection()
+                        ->prepare('SELECT status FROM operations WHERE id = :id');
+                    $checkStmt->execute([':id' => $operationId]);
+                    $stillExists = $checkStmt->fetchColumn();
+                    if ($stillExists === false) {
+                        return $this->redirect('/assets/trading');
+                    }
+                    return $this->redirect($currentUrl);
+                }
+
+                if ($action === 'cross_org_cart_update_qty') {
+                    $logId = (int)($_POST['log_id'] ?? 0);
+                    $quantity = (float)($_POST['quantity'] ?? 0);
+                    if ($logId <= 0) {
+                        throw new \RuntimeException(trans('assets.errors.cross_org_item_not_found'));
+                    }
+                    $crossOrgAssetService->updateCartItemQty($logId, $adminId, $quantity);
+                    $this->logger->info('ASSET', 'Cross-org cart item quantity updated', [
+                        'operation_id' => $operationId,
+                        'log_id'       => $logId,
+                        'quantity'     => $quantity,
+                    ], $adminId ?: null);
+                    $this->addFlash('success', trans('assets.trading.cart_item_updated'));
+                    return $this->redirect($currentUrl);
+                }
+
+                // cross_org_submit — send the cart to the seller org
+                if ($action === 'cross_org_submit') {
+                    $payWithAuec = isset($_POST['pay_auec']);
+                    $payWithCredits = isset($_POST['pay_credits']);
+                    $notes = trim((string)($_POST['notes'] ?? ''));
+
+                    // Resolve buyer SC handle: organization_members.handle first,
+                    // fallback to users.sc_handle
+                    $scMembersSync = new \App\Service\ScMembersSyncService();
+                    $buyerScHandle = $scMembersSync->resolveHandle($adminId);
+
+                    $crossOrgAssetService->submitCart(
+                        $operationId,
+                        $adminId,
+                        $payWithCredits,
+                        $payWithAuec,
+                        $notes !== '' ? $notes : null,
+                        $buyerScHandle
+                    );
+
+                    $this->logger->info('ASSET', 'Cross-org cart submitted', [
+                        'operation_id' => $operationId,
+                    ], $adminId ?: null);
+
+                    $this->addFlash('success', trans('assets.trading.order_created'));
+                    return $this->redirect($currentUrl);
+                }
+            }
+
             // --- Cross-Org Trading actions (buyer side) ---
             if ($action === 'cross_org_cancel') {
                 if (!$permissions['can_manage_asset']) {
@@ -854,8 +959,10 @@ class OperationController extends Controller
                 }
 
                 $assetSnapshot = $order['asset_snapshot'] ?? [];
+                $portalItems = $order['items'] ?? [];
 
-                // Parse optional location (composite "{type}-{id}")
+                // Parse optional location (composite "{type}-{id}") — applied
+                // to ALL items (single confirmation, single location)
                 $locationInput = trim((string)($_POST['location'] ?? ''));
                 $locationType = null;
                 $locationId = null;
@@ -867,11 +974,12 @@ class OperationController extends Controller
                     }
                 }
 
-                // Confirm receipt — creates local asset + updates logs.
-                // The PENDING ASSET_PURCHASE transaction stays PENDING and the
-                // operation stays PENDING — the aUEC transaction is confirmed
-                // later when the portal order reaches 'completed' (both
-                // confirmations done) via confirmCrossOrgPurchaseCompletion().
+                // Confirm receipt — creates a local asset per item + updates
+                // each BUY log. The PENDING ASSET_PURCHASE transaction stays
+                // PENDING and the operation stays PENDING — the aUEC
+                // transaction is confirmed later when the portal order
+                // reaches 'completed' (both confirmations done) via
+                // confirmCrossOrgPurchaseCompletion().
                 $crossOrgAssetService = new \App\Service\AssetService();
                 $orderNotes = trim((string)($order['notes'] ?? ''));
                 $crossOrgAssetService->confirmCrossOrgReceipt(
@@ -881,7 +989,8 @@ class OperationController extends Controller
                     $locationType,
                     $locationId,
                     (float)($order['quantity'] ?? null),
-                    $orderNotes !== '' ? $orderNotes : null
+                    $orderNotes !== '' ? $orderNotes : null,
+                    count($portalItems) > 0 ? $portalItems : null
                 );
 
                 // Notify the portal that the buyer has confirmed receipt.

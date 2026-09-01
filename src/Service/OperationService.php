@@ -848,6 +848,7 @@ class OperationService
                     OR ($managerCondition)
                 )
                 AND o.type IN ('" . $bankTypes . "')
+                AND o.status != '" . OperationStatus::DRAFT->value . "'
                 AND NOT ($excludeCondition)
                 ORDER BY o.created_at DESC, o.id DESC";
     }

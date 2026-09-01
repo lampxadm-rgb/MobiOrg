@@ -12,6 +12,9 @@ class Operation
     public ?string $description;
     public ?int $source_operation_id = null;
     public ?int $portal_order_id = null;
+    // Seller org id (portal registry) for CROSS_ORG_PURCHASE draft carts and
+    // orders — one cart per (buyer, seller org). NULL for other op types.
+    public ?int $portal_seller_org_id = null;
     public string $created_at;
     public string $updated_at;
 

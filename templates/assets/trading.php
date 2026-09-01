@@ -2,7 +2,8 @@
 /**
  * @var App\Model\User|null $user
  * @var array $listings       Portal trade listings [{listing_id, org, asset_ref, asset_snapshot, updated_at}]
- * @var array $outgoingOrders Portal outgoing orders [{id, listing_id, buyer_org, seller_org, asset_snapshot, quantity, auec_unit_price, pay_with_credits, pay_with_auec, notes, status, buyer_sc_handle, seller_sc_handle, buyer_local_op_id, buyer_op_status, ...}]
+ * @var array $outgoingOrders Portal outgoing orders [{id, buyer_org, seller_org, items[], asset_snapshot, quantity, auec_unit_price, status, buyer_local_op_id, buyer_op_status, ...}]
+ * @var array $draftCarts     Buyer's DRAFT carts [{operation_id, seller_org_id, seller_org_name, item_count, total_auec, updated_at}]
  * @var bool $isMerchant      Whether the current user can purchase (MERCHANT role)
  */
 use App\Enum\SystemRole;
@@ -23,6 +24,7 @@ $portalStatusBadgeMap = [
 
 // Local operation status badge map (the buyer's CROSS_ORG_PURCHASE operation)
 $opStatusBadgeMap = [
+    'DRAFT'     => 'bg-secondary',
     'PENDING'   => 'bg-warning text-dark',
     'COMPLETED' => 'bg-success',
     'CANCELLED' => 'bg-secondary',
@@ -67,12 +69,12 @@ $opStatusBadgeMap = [
                             <tr>
                                 <th><?= trans('assets.trading.org') ?></th>
                                 <th><?= trans('assets.name') ?></th>
-                                <th><?= trans('assets.type') ?></th>
+                                <th><?= trans('common.type') ?></th>
                                 <th><?= trans('assets.qty') ?></th>
                                 <th><?= trans('assets.quality') ?></th>
                                 <th><?= trans('assets.trading.price_auec') ?></th>
                                 <th><?= trans('assets.location') ?></th>
-                                <th class="text-end"><?= trans('general.actions') ?></th>
+                                <th class="text-end"><?= trans('common.actions') ?></th>
                             </tr>
                         </thead>
                         <tbody>
@@ -94,10 +96,10 @@ $opStatusBadgeMap = [
                                     <td class="text-end">
                                         <?php if ($isMerchant): ?>
                                             <button class="btn btn-sm btn-success"
-                                                    hx-get="/assets/trading/purchase?listing_id=<?= (int)$listing['listing_id'] ?>"
+                                                    hx-get="/assets/trading/cart-add?listing_id=<?= (int)$listing['listing_id'] ?>"
                                                     hx-target="#trade-modal-container"
                                                     hx-swap="innerHTML">
-                                                <i class="bi bi-cart-plus"></i> <?= trans('assets.trading.request_purchase') ?>
+                                                <i class="bi bi-cart-plus"></i> <?= trans('assets.trading.add_to_cart') ?>
                                             </button>
                                         <?php else: ?>
                                             <span class="text-muted small"><?= trans('assets.trading.merchant_only') ?></span>
@@ -113,6 +115,44 @@ $opStatusBadgeMap = [
 
         <!-- Outgoing Orders Tab -->
         <div class="tab-pane fade" id="outgoing" role="tabpanel">
+            <?php if (!empty($draftCarts)): ?>
+                <div class="card mb-3">
+                    <div class="card-header">
+                        <i class="bi bi-cart3 me-1"></i><?= trans('assets.trading.draft_carts_title') ?>
+                        <span class="badge bg-warning text-dark ms-1"><?= count($draftCarts) ?></span>
+                    </div>
+                    <div class="card-body p-0">
+                        <div class="table-responsive">
+                            <table class="table table-hover align-middle mb-0">
+                                <thead>
+                                    <tr>
+                                        <th><?= trans('assets.trading.seller_org') ?></th>
+                                        <th><?= trans('assets.trading.items_count') ?></th>
+                                        <th><?= trans('assets.trading.total') ?></th>
+                                        <th><?= trans('common.actions') ?></th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <?php foreach ($draftCarts as $cart): ?>
+                                        <tr>
+                                            <td><span class="badge bg-success"><?= htmlspecialchars($cart['seller_org_name'] ?? '?') ?></span></td>
+                                            <td><span class="badge bg-primary"><?= (int)$cart['item_count'] ?></span></td>
+                                            <td><strong><?= number_format((int)$cart['total_auec'], 0, ',', '.') ?></strong> aUEC</td>
+                                            <td class="text-end">
+                                                <a href="/assets/merchant/operation?id=<?= (int)$cart['operation_id'] ?>"
+                                                   class="btn btn-sm btn-warning">
+                                                    <i class="bi bi-pencil-square me-1"></i><?= trans('assets.trading.review_cart') ?>
+                                                </a>
+                                            </td>
+                                        </tr>
+                                    <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            <?php endif; ?>
+
             <?php if (empty($outgoingOrders)): ?>
                 <div class="alert alert-info">
                     <i class="bi bi-info-circle me-1"></i><?= trans('assets.trading.no_outgoing_orders') ?>
@@ -129,13 +169,33 @@ $opStatusBadgeMap = [
                                 <th><?= trans('assets.trading.sc_handle_seller') ?></th>
                                 <th><?= trans('assets.trading.op_status') ?></th>
                                 <th><?= trans('assets.trading.portal_status') ?></th>
-                                <th class="text-end"><?= trans('general.actions') ?></th>
+                                <th class="text-end"><?= trans('common.actions') ?></th>
                             </tr>
                         </thead>
                         <tbody>
                             <?php foreach ($outgoingOrders as $order): ?>
                                 <?php
+                                $orderItems = $order['items'] ?? [];
+                                $isMultiItem = count($orderItems) > 1;
                                 $snap = $order['asset_snapshot'] ?? [];
+                                // Display name: single item → asset name; multi item → "N items" + first name
+                                $displayName = htmlspecialchars($snap['name'] ?? trans('assets.unknown'));
+                                if ($isMultiItem) {
+                                    $displayName = '<span class="badge bg-primary me-1">' . count($orderItems) . '</span>' . $displayName;
+                                }
+                                // Display qty: single item → ordered qty; multi item → sum of item quantities
+                                $displayQty = $order['quantity'] ?? 0;
+                                if ($isMultiItem) {
+                                    $qtySum = 0;
+                                    $priceSum = 0;
+                                    foreach ($orderItems as $oi) {
+                                        $qtySum += (float)($oi['quantity'] ?? 0);
+                                        $priceSum += (int)round((int)($oi['unit_price'] ?? 0) * (float)($oi['quantity'] ?? 0));
+                                    }
+                                    $displayQty = $qtySum;
+                                } else {
+                                    $priceSum = (int)($order['auec_unit_price'] ?? 0) * (float)($order['quantity'] ?? 0);
+                                }
                                 $portalStatus = $order['status'] ?? 'pending';
                                 $portalBadge = $portalStatusBadgeMap[$portalStatus] ?? 'bg-secondary';
                                 $buyerOpId = (int)($order['buyer_local_op_id'] ?? 0);
@@ -144,9 +204,9 @@ $opStatusBadgeMap = [
                                 ?>
                                 <tr>
                                     <td><span class="badge bg-success"><?= htmlspecialchars($order['seller_org']['name'] ?? '?') ?></span></td>
-                                    <td><?= htmlspecialchars($snap['name'] ?? trans('assets.unknown')) ?></td>
-                                    <td><?= htmlspecialchars($order['quantity'] ?? 0) ?></td>
-                                    <td><?= number_format((int)($order['auec_unit_price'] ?? 0) * (float)($order['quantity'] ?? 0), 0, ',', '.') ?> aUEC</td>
+                                    <td><?= $displayName ?></td>
+                                    <td><?= htmlspecialchars($displayQty) ?></td>
+                                    <td><?= number_format((int)$priceSum, 0, ',', '.') ?> aUEC</td>
                                     <td>
                                         <?php if (!empty($order['seller_sc_handle'])): ?>
                                             <i class="bi bi-person-badge me-1"></i><?= htmlspecialchars($order['seller_sc_handle']) ?>

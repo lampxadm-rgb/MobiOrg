@@ -1320,22 +1320,29 @@ class AssetController extends Controller
             $this->addFlash('success', trans('assets.trading.auto_confirmed_orders', ['count' => $autoCompleted]));
         }
 
+        // The buyer's DRAFT carts (one per seller org) — shown in the
+        // "Draft carts" section of the outgoing tab so the user can review
+        // and submit them.
+        $draftCarts = $isMerchant ? $this->assetService->getDraftCarts($user->id) : [];
+
         $this->render('assets/trading', [
             'user'           => $user,
             'listings'       => $listings,
             'outgoingOrders' => $outgoingOrders,
             'isMerchant'     => $isMerchant,
+            'draftCarts'     => $draftCarts,
         ]);
     }
 
     /**
-     * Purchase modal for a cross-org listing.
-     * GET: renders the purchase modal partial.
-     * POST: creates the cross-org purchase order.
+     * Add-to-cart modal for a cross-org listing.
+     * GET: renders the add-to-cart modal partial (quantity only).
+     * POST: adds the item to the buyer's DRAFT cart for the seller org
+     *       (creating the cart if needed — one cart per seller org).
      *
-     * GET/POST /assets/trading/purchase
+     * GET/POST /assets/trading/cart-add
      */
-    public function tradePurchase(): void
+    public function cartAdd(): void
     {
         $this->requireAuth();
         if (!user_can(SystemRole::MERCHANT)) {
@@ -1361,50 +1368,188 @@ class AssetController extends Controller
 
         $user = clone $this->authService->getCurrentUser();
 
-        // Resolve buyer SC handle: organization_members.handle first, fallback to users.sc_handle
-        $scMembersSync = new \App\Service\ScMembersSyncService();
-        $buyerScHandle = $scMembersSync->resolveHandle($user->id);
-
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
             // GET: render modal
-            $this->renderPartial('assets/_trade_purchase_modal', [
-                'listing'       => $listing,
-                'buyerScHandle' => $buyerScHandle,
+            $this->renderPartial('assets/_trade_cart_add_modal', [
+                'listing' => $listing,
             ]);
             return;
         }
 
-        // POST: create the order
+        // POST: add the item to the buyer's cart for this seller org
         $quantity = (float)($_POST['quantity'] ?? 0);
-        $payWithAuec = isset($_POST['pay_auec']);
-        $payWithCredits = isset($_POST['pay_credits']);
-        $notes = trim((string)($_POST['notes'] ?? ''));
-
-        $snapshot = $listing['asset_snapshot'] ?? [];
-        $auecUnitPrice = (int)($snapshot['auec_price'] ?? 0);
+        $sellerOrgId = (int)($listing['org']['id'] ?? 0);
 
         try {
-            // Cross-org purchases are MERCHANT-only (gated above). The buyer's
-            // role context is 'merchant' — not the first Discord role from the
-            // user's roles array (which is an array of role names, not a single
-            // role-context string).
-            $operationId = $this->assetService->purchaseCrossOrgAsset(
-                $listingId,
-                $user->id,
-                SystemRole::MERCHANT->value,
-                $quantity,
-                $auecUnitPrice,
-                $payWithCredits,
-                $payWithAuec,
-                $notes,
-                $buyerScHandle,
-                $snapshot['name'] ?? null
-            );
-            $this->addFlash('success', trans('assets.trading.order_created'));
+            $cartId = $this->assetService->getOrCreateDraftCart($user->id, $sellerOrgId);
+            $this->assetService->addCartItem($cartId, $user->id, SystemRole::MERCHANT->value, $listing, $quantity);
+            $this->addFlash('success', trans('assets.trading.item_added_to_cart'));
         } catch (\Exception $e) {
             $this->addFlash('danger', $e->getMessage());
         }
         $this->redirect('/assets/trading');
+    }
+
+    /**
+     * Cart review modal (HTMX): shows the cart items with LIVE prices fetched
+     * from the portal, the order total, payment checkbox and notes. Submitting
+     * the form posts to /operation/manage (action=cross_org_submit).
+     *
+     * GET /assets/trading/cart-review
+     */
+    public function cartReview(): void
+    {
+        $this->requireAuth();
+        if (!user_can(SystemRole::MERCHANT)) {
+            $this->addFlash('danger', trans('assets.errors.unauthorized'));
+            $this->redirect('/assets/trading');
+            return;
+        }
+
+        $operationId = (int)($_GET['operation_id'] ?? 0);
+        if ($operationId <= 0) {
+            $this->addFlash('danger', trans('assets.errors.operation_not_found'));
+            $this->redirect('/assets/trading');
+            return;
+        }
+
+        $user = clone $this->authService->getCurrentUser();
+        $items = $this->assetService->getCartItems($operationId);
+        if (count($items) === 0) {
+            $this->addFlash('danger', trans('assets.errors.cross_org_cart_empty'));
+            $this->redirect('/assets/trading');
+            return;
+        }
+
+        // Verify ownership (the cart's operation creator must be this user)
+        $pdo = \App\Core\Database::getInstance()->getConnection();
+        $stmt = $pdo->prepare('SELECT id, status, type, created_by FROM operations WHERE id = :id');
+        $stmt->execute([':id' => $operationId]);
+        $op = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if (!$op || (int)$op['created_by'] !== $user->id) {
+            $this->addFlash('danger', trans('assets.errors.cross_org_not_authorized'));
+            $this->redirect('/assets/trading');
+            return;
+        }
+        if ($op['status'] !== \App\Enum\OperationStatus::DRAFT->value) {
+            $this->addFlash('danger', trans('assets.errors.cross_org_not_draft'));
+            $this->redirect('/assets/trading');
+            return;
+        }
+
+        // Re-fetch LIVE listings for current prices/availability (best-effort
+        // per item — a missing listing is flagged in the partial so the user
+        // can remove that item before submitting)
+        $tradeService = new \App\Service\TradeCollabService();
+        $reviewItems = [];
+        $total = 0;
+        $staleItems = 0;
+        foreach ($items as $item) {
+            $itemData = $item['item_data'];
+            $listingId = (int)($itemData['listing_id'] ?? 0);
+            $listing = $listingId > 0 ? $tradeService->getListing($listingId) : null;
+            $live = ($listing !== null && !isset($listing['error'])) ? $listing : null;
+            $unitPrice = $live !== null
+                ? (int)($live['asset_snapshot']['auec_price'] ?? 0)
+                : (int)($itemData['unit_price'] ?? 0);
+            $availableQty = $live !== null
+                ? (float)($live['asset_snapshot']['quantity'] ?? 0)
+                : (float)($itemData['quantity'] ?? 0);
+            if ($live === null || (float)$item['quantity'] > $availableQty) {
+                $staleItems++;
+            }
+            $subtotal = (int)round($unitPrice * (float)$item['quantity']);
+            $total += $subtotal;
+
+            $reviewItems[] = [
+                'log_id'        => $item['id'],
+                'listing_id'    => $listingId,
+                'name'          => (string)($itemData['name'] ?? ''),
+                'asset_type'    => (string)($itemData['asset_type'] ?? 'ITEM'),
+                'quantity'      => (float)$item['quantity'],
+                'unit_price'    => $unitPrice,
+                'subtotal'      => $subtotal,
+                'available_qty' => $availableQty,
+                'live'          => $live !== null,
+                'qty_ok'        => $live === null ? false : ((float)$item['quantity'] <= $availableQty),
+            ];
+        }
+
+        // Resolve buyer SC handle (display only — resolved again at submit)
+        $scMembersSync = new \App\Service\ScMembersSyncService();
+        $buyerScHandle = $scMembersSync->resolveHandle($user->id);
+
+        $this->renderPartial('assets/_trade_cart_review', [
+            'operationId'   => $operationId,
+            'items'         => $reviewItems,
+            'total'         => $total,
+            'staleItems'    => $staleItems,
+            'buyerScHandle' => $buyerScHandle,
+            // Return URL for the submit POST: this partial is loaded via HTMX
+            // (REQUEST_URI = the cart-review endpoint, NOT the page the user is
+            // viewing) — per the ReturnPath convention, hardcode the parent
+            // operation detail URL instead of deriving it from REQUEST_URI.
+            'returnUrl'     => '/assets/merchant/operation?id=' . $operationId,
+        ]);
+    }
+
+    /**
+     * Seller approve modal (HTMX): multi-item order with per-item confirmed
+     * quantity inputs (max = min(ordered qty, local available stack)).
+     *
+     * GET /assets/trade-approve-modal
+     */
+    public function tradeApproveModal(): void
+    {
+        $this->requireAuth();
+        if (!user_can(SystemRole::MERCHANT)) {
+            return;
+        }
+
+        $portalOrderId = (int)($_GET['portal_order_id'] ?? 0);
+        if ($portalOrderId <= 0) {
+            return;
+        }
+
+        $tradeService = new \App\Service\TradeCollabService();
+        $order = $tradeService->getOrder($portalOrderId);
+        if ($order === null || isset($order['error'])) {
+            return;
+        }
+
+        $orgId = $tradeService->getOrgIdForHost();
+        if ($orgId === null || $order['seller_org']['id'] !== $orgId) {
+            return;
+        }
+        if ($order['status'] !== 'pending') {
+            return; // Only pending orders can be approved
+        }
+
+        // Resolve per-item local availability (for the qty input max)
+        $modalItems = [];
+        foreach (($order['items'] ?? []) as $item) {
+            $snapshot = $item['asset_snapshot'] ?? [];
+            $assetType = (string)($snapshot['asset_type'] ?? '');
+            $referenceId = (int)($snapshot['reference_id'] ?? 0);
+            $localAsset = null;
+            if ($assetType !== '' && $referenceId > 0) {
+                $localAsset = $this->assetService->findMerchantAssetByTypeAndRef($assetType, $referenceId);
+            }
+            $modalItems[] = [
+                'id'            => (int)$item['id'],
+                'name'          => (string)($snapshot['name'] ?? ''),
+                'asset_type'    => $assetType,
+                'ordered_qty'   => (float)($item['quantity'] ?? 0),
+                'unit_price'    => (int)($item['unit_price'] ?? 0),
+                'local_qty'     => $localAsset !== null ? (float)$localAsset->quantity : 0.0,
+                'local_asset'   => $localAsset !== null,
+            ];
+        }
+
+        $this->renderPartial('assets/_trade_approve_modal', [
+            'order'  => $order,
+            'items'  => $modalItems,
+        ]);
     }
 
     /**
@@ -1452,40 +1597,90 @@ class AssetController extends Controller
                     if (!user_can(SystemRole::MERCHANT)) {
                         throw new \Exception(trans('assets.errors.unauthorized'));
                     }
-                    $confirmedQty = (float)($_POST['confirmed_quantity'] ?? $order['quantity']);
-
-                    // Resolve local asset from the order's asset snapshot
-                    $snap = $order['asset_snapshot'] ?? [];
-                    $assetType = (string)($snap['asset_type'] ?? '');
-                    $referenceId = (int)($snap['reference_id'] ?? 0);
-                    $localAsset = null;
-                    if ($assetType !== '' && $referenceId > 0) {
-                        $localAsset = $this->assetService->findMerchantAssetByTypeAndRef($assetType, $referenceId);
-                    }
-                    if ($localAsset === null) {
-                        throw new \Exception(trans('assets.errors.not_found'));
-                    }
-                    $localAssetId = $localAsset->id;
 
                     // Resolve seller SC handle: organization_members.handle first, fallback to users.sc_handle
                     $scMembersSync = new \App\Service\ScMembersSyncService();
                     $sellerScHandle = $scMembersSync->resolveHandle($user->id);
 
-                    $auecUnitPrice = (int)($order['auec_unit_price'] ?? 0);
-                    $localOpId = $this->assetService->approveCrossOrgSale(
-                        $portalOrderId,
-                        $user->id,
-                        $localAssetId,
-                        $confirmedQty,
-                        $sellerScHandle,
-                        $auecUnitPrice
-                    );
-                    $tradeService->updateOrderStatus(
-                        $portalOrderId,
-                        'approved',
-                        (string)$localOpId,
-                        $sellerScHandle
-                    );
+                    // Multi-item (cart) order: per-item confirmed quantities from
+                    // the approve modal (item_id[] + confirmed_quantity[] arrays).
+                    // Falls back to the order-level single quantity for legacy orders.
+                    $orderItems = $order['items'] ?? [];
+                    $itemIds = $_POST['item_id'] ?? [];
+                    $confirmedQtys = $_POST['confirmed_quantity'] ?? [];
+                    if (count($orderItems) > 0) {
+                        $approveItems = [];
+                        $portalConfirmItems = [];
+                        foreach ($orderItems as $idx => $item) {
+                            $itemId = (int)($item['id'] ?? 0);
+                            $defaultQty = (float)($item['quantity'] ?? 0);
+                            // Match the submitted qty by item id (from modal form)
+                            $submittedQty = null;
+                            foreach ((array)$itemIds as $key => $submittedId) {
+                                if ((int)$submittedId === $itemId) {
+                                    $submittedQty = (float)($confirmedQtys[$key] ?? $defaultQty);
+                                    break;
+                                }
+                            }
+                            $confirmedQty = $submittedQty ?? $defaultQty;
+                            if ($confirmedQty <= 0) {
+                                throw new \Exception(trans('assets.errors.invalid_request_quantity'));
+                            }
+                            $approveItems[] = [
+                                'asset_snapshot'     => $item['asset_snapshot'] ?? [],
+                                'confirmed_quantity' => $confirmedQty,
+                                'unit_price'         => (int)($item['unit_price'] ?? 0),
+                            ];
+                            $portalConfirmItems[] = [
+                                'id'                 => $itemId,
+                                'confirmed_quantity' => $confirmedQty,
+                            ];
+                        }
+
+                        $localOpId = $this->assetService->approveCrossOrgSale(
+                            $portalOrderId,
+                            $user->id,
+                            $approveItems,
+                            $sellerScHandle
+                        );
+                        $tradeService->updateOrderStatus(
+                            $portalOrderId,
+                            'approved',
+                            (string)$localOpId,
+                            $sellerScHandle,
+                            $portalConfirmItems
+                        );
+                    } else {
+                        // Legacy single-item order (no items in the portal payload)
+                        $confirmedQty = (float)($_POST['confirmed_quantity'] ?? $order['quantity']);
+                        $snap = $order['asset_snapshot'] ?? [];
+                        $assetType = (string)($snap['asset_type'] ?? '');
+                        $referenceId = (int)($snap['reference_id'] ?? 0);
+                        $localAsset = null;
+                        if ($assetType !== '' && $referenceId > 0) {
+                            $localAsset = $this->assetService->findMerchantAssetByTypeAndRef($assetType, $referenceId);
+                        }
+                        if ($localAsset === null) {
+                            throw new \Exception(trans('assets.errors.not_found'));
+                        }
+
+                        $auecUnitPrice = (int)($order['auec_unit_price'] ?? 0);
+                        $localOpId = $this->assetService->approveCrossOrgSale(
+                            $portalOrderId,
+                            $user->id,
+                            [], // items — triggers legacy fallback
+                            $sellerScHandle,
+                            $confirmedQty,
+                            $localAsset->id,
+                            $auecUnitPrice
+                        );
+                        $tradeService->updateOrderStatus(
+                            $portalOrderId,
+                            'approved',
+                            (string)$localOpId,
+                            $sellerScHandle
+                        );
+                    }
                     $this->addFlash('success', trans('assets.trading.sale_approved'));
                     break;
 
@@ -1496,15 +1691,20 @@ class AssetController extends Controller
                     if (!user_can(SystemRole::MERCHANT)) {
                         throw new \Exception(trans('assets.errors.unauthorized'));
                     }
-                    $snap = $order['asset_snapshot'] ?? [];
-                    $assetType = (string)($snap['asset_type'] ?? '');
-                    $referenceId = (int)($snap['reference_id'] ?? 0);
-                    $localAsset = null;
-                    if ($assetType !== '' && $referenceId > 0) {
-                        $localAsset = $this->assetService->findMerchantAssetByTypeAndRef($assetType, $referenceId);
+                    $orderItems = $order['items'] ?? [];
+                    if (count($orderItems) > 0) {
+                        $this->assetService->denyCrossOrgSale($portalOrderId, $user->id, $orderItems);
+                    } else {
+                        // Legacy single-item order
+                        $snap = $order['asset_snapshot'] ?? [];
+                        $assetType = (string)($snap['asset_type'] ?? '');
+                        $referenceId = (int)($snap['reference_id'] ?? 0);
+                        $localAsset = null;
+                        if ($assetType !== '' && $referenceId > 0) {
+                            $localAsset = $this->assetService->findMerchantAssetByTypeAndRef($assetType, $referenceId);
+                        }
+                        $this->assetService->denyCrossOrgSale($portalOrderId, $user->id, [], (int)($localAsset?->id ?? 0));
                     }
-                    $localAssetId = $localAsset?->id ?? 0;
-                    $this->assetService->denyCrossOrgSale($portalOrderId, $user->id, $localAssetId);
                     $tradeService->updateOrderStatus($portalOrderId, 'denied');
                     $this->addFlash('success', trans('assets.trading.sale_denied'));
                     break;
@@ -1514,6 +1714,7 @@ class AssetController extends Controller
                         throw new \Exception(trans('assets.errors.cross_org_not_authorized'));
                     }
                     $assetSnapshot = $order['asset_snapshot'] ?? [];
+                    $portalItems = $order['items'] ?? [];
 
                     // Parse optional location selection (composite "type-id" format, hyphen separator)
                     $locationInput = trim((string)($_POST['location'] ?? ''));
@@ -1537,7 +1738,8 @@ class AssetController extends Controller
                         $locationType,
                         $locationId,
                         (float)($order['quantity'] ?? null),
-                        $orderNotes !== '' ? $orderNotes : null
+                        $orderNotes !== '' ? $orderNotes : null,
+                        count($portalItems) > 0 ? $portalItems : null
                     );
                     // Receipt confirmation creates the local asset + updates logs.
                     // Notify the portal that the buyer has confirmed receipt.

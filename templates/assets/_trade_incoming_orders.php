@@ -1,6 +1,6 @@
 <?php
 /**
- * @var array $orders Portal incoming trade orders [{id, listing_id, buyer_org, seller_org, asset_snapshot, quantity, auec_unit_price, pay_with_credits, pay_with_auec, notes, status, buyer_sc_handle, seller_sc_handle, ...}]
+ * @var array $orders Portal incoming trade orders [{id, buyer_org, seller_org, items[], asset_snapshot, quantity, auec_unit_price, notes, status, buyer_sc_handle, seller_sc_handle, ...}]
  */
 // This partial is loaded via HTMX from /assets/trade-incoming-widget, so
 // $_SERVER['REQUEST_URI'] would resolve to the widget URL — not the parent page.
@@ -44,13 +44,29 @@ $statusBadgeMap = [
                     <tbody>
                         <?php foreach ($orders as $order): ?>
                             <?php
+                            $orderItems = $order['items'] ?? [];
+                            $isMulti = count($orderItems) > 1;
                             $snap = $order['asset_snapshot'] ?? [];
                             $status = $order['status'] ?? 'pending';
                             $badgeClass = $statusBadgeMap[$status] ?? 'bg-secondary';
                             $canApprove = $status === 'pending';
                             $canDeny = $status === 'pending';
                             $canCancel = $status === 'approved';
-                            $orderTotal = (int)($order['auec_unit_price'] ?? 0) * (float)($order['quantity'] ?? 0);
+                            // Multi-item: item count badge + summed qty/total;
+                            // single-item: legacy fields
+                            $displayName = htmlspecialchars($snap['name'] ?? trans('assets.unknown'));
+                            if ($isMulti) {
+                                $displayName = '<span class="badge bg-primary me-1">' . count($orderItems) . '</span>' . $displayName;
+                                $qtySum = 0.0;
+                                $orderTotal = 0;
+                                foreach ($orderItems as $oi) {
+                                    $qtySum += (float)($oi['quantity'] ?? 0);
+                                    $orderTotal += (int)round((int)($oi['unit_price'] ?? 0) * (float)($oi['quantity'] ?? 0));
+                                }
+                            } else {
+                                $qtySum = (float)($order['quantity'] ?? 0);
+                                $orderTotal = (int)($order['auec_unit_price'] ?? 0) * (float)($order['quantity'] ?? 0);
+                            }
                             ?>
                             <tr>
                                 <td><span class="badge bg-primary"><?= htmlspecialchars($order['buyer_org']['name'] ?? '?') ?></span></td>
@@ -61,16 +77,16 @@ $statusBadgeMap = [
                                         <span class="text-muted"><?= trans('assets.trading.sc_handle_not_linked') ?></span>
                                     <?php endif; ?>
                                 </td>
-                                <td><?= htmlspecialchars($snap['name'] ?? trans('assets.unknown')) ?></td>
-                                <td><?= htmlspecialchars($order['quantity'] ?? 0) ?></td>
+                                <td><?= $displayName ?></td>
+                                <td><?= htmlspecialchars((string)$qtySum) ?></td>
                                 <td><?= number_format($orderTotal, 0, ',', '.') ?> aUEC</td>
                                 <td><span class="badge <?= $badgeClass ?>"><?= trans('assets.trade_status.' . $status) ?></span></td>
                                 <td class="text-end">
                                     <?php if ($canApprove): ?>
                                         <button type="button" class="btn btn-sm btn-success"
-                                                data-bs-toggle="modal" data-bs-target="#tradeApproveModal"
-                                                data-portal-order-id="<?= (int)$order['id'] ?>"
-                                                data-confirmed-quantity="<?= htmlspecialchars($order['quantity'] ?? 0) ?>">
+                                                hx-get="/assets/trade-approve-modal?portal_order_id=<?= (int)$order['id'] ?>"
+                                                hx-target="#trade-approve-modal-container"
+                                                hx-swap="innerHTML">
                                             <i class="bi bi-check-circle"></i> <?= trans('assets.trading.approve') ?>
                                         </button>
                                     <?php endif; ?>
@@ -85,7 +101,7 @@ $statusBadgeMap = [
                                         <button type="button" class="btn btn-sm btn-outline-secondary"
                                                 data-bs-toggle="modal" data-bs-target="#tradeCancelModal"
                                                 data-portal-order-id="<?= (int)$order['id'] ?>">
-                                            <i class="bi bi-x-circle"></i> <?= trans('general.cancel') ?>
+                                            <i class="bi bi-x-circle"></i> <?= trans('app.cancel') ?>
                                         </button>
                                     <?php endif; ?>
                                 </td>
@@ -97,3 +113,5 @@ $statusBadgeMap = [
         <?php endif; ?>
     </div>
 </div>
+<?php // The approve-modal HTMX container (#trade-approve-modal-container) lives in the
+      // PARENT page (role_view.php) so the 60s widget refresh doesn't destroy it. ?>

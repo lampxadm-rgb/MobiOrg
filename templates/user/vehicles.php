@@ -91,7 +91,8 @@
                                 <td>
                                     <?php if ($uv->loaner_source_id !== null): ?>
                                         <span class="badge bg-warning text-dark border border-warning" title="<?= trans('vehicles.loaner') ?>"><?= trans('vehicles.loaner') ?></span>
-                                        <div class="small text-muted mt-1" style="font-size: 0.75rem;"><?= trans('vehicles.loaner_of') ?> <?= htmlspecialchars($uv->loaner_source_name ?? trans('vehicles.not_found')) ?></div>
+                                        <?php $loanerParents = trim((string)($uv->loaner_source_names ?? '')) !== '' ? $uv->loaner_source_names : ($uv->loaner_source_name ?? trans('vehicles.not_found')); ?>
+                                        <div class="small text-muted mt-1" style="font-size: 0.75rem;"><?= trans('vehicles.loaner_of') ?> <?= htmlspecialchars($loanerParents) ?></div>
                                     <?php elseif ($uv->pledge): ?>
                                         <span class="badge bg-success"><?= trans('vehicles.pledge') ?></span>
                                     <?php else: ?>

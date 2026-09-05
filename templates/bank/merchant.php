@@ -8,32 +8,6 @@ use App\Enum\SystemRole;
 ?>
 <div class="container-fluid p-0">
     <div class="row g-4 justify-content-center mb-4">
-        <!-- Sell Card Placeholder -->
-        <div class="col-6 col-md-4 col-lg-3">
-            <a href="#" class="card h-100 text-decoration-none text-dark shadow-sm admin-card border-success" onclick="alert('Module in construction'); return false;">
-                <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
-                    <div class="mb-lg-3 mb-sm-2 text-success">
-                        <i class="bi bi-cart-plus" style="font-size: 3rem;"></i>
-                    </div>
-                    <h5 class="card-title text-success fw-bold mb-lg-2 mb-sm-1">Sell</h5>
-                    <p class="card-text small text-muted">Coming soon</p>
-                </div>
-            </a>
-        </div>
-
-        <!-- Buy Card Placeholder -->
-        <div class="col-6 col-md-4 col-lg-3">
-            <a href="#" class="card h-100 text-decoration-none text-dark shadow-sm admin-card border-danger" onclick="alert('Module in construction'); return false;">
-                <div class="card-body text-center d-flex flex-column align-items-center justify-content-center py-lg-4 py-sm-2 p-1">
-                    <div class="mb-lg-3 mb-sm-2 text-danger">
-                        <i class="bi bi-cart-dash" style="font-size: 3rem;"></i>
-                    </div>
-                    <h5 class="card-title text-danger fw-bold mb-lg-2 mb-sm-1">Buy</h5>
-                    <p class="card-text small text-muted">Coming soon</p>
-                </div>
-            </a>
-        </div>
-
         <!-- Transfer Funds Card -->
         <div class="col-6 col-md-4 col-lg-3">
             <button type="button" class="card h-100 text-decoration-none text-dark shadow-sm admin-card border-info" hx-get="/bank/merchant/transfer?from=<?= urlencode($_SERVER['REQUEST_URI']) ?>" hx-target="#modal-container">

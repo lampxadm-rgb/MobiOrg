@@ -236,6 +236,30 @@
             </div>
         </div>
 
+        <!-- Driving Licences Section -->
+        <div class="card shadow-sm mt-4">
+            <div class="card-header d-flex align-items-center">
+                <i class="bi bi-patch-check text-primary me-2"></i>
+                <?= trans('profile.licences_title') ?>
+            </div>
+            <div class="card-body">
+                <?php if (empty($userLicences)): ?>
+                    <p class="text-muted mb-0 fst-italic"><?= trans('profile.licences_none') ?></p>
+                <?php else: ?>
+                    <div class="d-flex flex-wrap gap-2">
+                        <?php foreach ($userLicences as $licence): ?>
+                            <span class="badge text-bg-light border d-inline-flex align-items-center gap-1 py-2 px-2"
+                                  data-bs-toggle="tooltip" data-bs-placement="top"
+                                  title="<?= htmlspecialchars($licence['code'] . ' — ' . $licence['name']) ?>">
+                                <i class="bi <?= htmlspecialchars($licence['icon']) ?> text-primary"></i>
+                                <span><?= htmlspecialchars($licence['code']) ?></span>
+                            </span>
+                        <?php endforeach; ?>
+                    </div>
+                <?php endif; ?>
+            </div>
+        </div>
+
         <!-- Credits Widget (HTMX lazy loaded) -->
         <div id="credits-widget-container"
              hx-get="/profile/credits-widget<?= !empty($isAdminView) ? '?user_id=' . (int)($targetUserId ?? $user->id) : '' ?>"
@@ -307,3 +331,16 @@ document.addEventListener('DOMContentLoaded', function() {
 });
 </script>
 <?php endif; ?>
+
+<script>
+// Licence badges tooltips (profile partial is loaded via HTMX — plain
+// title fallback + Bootstrap tooltip when available after the swap).
+(function() {
+    var badges = document.querySelectorAll('[data-bs-toggle="tooltip"]');
+    badges.forEach(function(el) {
+        if (typeof bootstrap !== 'undefined' && bootstrap.Tooltip) {
+            new bootstrap.Tooltip(el);
+        }
+    });
+})();
+</script>

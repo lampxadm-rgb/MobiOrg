@@ -146,15 +146,21 @@ class UserController extends Controller
             $creditBalances[$uid] = $this->creditService->getUserBalance($uid);
         }
 
+        // Batch driving licences for registered users (icons column)
+        $licencesByUser = (new \App\Service\LicenceService())->getLicencesForUsers(
+            array_map(fn($row) => (int)$row['user']->id, $registeredRows)
+        );
+
         // Check if current user is admin (for adjust link)
         $isAdmin = function_exists('user_can') && user_can(SystemRole::ADMIN);
 
         $this->renderPartial('members/list', [
             'registeredRows'   => $registeredRows,
             'unregisteredRows' => $unregisteredRows,
-            'botReachable'     => $botReachable,
-            'creditBalances'   => $creditBalances,
-            'isAdmin'          => $isAdmin,
+            'botReachable'      => $botReachable,
+            'creditBalances'    => $creditBalances,
+            'isAdmin'           => $isAdmin,
+            'licencesByUser'    => $licencesByUser,
         ]);
     }
 

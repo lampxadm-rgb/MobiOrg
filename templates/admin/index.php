@@ -1,4 +1,5 @@
 <div class="row g-4">
+    <?php /*
     <!-- Collaboration pending requests widget (HTMX lazy-load + poll) -->
     <div class="col-12 mb-2">
         <div id="collab-widget"
@@ -20,6 +21,7 @@
             <span class="text-muted small ms-1"><?= trans('admin_collab.loading') ?></span>
         </div>
     </div>
+    */ ?>
 
     <!-- Roles Configuration Card -->
     <div class="col-6 col-md-4 col-lg-3">

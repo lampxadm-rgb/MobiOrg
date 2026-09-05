@@ -117,6 +117,7 @@ class ProfileController extends Controller
             'allHandles'  => $this->scMembersSyncService->getAllHandles(),
             'isAdminView' => $isAdminView,
             'targetUserId'=> $targetUserId,
+            'userLicences'=> (new \App\Service\LicenceService())->getLicencesForUser($targetUserId),
         ];
 
         // Ritorniamo solo la partial vista (il contenuto della card)

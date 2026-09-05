@@ -95,6 +95,12 @@ $postOnlyRoutes = [
     '/bank/banker/salary-payment/create',
     // Operations
     '/operation/manage',
+    // Licences (state-changing)
+    '/licences/create',
+    '/licences/update',
+    '/licences/delete',
+    '/licences/assign',
+    '/licences/revoke',
     // API Notifications (state-changing)
     '/api/notifications/subscribe',
     '/api/notifications/mark-read',
@@ -411,6 +417,16 @@ $routes = [
     'GET /members'           => [\App\Controller\UserController::class, 'index'],
     'GET /members/list'      => [\App\Controller\UserController::class, 'renderList'],
     'POST /members/sync-roster' => [\App\Controller\UserController::class, 'syncRoster'],
+
+    // --- LICENCES (vehicle driving licences) ---
+    'GET /licences'            => [\App\Controller\LicenceController::class, 'index'],
+    'POST /licences/create'    => [\App\Controller\LicenceController::class, 'create'],
+    'POST /licences/update'    => [\App\Controller\LicenceController::class, 'update'],
+    'POST /licences/delete'    => [\App\Controller\LicenceController::class, 'delete'],
+    'GET /licences/preview'   => [\App\Controller\LicenceController::class, 'previewVehicles'],
+    'POST /licences/assign'    => [\App\Controller\LicenceController::class, 'assign'],
+    'POST /licences/revoke'    => [\App\Controller\LicenceController::class, 'revoke'],
+    'GET /licences/holders'   => [\App\Controller\LicenceController::class, 'holders'],
 ];
 
 // Dynamic routes (regex-based): pattern => [Controller::class, 'method', paramMapClosure]

@@ -123,6 +123,42 @@ class RoleService
         return false;
     }
 
+    /**
+     * Check if a list of user roles contains ANY of the given raw Discord
+     * role ids (no role_configurations mapping involved).
+     *
+     * Used by the licence assigner check (system_settings
+     * 'licence_assign_roles') where the enabled values are plain
+     * discord_role_id strings.
+     *
+     * @param array $userRoles      raw roles array from User model (decoded JSON)
+     * @param array<int, string> $roleIds enabled Discord role ids
+     */
+    public function userHasDiscordRoleId(array $userRoles, array $roleIds): bool
+    {
+        if ($roleIds === []) {
+            return false;
+        }
+
+        foreach ($userRoles as $role) {
+            if (is_array($role)) {
+                // Object format: {"id": "123", "name": "Admin"} — id may be int or string in JSON
+                $rid = (string)($role['id'] ?? '');
+            } elseif (is_string($role)) {
+                // String format: "123" (plain role ID)
+                $rid = $role;
+            } elseif (is_object($role)) {
+                $rid = (string)($role->id ?? '');
+            } else {
+                continue;
+            }
+            if ($rid !== '' && in_array($rid, $roleIds, true)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public function hasAdministrationRole(User $user): bool
     {
         $adminRoles = [

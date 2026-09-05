@@ -41,6 +41,7 @@
                         <th scope="col"><?= trans('members.display_name') ?></th>
                         <th scope="col"><?= trans('members.nick') ?></th>
                         <th scope="col"><?= trans('members.roles') ?></th>
+                        <th scope="col"><?= trans('members.licences') ?></th>
                         <th scope="col"><?= trans('members.registered') ?></th>
                         <th scope="col"><?= trans('members.password_set') ?></th>
                         <th scope="col"><?= trans('members.status') ?></th>
@@ -92,6 +93,20 @@
                                         ?>
                                         <span class="badge text-bg-primary me-1 mb-1"><?= htmlspecialchars($roleName) ?></span>
                                     <?php endforeach; ?>
+                                <?php else: ?>
+                                    <span class="text-muted">—</span>
+                                <?php endif; ?>
+                            </td>
+                            <td>
+                                <?php $rowLicences = $licencesByUser[(int)$user->id] ?? []; ?>
+                                <?php if ($rowLicences !== []): ?>
+                                    <?php foreach (array_slice($rowLicences, 0, 5) as $licence): ?>
+                                        <i class="bi <?= htmlspecialchars($licence['icon']) ?> text-primary me-1"
+                                           title="<?= htmlspecialchars($licence['code'] . ' — ' . $licence['name']) ?>"></i>
+                                    <?php endforeach; ?>
+                                    <?php if (count($rowLicences) > 5): ?>
+                                        <span class="badge text-bg-secondary" title="<?= htmlspecialchars(implode(', ', array_column($rowLicences, 'code'))) ?>">+<?= count($rowLicences) - 5 ?></span>
+                                    <?php endif; ?>
                                 <?php else: ?>
                                     <span class="text-muted">—</span>
                                 <?php endif; ?>
@@ -168,6 +183,7 @@
                             <td>
                                 <span class="badge text-bg-secondary"><?= trans('members.not_registered') ?></span>
                             </td>
+                            <td><span class="text-muted">—</span></td>
                             <td><span class="text-muted">—</span></td>
                             <td><span class="text-muted">—</span></td>
                             <td><span class="text-muted">—</span></td>

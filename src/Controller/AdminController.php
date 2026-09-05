@@ -258,9 +258,13 @@ class AdminController extends Controller
         // Fetch all roles, ordered by name
         $allRoles = $this->roleService->getAllRoleConfigurations();
 
+        $licenceService = new \App\Service\LicenceService();
+        $assignerRoleIds = $licenceService->getAssignerRoleIds();
+
         $data = [
             'roles' => $allRoles,
-            'systemRoles' => SystemRole::cases()
+            'systemRoles' => SystemRole::cases(),
+            'licenceAssignerRoleIds' => $assignerRoleIds,
         ];
 
         $this->renderPartial('admin/roles_config', $data);
@@ -294,11 +298,18 @@ class AdminController extends Controller
         try {
             $roleName = $this->roleService->updateSystemRoleConfiguration($roleId, $validRole) ?? 'Unknown';
 
+            // Licence assigner toggle (system_settings 'licence_assign_roles')
+            // Pattern: hidden input 0 + checkbox 1 (unchecked checkboxes are not submitted)
+            $canAssignLicences = ((int)($_POST['can_assign_licences'] ?? 0)) === 1;
+            $licenceService = new \App\Service\LicenceService();
+            $licenceService->setAssignerFlag($roleId, $canAssignLicences);
+
             $logger = new \App\Service\LoggerService();
             $logger->info('ADMIN', "Updated Role Config", [
                 'role_id' => $roleId, 
                 'discord_role_name' => $roleName,
-                'new_system_role' => $validRole
+                'new_system_role' => $validRole,
+                'licence_assigner' => $canAssignLicences
             ]);
             $this->addFlash('success', trans('roles.flash_update'));
         } catch (\Exception $e) {
@@ -315,9 +326,11 @@ class AdminController extends Controller
              $updatedRole = $this->roleService->getRoleConfiguration($roleId);
 
              if ($updatedRole) {
+                 $licenceService = new \App\Service\LicenceService();
                  $this->renderPartial('admin/partials/role_row', [
                      'role' => $updatedRole,
-                     'systemRoles' => SystemRole::cases()
+                     'systemRoles' => SystemRole::cases(),
+                     'licenceAssignerRoleIds' => $licenceService->getAssignerRoleIds(),
                  ]);
              } else {
                  echo "<div class='alert alert-danger'>" . trans('admin.errors.role_not_found_after_update') . "</div>";

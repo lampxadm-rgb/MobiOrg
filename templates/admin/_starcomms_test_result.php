@@ -19,7 +19,7 @@ $message = $result['message'] ?? 'starcomms.test.failed';
     <?php if (!empty($result['status'])): ?>
         <details class="small text-muted">
             <summary><?= trans('admin_starcomms.test_status_detail') ?></summary>
-            <pre class="mt-2 p-2 bg-light rounded"><code><?= htmlspecialchars(json_encode($result['status'], JSON_PRETTY_PRINT)) ?></code></pre>
+            <pre class="mt-2 p-2 rounded"><code><?= htmlspecialchars(json_encode($result['status'], JSON_PRETTY_PRINT)) ?></code></pre>
         </details>
     <?php endif; ?>
 <?php else: ?>

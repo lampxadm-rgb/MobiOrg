@@ -130,11 +130,15 @@
                         <div class="form-text"><?= trans('vehicles.loadout_erkul_url_help') ?></div>
                     </div>
                 </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('vehicles.loadout_cancel') ?></button>
-                    <button type="submit" class="btn btn-primary"><?= trans('vehicles.loadout_save') ?></button>
-                </div>
             </form>
+            <!-- modal-footer is a DIRECT child of modal-content (outside the form):
+                 a <form> wrapping body+footer breaks Bootstrap's flex chain and
+                 clips the footer on small viewports. The Save button is attached
+                 to the form via the form="loadout-edit-form" attribute. -->
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('vehicles.loadout_cancel') ?></button>
+                <button type="submit" class="btn btn-primary" form="loadout-edit-form"><?= trans('vehicles.loadout_save') ?></button>
+            </div>
         </div>
     </div>
 </div>

@@ -23,7 +23,13 @@
                     <label class="form-label"><?= trans('licences.assign_user') ?></label>
                     <div class="input-group">
                         <input type="text" class="form-control" name="username" id="assign-username"
+                               list="licence-user-datalist"
                                placeholder="<?= trans('licences.assign_user_placeholder') ?>" required>
+                        <datalist id="licence-user-datalist">
+                            <?php foreach (($assignableUsers ?? []) as $u): ?>
+                                <option value="<?= htmlspecialchars($u->username) ?>"></option>
+                            <?php endforeach; ?>
+                        </datalist>
                         <button type="submit" class="btn btn-primary">
                             <i class="bi bi-check-lg me-1"></i><?= trans('licences.assign') ?>
                         </button>

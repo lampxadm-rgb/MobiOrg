@@ -26,7 +26,7 @@ $qualityCredits = $credits * $qualityMultiplier;
                 <h5 class="modal-title"><i class="bi bi-cart3 me-2"></i><?= trans('assets.purchase_title') ?></h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= trans('common.close') ?>"></button>
             </div>
-            <form hx-post="/assets/purchase" hx-target="#modal-container">
+            <form hx-post="/assets/purchase" hx-target="#modal-container" id="asset-purchase-form" hx-indicator="#purchaseSubmitSpinner">
                 <div class="modal-body">
                     <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                     <input type="hidden" name="asset_id" value="<?= htmlspecialchars((string)$asset->id) ?>">
@@ -132,14 +132,14 @@ $qualityCredits = $credits * $qualityMultiplier;
                         <input type="text" class="form-control" name="notes" maxlength="255">
                     </div>
                 </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('common.cancel') ?></button>
-                    <button type="submit" class="btn btn-primary d-flex align-items-center gap-2" <?= $priceNotSet ? 'disabled' : '' ?>>
-                        <span class="spinner-grow spinner-grow-sm htmx-indicator" role="status" aria-hidden="true"></span>
-                        <?= trans('assets.purchase') ?>
-                    </button>
-                </div>
             </form>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('common.cancel') ?></button>
+                <button type="submit" form="asset-purchase-form" class="btn btn-primary d-flex align-items-center gap-2" <?= $priceNotSet ? 'disabled' : '' ?>>
+                    <span class="spinner-grow spinner-grow-sm htmx-indicator" id="purchaseSubmitSpinner" role="status" aria-hidden="true"></span>
+                    <?= trans('assets.purchase') ?>
+                </button>
+            </div>
         </div>
     </div>
 </div>

@@ -29,17 +29,16 @@ $oldTargetUserId  = $oldTargetUserId ?? 0;
 $textWhite        = $cardTheme === 'info' ? 'text-white' : '';
 ?>
 <div class="modal fade" id="transferModal" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
-    <div class="modal-dialog modal-lg">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
         <div class="modal-content border-0 shadow border-<?= htmlspecialchars($cardTheme) ?>">
             <div class="modal-header bg-<?= htmlspecialchars($cardTheme) ?> <?= $textWhite ?>">
                 <h5 class="modal-title"><i class="bi bi-arrow-left-right me-2"></i><?= htmlspecialchars($pageTitle) ?></h5>
                 <button type="button" class="btn-close <?= $textWhite ? 'btn-close-white' : '' ?>" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
-            <form hx-post="/bank/transfer" hx-target="#modal-container">
-                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES) ?>">
-                <input type="hidden" name="return_path" value="<?= htmlspecialchars($returnPath, ENT_QUOTES) ?>">
-
-                <div class="modal-body">
+            <div class="modal-body">
+                <form hx-post="/bank/transfer" hx-target="#modal-container" id="bank-transfer-form">
+                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES) ?>">
+                    <input type="hidden" name="return_path" value="<?= htmlspecialchars($returnPath, ENT_QUOTES) ?>">
                     <?php if (!empty($error)): ?>
                         <div class="alert alert-danger py-2"><?= htmlspecialchars($error) ?></div>
                     <?php endif; ?>
@@ -94,15 +93,15 @@ $textWhite        = $cardTheme === 'info' ? 'text-white' : '';
                         <label class="form-label"><?= trans('bank.notes_optional') ?></label>
                         <input type="text" class="form-control" name="notes" value="<?= htmlspecialchars($oldNotes, ENT_QUOTES) ?>" placeholder="<?= htmlspecialchars(trans('bank.transfer_notes_placeholder'), ENT_QUOTES) ?>">
                     </div>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('common.cancel') ?></button>
-                    <button type="submit" class="btn btn-<?= htmlspecialchars($cardTheme) ?> <?= $textWhite ?> fw-bold" id="btn_transfer" <?= $hasConvertButton ? 'disabled' : '' ?>>
-                        <span class="spinner-grow spinner-grow-sm d-none" role="status" aria-hidden="true"></span>
-                        <?= trans('bank.transfer_btn') ?>
-                    </button>
-                </div>
-            </form>
+                </form>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('common.cancel') ?></button>
+                <button type="submit" form="bank-transfer-form" class="btn btn-<?= htmlspecialchars($cardTheme) ?> <?= $textWhite ?> fw-bold" id="btn_transfer" <?= $hasConvertButton ? 'disabled' : '' ?>>
+                    <span class="spinner-grow spinner-grow-sm d-none" role="status" aria-hidden="true"></span>
+                    <?= trans('bank.transfer_btn') ?>
+                </button>
+            </div>
         </div>
     </div>
 </div>

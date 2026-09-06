@@ -20,14 +20,14 @@ $min  = $isItem ? '1' : '0.001';
 <div class="modal fade" id="tradeCartAddModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog">
         <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="bi bi-cart-plus me-2"></i><?= trans('assets.trading.add_to_cart_title') ?></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
             <form method="post" action="/assets/trading/cart-add" id="tradeCartAddForm">
                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                 <input type="hidden" name="listing_id" value="<?= $listingId ?>">
 
-                <div class="modal-header">
-                    <h5 class="modal-title"><i class="bi bi-cart-plus me-2"></i><?= trans('assets.trading.add_to_cart_title') ?></h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-                </div>
                 <div class="modal-body">
                     <!-- Asset Info -->
                     <div class="mb-3">
@@ -69,7 +69,7 @@ $min  = $isItem ? '1' : '0.001';
 
                     <!-- Subtotal preview -->
                     <div class="mb-3">
-                        <div class="card card-body bg-light">
+                        <div class="card card-body">
                             <div class="d-flex justify-content-between">
                                 <span><?= trans('assets.trading.subtotal') ?></span>
                                 <strong id="cartAddTotal"><?= number_format($isItem ? $auecPrice : 0, 0, ',', '.') ?> aUEC</strong>
@@ -81,14 +81,14 @@ $min  = $isItem ? '1' : '0.001';
                         <i class="bi bi-info-circle me-1"></i><?= trans('assets.trading.cart_add_help') ?>
                     </div>
                 </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal"><?= trans('app.cancel') ?></button>
-                    <button type="submit" class="btn btn-success">
-                        <span class="spinner-grow spinner-grow-sm d-none" id="cartAddSubmitSpinner"></span>
-                        <i class="bi bi-cart-plus me-1"></i><?= trans('assets.trading.add_to_cart') ?>
-                    </button>
-                </div>
             </form>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal"><?= trans('app.cancel') ?></button>
+                <button type="submit" form="tradeCartAddForm" class="btn btn-success">
+                    <span class="spinner-grow spinner-grow-sm d-none" id="cartAddSubmitSpinner"></span>
+                    <i class="bi bi-cart-plus me-1"></i><?= trans('assets.trading.add_to_cart') ?>
+                </button>
+            </div>
         </div>
     </div>
 </div>

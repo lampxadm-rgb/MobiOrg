@@ -83,6 +83,44 @@
             border-bottom: 1px solid var(--site-base-color);
         }
 
+        /* Modal viewport-fit safety net (small screens) */
+        .modal-dialog {
+            margin: 0.5rem auto; /* tighter margin than BS default 0.5rem on mobile */
+        }
+        @media (min-width: 576px) {
+            .modal-dialog { margin: 1.75rem auto; } /* restore BS default above sm breakpoint */
+        }
+        /* Cap dialog height to the viewport so long content scrolls instead of overflowing */
+        .modal-dialog-scrollable {
+            height: calc(100% - 1rem);
+            max-height: calc(100vh - 1rem);
+        }
+        @media (min-width: 576px) {
+            /* Restore the BS 5 default scrollable height above sm (2 × 1.75rem
+               dialog margin) — the xs rule above would otherwise push the dialog
+               0.75rem past the bottom fold on sm+ viewports */
+            .modal-dialog-scrollable { height: calc(100% - 3.5rem); }
+        }
+        /* When a legacy template still has a <form> wrapping body+footer (breaks
+           Bootstrap's flex layout), force the form to behave as a transparent
+           flex column so scrollable modals still work: dialog → content → form
+           → body (scrolls) + footer (visible). The child combinator (>) means
+           only forms that are DIRECT children of .modal-content are affected —
+           inline footer forms (<div class="modal-footer"><form class="d-inline">)
+           are children of .modal-footer, NOT of .modal-content, so they are
+           unaffected. */
+        .modal-content > form {
+            display: flex;
+            flex-direction: column;
+            min-height: 0;
+            flex: 1 1 auto;
+            max-height: 100%;
+            margin: 0;
+        }
+        .modal-content > form .modal-body {
+            overflow-y: auto;
+        }
+
         /* Custom autocomplete dropdown (replaces native <datalist> inside modals) */
         .autocomplete-dropdown {
             display: none;

@@ -22,17 +22,16 @@ if ($existingCount === 1) {
 }
 ?>
 <div class="modal fade" id="eventsModal" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
-    <div class="modal-dialog modal-lg">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
         <div class="modal-content border-0 shadow" id="card_event_ui">
             <div class="modal-header bg-success text-white" id="card_header_event">
                 <h5 class="modal-title"><i class="bi bi-calendar-event me-2"></i><?= trans('bank.events_card') ?></h5>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
-            <form hx-post="/bank/events/submit" hx-target="#modal-container">
-                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES) ?>">
-                <input type="hidden" name="return_path" value="<?= htmlspecialchars($returnPath, ENT_QUOTES) ?>">
-
-                <div class="modal-body">
+            <div class="modal-body">
+                <form hx-post="/bank/events/submit" hx-target="#modal-container" id="bank-events-form">
+                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES) ?>">
+                    <input type="hidden" name="return_path" value="<?= htmlspecialchars($returnPath, ENT_QUOTES) ?>">
                     <?php if (!empty($error)): ?>
                         <div class="alert alert-danger py-2"><?= htmlspecialchars($error) ?></div>
                     <?php endif; ?>
@@ -102,15 +101,15 @@ if ($existingCount === 1) {
                             <input type="text" class="form-control" name="notes" placeholder="<?= htmlspecialchars(trans('bank.event_notes_placeholder'), ENT_QUOTES) ?>">
                         </div>
                     </div>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('common.cancel') ?></button>
-                    <button type="submit" class="btn btn-success fw-bold" id="submit_btn_event">
-                        <span class="spinner-grow spinner-grow-sm d-none" role="status" aria-hidden="true"></span>
-                        <?= trans('bank.submit_profit') ?>
-                    </button>
-                </div>
-            </form>
+                </form>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('common.cancel') ?></button>
+                <button type="submit" form="bank-events-form" class="btn btn-success fw-bold" id="submit_btn_event">
+                    <span class="spinner-grow spinner-grow-sm d-none" role="status" aria-hidden="true"></span>
+                    <?= trans('bank.submit_profit') ?>
+                </button>
+            </div>
         </div>
     </div>
 </div>

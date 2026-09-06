@@ -18,17 +18,16 @@ $oldTargetRole   = $oldTargetRole ?? '';
 $eligibleUsers   = $eligibleUsers ?? [];
 ?>
 <div class="modal fade" id="manageFundsModal" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
-    <div class="modal-dialog modal-lg">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
         <div class="modal-content border-0 shadow">
             <div class="modal-header bg-success text-white" id="card_header_ui">
                 <h5 class="modal-title"><i class="bi bi-cash-stack me-2"></i><?= trans('bank.manage_funds') ?></h5>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
-            <form hx-post="/bank/admin/manage-funds/submit" hx-target="#modal-container">
-                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES) ?>">
-                <input type="hidden" name="return_path" value="<?= htmlspecialchars($returnPath, ENT_QUOTES) ?>">
-
-                <div class="modal-body">
+            <div class="modal-body">
+                <form hx-post="/bank/admin/manage-funds/submit" hx-target="#modal-container" id="bank-manage-funds-form">
+                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '', ENT_QUOTES) ?>">
+                    <input type="hidden" name="return_path" value="<?= htmlspecialchars($returnPath, ENT_QUOTES) ?>">
                     <?php if (!empty($error)): ?>
                         <div class="alert alert-danger py-2"><?= htmlspecialchars($error) ?></div>
                     <?php endif; ?>
@@ -76,15 +75,15 @@ $eligibleUsers   = $eligibleUsers ?? [];
                             <span class="input-group-text">aUEC</span>
                         </div>
                     </div>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('common.cancel') ?></button>
-                    <button type="submit" class="btn btn-success fw-bold" id="submit_btn">
-                        <span class="spinner-grow spinner-grow-sm d-none" role="status" aria-hidden="true"></span>
-                        <?= trans('bank.confirm_adjustment') ?>
-                    </button>
-                </div>
-            </form>
+                </form>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('common.cancel') ?></button>
+                <button type="submit" form="bank-manage-funds-form" class="btn btn-success fw-bold" id="submit_btn">
+                    <span class="spinner-grow spinner-grow-sm d-none" role="status" aria-hidden="true"></span>
+                    <?= trans('bank.confirm_adjustment') ?>
+                </button>
+            </div>
         </div>
     </div>
 </div>

@@ -5,7 +5,7 @@
                 <h5 class="modal-title"><?= $isSquadRequest ? (trans('assets.ask_transfer') ?? 'Ask Transfer') : (trans('assets.request_transfer') ?? 'Request Transfer') ?></h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= trans('common.close') ?? 'Close' ?>"></button>
             </div>
-            <form hx-post="/assets/request" hx-target="#modal-container">
+            <form hx-post="/assets/request" hx-target="#modal-container" id="asset-request-form" hx-indicator="#requestSubmitSpinner">
                 <div class="modal-body">
                     <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                     <input type="hidden" name="asset_id" value="<?= htmlspecialchars((string)$asset->id) ?>">
@@ -51,14 +51,14 @@
                         <input type="text" class="form-control" name="note" maxlength="255">
                     </div>
                 </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('common.cancel') ?? 'Cancel' ?></button>
-                    <button type="submit" class="btn btn-primary d-flex align-items-center gap-2">
-                        <span class="spinner-grow spinner-grow-sm htmx-indicator" role="status" aria-hidden="true"></span>
-                        <?= trans('assets.send_request') ?? 'Send Request' ?>
-                    </button>
-                </div>
             </form>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('common.cancel') ?? 'Cancel' ?></button>
+                <button type="submit" form="asset-request-form" class="btn btn-primary d-flex align-items-center gap-2">
+                    <span class="spinner-grow spinner-grow-sm htmx-indicator" id="requestSubmitSpinner" role="status" aria-hidden="true"></span>
+                    <?= trans('assets.send_request') ?? 'Send Request' ?>
+                </button>
+            </div>
         </div>
     </div>
 </div>

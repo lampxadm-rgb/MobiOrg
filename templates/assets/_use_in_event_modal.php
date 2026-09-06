@@ -25,9 +25,6 @@ if ($existingCount === 1) {
 ?>
 <div class="modal fade" id="useInEventModal" tabindex="-1" aria-labelledby="useInEventModalLabel" aria-hidden="true" data-bs-backdrop="static">
   <div class="modal-dialog">
-    <form method="post" action="/assets/use-in-event?id=<?= $asset->id ?>">
-      <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
-      <input type="hidden" name="return_path" value="<?= htmlspecialchars($returnPath ?? '') ?>">
       <div class="modal-content">
         <div class="modal-header">
           <h5 class="modal-title" id="useInEventModalLabel">
@@ -35,6 +32,9 @@ if ($existingCount === 1) {
           </h5>
           <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
         </div>
+        <form method="post" action="/assets/use-in-event?id=<?= $asset->id ?>" id="use-in-event-form">
+          <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
+          <input type="hidden" name="return_path" value="<?= htmlspecialchars($returnPath ?? '') ?>">
         <div class="modal-body">
           <div class="alert alert-info py-2">
             <i class="bi bi-info-circle me-1"></i>
@@ -92,15 +92,15 @@ if ($existingCount === 1) {
             <textarea name="notes" class="form-control" rows="2" maxlength="255"></textarea>
           </div>
         </div>
+        </form>
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('common.cancel') ?></button>
-          <button type="submit" class="btn btn-primary">
+          <button type="submit" form="use-in-event-form" class="btn btn-primary">
             <span class="spinner-grow spinner-grow-sm d-none me-1" role="status"></span>
             <i class="bi bi-calendar-event me-1"></i> <?= trans('assets.use_in_event') ?>
           </button>
         </div>
       </div>
-    </form>
   </div>
 </div>
 

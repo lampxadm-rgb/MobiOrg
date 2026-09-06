@@ -7,7 +7,7 @@
  */
 ?>
 <div class="modal fade" id="addAssetModal" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
-    <div class="modal-dialog">
+    <div class="modal-dialog modal-dialog-scrollable">
         <div class="modal-content border-0 shadow">
             <div class="modal-header bg-primary text-white">
                 <h5 class="modal-title"><i class="bi bi-plus-circle me-2"></i> Add Asset</h5>
@@ -17,7 +17,7 @@
                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                 <input type="hidden" name="role_context" value="<?= htmlspecialchars($roleContext ?? '') ?>">
                 <input type="hidden" name="return_path" value="<?= htmlspecialchars($returnPath ?? '') ?>">
-                
+
                 <div class="modal-body">
                     <div class="mb-3" id="assetSelectContainer">
                         <label class="form-label fw-bold" for="asset_search_input">Asset (Item / Commodity)</label>
@@ -88,11 +88,11 @@
                         <textarea class="form-control" name="notes" rows="2" placeholder="Where did you get it?"></textarea>
                     </div>
                 </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-                    <button type="submit" class="btn btn-primary"><i class="bi bi-floppy me-2"></i>Save Asset</button>
-                </div>
             </form>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="submit" form="add-asset-form" class="btn btn-primary"><i class="bi bi-floppy me-2"></i>Save Asset</button>
+            </div>
         </div>
     </div>
 </div>

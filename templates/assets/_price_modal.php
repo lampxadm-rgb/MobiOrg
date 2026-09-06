@@ -16,7 +16,7 @@ $creditsVal = ($currentPrice && $currentPrice->credits) ? $currentPrice->credits
                 <h5 class="modal-title"><i class="bi bi-tag-fill me-2"></i> <?= trans('assets.configure_price') ?></h5>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
-            <form hx-post="/assets/price" hx-target="#modal-container">
+            <form hx-post="/assets/price" hx-target="#modal-container" id="asset-price-form">
                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                 <input type="hidden" name="id" value="<?= $asset->id ?>">
                 <input type="hidden" name="return_path" value="<?= htmlspecialchars($returnPath ?? '') ?>">
@@ -59,14 +59,14 @@ $creditsVal = ($currentPrice && $currentPrice->credits) ? $currentPrice->credits
                         <i class="bi bi-info-circle me-1"></i> <?= trans('assets.price_hint') ?>
                     </div>
                 </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('common.cancel') ?></button>
-                    <button type="submit" class="btn btn-primary">
-                        <span class="spinner-grow spinner-grow-sm d-none" role="status" aria-hidden="true"></span>
-                        <?= trans('common.confirm') ?>
-                    </button>
-                </div>
             </form>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('common.cancel') ?></button>
+                <button type="submit" form="asset-price-form" class="btn btn-primary">
+                    <span class="spinner-grow spinner-grow-sm d-none" role="status" aria-hidden="true"></span>
+                    <?= trans('common.confirm') ?>
+                </button>
+            </div>
         </div>
     </div>
 </div>

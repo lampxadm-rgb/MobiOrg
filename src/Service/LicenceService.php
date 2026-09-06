@@ -44,8 +44,8 @@ class LicenceService extends AbstractRepository
     /** Regex for the licence short code (sigla), e.g. "A1", "B2", "LV". */
     public const CODE_PATTERN = '/^[a-zA-Z0-9]{1,8}$/';
 
-    /** Regex for Bootstrap Icons classes (bi-rocket-takeoff, bi-truck, ...). */
-    public const ICON_PATTERN = '/^bi-[a-z0-9-]+$/';
+    /** Regex for Unicode emoji / textual icons (🗼, 🚀, ♻️, ⭐). */
+    public const ICON_PATTERN = '/^\X{1,16}$/u';
 
     private SystemSettingService $settings;
 
@@ -162,9 +162,14 @@ class LicenceService extends AbstractRepository
             throw new \InvalidArgumentException(trans('licences.errors.invalid_description'));
         }
 
-        $icon = trim((string)($data['icon'] ?? 'bi-card-checklist'));
+        $icon = trim((string)($data['icon'] ?? '🪪'));
         if (!preg_match(self::ICON_PATTERN, $icon)) {
             throw new \InvalidArgumentException(trans('licences.errors.invalid_icon'));
+        }
+        // Strip control characters — keep printable emoji/textual icons only
+        $icon = preg_replace('/[\x{0000}-\x{0008}\x{000B}-\x{001F}\x{007F}]/u', '', $icon);
+        if ($icon === '') {
+            $icon = '🪪';
         }
 
         $type = LicenceAssignmentType::tryFrom((string)($data['assignment_type'] ?? 'manual'))

@@ -6,13 +6,13 @@
 $step = ($asset->asset_type === \App\Enum\AssetType::ITEM) ? '1' : '0.001';
 ?>
 <div class="modal fade" id="editAssetModal" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
-    <div class="modal-dialog">
+    <div class="modal-dialog modal-dialog-scrollable">
         <div class="modal-content border-0 shadow">
             <div class="modal-header bg-primary text-white">
                 <h5 class="modal-title"><i class="bi bi-pencil me-2"></i> <?= trans('assets.edit_asset') ?></h5>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="<?= trans('common.close') ?>"></button>
             </div>
-            <form method="POST" action="/assets/edit">
+            <form method="POST" action="/assets/edit" id="edit-asset-form">
                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                 <input type="hidden" name="id" value="<?= $asset->id ?>">
                 <input type="hidden" name="return_path" value="<?= htmlspecialchars($returnPath ?? '') ?>">
@@ -65,14 +65,14 @@ $step = ($asset->asset_type === \App\Enum\AssetType::ITEM) ? '1' : '0.001';
                         </div>
                     </div>
                 </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('common.cancel') ?></button>
-                    <button type="submit" class="btn btn-primary">
-                        <span class="spinner-grow spinner-grow-sm d-none" role="status" aria-hidden="true"></span>
-                        <?= trans('assets.save_changes') ?>
-                    </button>
-                </div>
             </form>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('common.cancel') ?></button>
+                <button type="submit" form="edit-asset-form" class="btn btn-primary">
+                    <span class="spinner-grow spinner-grow-sm d-none" role="status" aria-hidden="true"></span>
+                    <?= trans('assets.save_changes') ?>
+                </button>
+            </div>
         </div>
     </div>
 </div>

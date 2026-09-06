@@ -43,40 +43,9 @@
                     <div class="mt-3">
                         <label for="licence-icon" class="form-label"><?= trans('licences.icon') ?></label>
                         <div class="d-flex align-items-center gap-2">
-                            <select class="form-select" id="licence-icon" name="icon" style="max-width: 280px;">
-                                <?php
-                                $icons = [
-                                    'bi-card-checklist' => null,
-                                    'bi-rocket-takeoff' => null,
-                                    'bi-airplane' => null,
-                                    'bi-airplane-engines' => null,
-                                    'bi-truck' => null,
-                                    'bi-truck-front' => null,
-                                    'bi-car-front' => null,
-                                    'bi-speedometer2' => null,
-                                    'bi-joystick' => null,
-                                    'bi-gear' => null,
-                                    'bi-shield-check' => null,
-                                    'bi-patch-check' => null,
-                                    'bi-award' => null,
-                                    'bi-star' => null,
-                                    'bi-lightning-charge' => null,
-                                    'bi-box-seam' => null,
-                                    'bi-life-preserver' => null,
-                                    'bi-compass' => null,
-                                    'bi-geo-alt' => null,
-                                    'bi-key' => null,
-                                    'bi-tools' => null,
-                                    'bi-fuel-pump' => null,
-                                    'bi-broadcast' => null,
-                                    'bi-cpu' => null,
-                                ];
-                                foreach (array_keys($icons) as $iconClass):
-                                ?>
-                                    <option value="<?= $iconClass ?>"><?= $iconClass ?></option>
-                                <?php endforeach; ?>
-                            </select>
-                            <i id="licence-icon-preview" class="bi bi-card-checklist fs-3"></i>
+                            <input type="text" class="form-control" id="licence-icon" name="icon"
+                                   maxlength="64" placeholder="🗼" autocomplete="off" style="max-width: 280px;">
+                            <span id="licence-icon-preview" class="fs-3" style="width: 1.5em; text-align: center;">🪪</span>
                         </div>
                         <small class="text-muted"><?= trans('licences.icon_help') ?></small>
                     </div>
@@ -196,13 +165,17 @@
                         </div>
                     </div>
                 </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('app.cancel') ?></button>
-                    <button type="submit" class="btn btn-primary px-4">
-                        <i class="bi bi-save me-1"></i><?= trans('app.save') ?>
-                    </button>
-                </div>
             </form>
+            <!-- modal-footer is a DIRECT child of modal-content (outside the form):
+                 a <form> wrapping body+footer breaks Bootstrap's flex chain and
+                 clips the footer off-screen on small viewports. The Save button is
+                 attached to the form via the form="licence-form" attribute. -->
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('app.cancel') ?></button>
+                <button type="submit" class="btn btn-primary px-4" form="licence-form">
+                    <i class="bi bi-save me-1"></i><?= trans('app.save') ?>
+                </button>
+            </div>
         </div>
     </div>
 </div>

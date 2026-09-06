@@ -18,18 +18,18 @@
 $canSubmit = $staleItems === 0;
 ?>
 <div class="modal fade" id="tradeCartReviewModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-lg">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable modal-dialog-centered">
         <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="bi bi-cart-check me-2"></i><?= trans('assets.trading.submit_cart_title') ?></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
             <form method="post" action="/operation/manage" id="tradeCartSubmitForm">
                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                 <input type="hidden" name="operation_id" value="<?= (int)$operationId ?>">
                 <input type="hidden" name="action" value="cross_org_submit">
                 <input type="hidden" name="current_url" value="<?= htmlspecialchars($returnUrl ?? ('/assets/merchant/operation?id=' . (int)$operationId)) ?>">
 
-                <div class="modal-header">
-                    <h5 class="modal-title"><i class="bi bi-cart-check me-2"></i><?= trans('assets.trading.submit_cart_title') ?></h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-                </div>
                 <div class="modal-body">
                     <!-- Items table (LIVE prices) -->
                     <div class="table-responsive mb-3">
@@ -88,7 +88,7 @@ $canSubmit = $staleItems === 0;
 
                     <!-- Total -->
                     <div class="mb-3">
-                        <div class="card card-body bg-light">
+                        <div class="card card-body">
                             <div class="d-flex justify-content-between">
                                 <span><?= trans('assets.trading.total') ?></span>
                                 <strong id="cartReviewTotal"><?= number_format((int)$total, 0, ',', '.') ?> aUEC</strong>
@@ -120,14 +120,14 @@ $canSubmit = $staleItems === 0;
                         <textarea class="form-control" id="cartSubmitNotes" name="notes" rows="2" maxlength="500"></textarea>
                     </div>
                 </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal"><?= trans('app.cancel') ?></button>
-                    <button type="submit" class="btn btn-success" <?= $canSubmit ? '' : 'disabled' ?>>
-                        <span class="spinner-grow spinner-grow-sm d-none" id="cartSubmitSpinner"></span>
-                        <i class="bi bi-send me-1"></i><?= trans('assets.trading.submit_order') ?>
-                    </button>
-                </div>
             </form>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal"><?= trans('app.cancel') ?></button>
+                <button type="submit" form="tradeCartSubmitForm" class="btn btn-success" <?= $canSubmit ? '' : 'disabled' ?>>
+                    <span class="spinner-grow spinner-grow-sm d-none" id="cartSubmitSpinner"></span>
+                    <i class="bi bi-send me-1"></i><?= trans('assets.trading.submit_order') ?>
+                </button>
+            </div>
         </div>
     </div>
 </div>

@@ -251,7 +251,7 @@
                             <span class="badge text-bg-light border d-inline-flex align-items-center gap-1 py-2 px-2"
                                   data-bs-toggle="tooltip" data-bs-placement="top"
                                   title="<?= htmlspecialchars($licence['code'] . ' — ' . $licence['name']) ?>">
-                                <i class="bi <?= htmlspecialchars($licence['icon']) ?> text-primary"></i>
+                                <span><?= htmlspecialchars($licence['icon']) ?></span>
                                 <span><?= htmlspecialchars($licence['code']) ?></span>
                             </span>
                         <?php endforeach; ?>

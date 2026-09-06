@@ -9,6 +9,7 @@ use App\Enum\LicenceAssignmentType;
 use App\Enum\SystemRole;
 use App\Service\LicenceService;
 use App\Service\LoggerService;
+use App\Service\UserService;
 
 /**
  * LicenceController
@@ -49,13 +50,21 @@ class LicenceController extends Controller
             }
         }
 
+        $canAssign = $this->licenceService->userCanAssign($_SESSION['user_roles'] ?? []);
+
+        // Username list for the assign modal datalist. Loaded only for
+        // assigners (ADMIN + enabled Discord roles): regular users viewing
+        // the catalogue never need the full username list.
+        $assignableUsers = $canAssign ? (new UserService())->findAll() : [];
+
         $this->render('licences/index', [
             'pageTitle'          => trans('licences.title'),
             'licences'           => $licences,
             'vehiclesByLicence'  => $vehiclesByLicence,
             'myLicenceIds'       => $myLicenceIds,
             'canManage'          => user_can(SystemRole::ADMIN),
-            'canAssign'          => $this->licenceService->userCanAssign($_SESSION['user_roles'] ?? []),
+            'canAssign'          => $canAssign,
+            'assignableUsers'    => $assignableUsers,
         ]);
     }
 
@@ -264,7 +273,7 @@ class LicenceController extends Controller
             'code'            => $this->getPostString('code'),
             'name'            => $this->getPostString('name'),
             'description'     => $this->getPostString('description'),
-            'icon'            => $this->getPostString('icon', 'bi-card-checklist'),
+            'icon'            => $this->getPostString('icon', '🪪'),
             'assignment_type' => $type,
             'vehicle_ids'     => array_map('intval', $_POST['vehicle_ids'] ?? []),
             'career_filter'   => $_POST['career_filter'] ?? [],

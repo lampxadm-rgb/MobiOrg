@@ -24,18 +24,18 @@ foreach ($items as $item) {
 }
 ?>
 <div class="modal fade" id="tradeApproveModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-lg">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable modal-dialog-centered">
         <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="bi bi-check2-circle me-2"></i><?= trans('assets.trading.approve_order_title') ?></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
             <form method="post" action="/assets/trade-manage" id="tradeApproveMultiForm">
                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                 <input type="hidden" name="action" value="approve">
                 <input type="hidden" name="portal_order_id" value="<?= (int)$order['id'] ?>">
                 <input type="hidden" name="return_to" value="/assets/merchant">
 
-                <div class="modal-header">
-                    <h5 class="modal-title"><i class="bi bi-check2-circle me-2"></i><?= trans('assets.trading.approve_order_title') ?></h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-                </div>
                 <div class="modal-body">
                     <div class="mb-3">
                         <small class="text-muted d-block"><?= trans('assets.trading.buyer_org') ?></small>
@@ -118,7 +118,7 @@ foreach ($items as $item) {
 
                     <!-- Total preview -->
                     <div class="mb-3">
-                        <div class="card card-body bg-light">
+                        <div class="card card-body">
                             <div class="d-flex justify-content-between">
                                 <span><?= trans('assets.trading.total') ?></span>
                                 <strong id="tradeApproveTotal">— aUEC</strong>
@@ -126,14 +126,14 @@ foreach ($items as $item) {
                         </div>
                     </div>
                 </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal"><?= trans('app.cancel') ?></button>
-                    <button type="submit" class="btn btn-success" <?= $hasUnresolvable ? 'disabled' : '' ?>>
-                        <span class="spinner-grow spinner-grow-sm d-none" id="tradeApproveSpinner"></span>
-                        <i class="bi bi-check2 me-1"></i><?= trans('assets.trading.approve') ?>
-                    </button>
-                </div>
             </form>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal"><?= trans('app.cancel') ?></button>
+                <button type="submit" form="tradeApproveMultiForm" class="btn btn-success" <?= $hasUnresolvable ? 'disabled' : '' ?>>
+                    <span class="spinner-grow spinner-grow-sm d-none" id="tradeApproveSpinner"></span>
+                    <i class="bi bi-check2 me-1"></i><?= trans('assets.trading.approve') ?>
+                </button>
+            </div>
         </div>
     </div>
 </div>

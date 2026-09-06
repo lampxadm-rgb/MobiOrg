@@ -2,6 +2,10 @@
 /**
  * Licence holders list (HTMX partial, refreshed after assign/revoke).
  *
+ * The Revoke buttons are plain .revoke-btn buttons: the #revokeLicenceModal
+ * confirm modal and its event-delegation JS live in templates/licences/index.php
+ * (this partial is re-injected by HTMX, so handlers cannot be attached directly).
+ *
  * Variables:
  * @var array<string, mixed>|null $licence licence row (or null)
  * @var array<int, array<string, mixed>> $holders holder rows:
@@ -28,15 +32,12 @@ $licenceService = new LicenceService();
                     </div>
                 </div>
                 <?php if (($licence['id'] ?? 0) > 0): ?>
-                    <form method="post" action="/licences/revoke" class="d-inline"
-                          onsubmit="return confirm(<?= htmlspecialchars(json_encode(trans('licences.confirm_revoke'), JSON_UNESCAPED_UNICODE)) ?>)">
-                        <?php require __DIR__ . '/../../partials/form_csrf.php'; ?>
-                        <input type="hidden" name="licence_id" value="<?= (int)$licence['id'] ?>">
-                        <input type="hidden" name="user_id" value="<?= (int)$holder['user_id'] ?>">
-                        <button type="submit" class="btn btn-sm btn-outline-danger">
-                            <i class="bi bi-x-circle me-1"></i><?= trans('licences.revoke') ?>
-                        </button>
-                    </form>
+                    <button type="button" class="btn btn-sm btn-outline-danger revoke-btn"
+                            data-licence-id="<?= (int)$licence['id'] ?>"
+                            data-user-id="<?= (int)$holder['user_id'] ?>"
+                            data-user-name="<?= htmlspecialchars($holder['user_username'] ?? ('#' . $holder['user_id'])) ?>">
+                        <i class="bi bi-x-circle me-1"></i><?= trans('licences.revoke') ?>
+                    </button>
                 <?php endif; ?>
             </div>
         <?php endforeach; ?>

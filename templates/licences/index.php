@@ -11,7 +11,9 @@
  *
  * Also includes (modals, only rendered when needed):
  * - licence_form.php        create/edit modal (ADMIN)
- * - licence_assign_modal.php assign/revoke modal (ADMIN + assigners)
+ * - licence_assign_modal.php assign modal (ADMIN + assigners)
+ * - #deleteLicenceModal      delete confirm modal (ADMIN)
+ * - #revokeLicenceModal     revoke confirm modal (ADMIN + assigners)
  * Uses App\Service\LicenceService for labels.
  */
 use App\Service\LicenceService;
@@ -49,7 +51,7 @@ $service = new LicenceService();
                             <div class="d-flex align-items-start gap-3 mb-2">
                                 <span class="flex-shrink-0 d-inline-flex align-items-center justify-content-center rounded fs-3"
                                       style="width: 56px; height: 56px;">
-                                    <i class="bi <?= htmlspecialchars($licence['icon']) ?>"></i>
+                                    <?= htmlspecialchars($licence['icon']) ?>
                                 </span>
                                 <div class="flex-grow-1">
                                     <div class="d-flex align-items-center gap-2 flex-wrap">
@@ -95,11 +97,34 @@ $service = new LicenceService();
                                         <div class="text-muted mt-1"><?= implode(' &middot; ', $parts) ?></div>
                                     </div>
                                 <?php endif; ?>
-                                <div class="text-muted mt-1">
+                                <div class="text-muted mt-1 position-relative">
                                     <i class="bi bi-collection me-1"></i>
                                     <?= count($vehicles) ?> <?= trans('licences.vehicles_count') ?>
                                     <?php if ($vehicles !== []): ?>— <?= htmlspecialchars(implode(', ', array_slice(array_column($vehicles, 'name'), 0, 3))) ?>
-                                        <?php if (count($vehicles) > 3): ?> <span class="text-muted"><?= str_replace(':count', (string)(count($vehicles) - 3), trans('licences.and_others')) ?></span><?php endif; ?>
+                                        <?php if (count($vehicles) > 3): ?> <span class="text-muted"><?= str_replace(':count', (string)(count($vehicles) - 3), trans('licences.and_others')) ?></span>
+                                            <button type="button" class="btn btn-sm btn-link p-0 align-baseline licence-vehicles-toggle" data-lid="<?= $lid ?>"
+                                                    aria-expanded="false" aria-controls="licence-vehicles-overlay-<?= $lid ?>"
+                                                    title="<?= htmlspecialchars(trans('licences.show_all_vehicles')) ?>"
+                                                    aria-label="<?= htmlspecialchars(trans('licences.show_all_vehicles')) ?>">
+                                                <i class="bi bi-chevron-down"></i> <span class="licence-vehicles-toggle-label"><?= htmlspecialchars(trans('licences.show_all_vehicles')) ?></span>
+                                            </button>
+                                            <!-- Floating overlay: absolutely positioned so it floats OVER the cards below without resizing this card -->
+                                            <div id="licence-vehicles-overlay-<?= $lid ?>"
+                                                 class="licence-vehicles-overlay bg-body border rounded-3 shadow text-body"
+                                                 style="display: none; position: absolute; top: 100%; left: 0; right: 0; margin-top: 0.25rem; z-index: 1060;">
+                                                <div class="d-flex align-items-center justify-content-between gap-2 px-2 py-1 border-bottom small fw-bold">
+                                                    <span><?= count($vehicles) ?> <?= trans('licences.vehicles_count') ?></span>
+                                                    <button type="button" class="btn btn-sm p-0 text-muted licence-vehicles-close" data-lid="<?= $lid ?>"
+                                                            title="<?= htmlspecialchars(trans('common.close')) ?>"
+                                                            aria-label="<?= htmlspecialchars(trans('common.close')) ?>">
+                                                        <i class="bi bi-x-lg"></i>
+                                                    </button>
+                                                </div>
+                                                <div class="small px-2 py-2" style="max-height: 240px; overflow-y: auto;">
+                                                    <?= htmlspecialchars(implode(', ', array_column($vehicles, 'name'))) ?>
+                                                </div>
+                                            </div>
+                                        <?php endif; ?>
                                     <?php endif; ?>
                                 </div>
                             </div>
@@ -108,7 +133,7 @@ $service = new LicenceService();
                             <div class="card-footer d-flex gap-2 justify-content-end">
                                 <?php if ($canManage): ?>
                                     <button class="btn btn-sm btn-outline-secondary"
-                                            onclick="editLicence(<?= json_encode([
+                                            onclick="editLicence(<?= htmlspecialchars(json_encode([
                                                 'id' => $lid,
                                                 'code' => $licence['code'],
                                                 'name' => $licence['name'],
@@ -120,17 +145,14 @@ $service = new LicenceService();
                                                 'career_filter' => $careers ?? [],
                                                 'role_filter' => $roles ?? [],
                                                 'size_filter' => $sizes ?? [],
-                                            ], JSON_UNESCAPED_UNICODE) ?>)">
+                                            ], JSON_UNESCAPED_UNICODE), ENT_QUOTES) ?>)">
                                         <i class="bi bi-pencil me-1"></i><?= trans('app.edit') ?>
                                     </button>
-                                    <form method="post" action="/licences/delete" class="d-inline"
-                                          onsubmit="return confirm(<?= htmlspecialchars(json_encode(trans('licences.confirm_delete'), JSON_UNESCAPED_UNICODE)) ?>)">
-                                        <?php require __DIR__ . '/../partials/form_csrf.php'; ?>
-                                        <input type="hidden" name="licence_id" value="<?= $lid ?>">
-                                        <button type="submit" class="btn btn-sm btn-outline-danger">
-                                            <i class="bi bi-trash me-1"></i><?= trans('app.delete') ?>
-                                        </button>
-                                    </form>
+                                    <button type="button" class="btn btn-sm btn-outline-danger"
+                                            data-bs-toggle="modal" data-bs-target="#deleteLicenceModal"
+                                            data-licence-id="<?= $lid ?>">
+                                        <i class="bi bi-trash me-1"></i><?= trans('app.delete') ?>
+                                    </button>
                                 <?php endif; ?>
                                 <?php if ($canAssign): ?>
                                     <button class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#licenceAssignModal"
@@ -156,7 +178,63 @@ $service = new LicenceService();
     <?php endif; ?>
 
     <?php if ($canAssign): ?>
-        <?php $this->renderPartial('licences/partials/licence_assign_modal'); ?>
+        <?php $this->renderPartial('licences/partials/licence_assign_modal', [
+            'assignableUsers' => $assignableUsers ?? [],
+        ]); ?>
+    <?php endif; ?>
+
+    <?php if ($canManage): ?>
+        <!-- Delete licence confirm modal (rendered once, reused for every licence) -->
+        <div class="modal fade" id="deleteLicenceModal" tabindex="-1" aria-labelledby="deleteLicenceModalLabel" aria-hidden="true" data-bs-backdrop="static">
+            <div class="modal-dialog modal-dialog-centered">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="deleteLicenceModalLabel"><?= trans('licences.delete_modal_title') ?></h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= trans('common.close') ?>"></button>
+                    </div>
+                    <div class="modal-body"><?= trans('licences.confirm_delete') ?></div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('common.cancel') ?></button>
+                        <form method="post" action="/licences/delete" class="d-inline">
+                            <?php require __DIR__ . '/../partials/form_csrf.php'; ?>
+                            <input type="hidden" name="licence_id" id="deleteLicenceId" value="">
+                            <button type="submit" class="btn btn-danger">
+                                <i class="bi bi-trash me-1"></i><?= trans('app.delete') ?>
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+    <?php endif; ?>
+
+    <?php if ($canAssign): ?>
+        <!-- Revoke licence confirm modal (rendered once; opened from the holders list inside the assign modal) -->
+        <div class="modal fade" id="revokeLicenceModal" tabindex="-1" aria-labelledby="revokeLicenceModalLabel" aria-hidden="true" data-bs-backdrop="static">
+            <div class="modal-dialog modal-dialog-centered">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="revokeLicenceModalLabel"><?= trans('licences.revoke_modal_title') ?></h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= trans('common.close') ?>"></button>
+                    </div>
+                    <div class="modal-body">
+                        <?= trans('licences.confirm_revoke') ?>
+                        <div class="mt-1"><span class="fw-bold" id="revokeUserName"></span></div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('common.cancel') ?></button>
+                        <form method="post" action="/licences/revoke" class="d-inline">
+                            <?php require __DIR__ . '/../partials/form_csrf.php'; ?>
+                            <input type="hidden" name="licence_id" id="revokeLicenceId" value="">
+                            <input type="hidden" name="user_id" id="revokeUserId" value="">
+                            <button type="submit" class="btn btn-danger">
+                                <i class="bi bi-x-circle me-1"></i><?= trans('licences.revoke') ?>
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
     <?php endif; ?>
 
 </div>
@@ -184,10 +262,13 @@ $service = new LicenceService();
         if (c) c.innerHTML = '';
         var autoBox = document.getElementById('auto-preview');
         if (autoBox) autoBox.innerHTML = '';
-        // Reset icon preview
-        var iconSel = document.getElementById('licence-icon');
+        // Reset icon preview (input value restored by formEl.reset() above)
+        var iconInput = document.getElementById('licence-icon');
         var iconPrev = document.getElementById('licence-icon-preview');
-        if (iconSel && iconPrev) iconPrev.className = 'bi ' + (iconSel.value || 'bi-card-checklist');
+        if (iconInput && iconPrev) {
+            iconInput.value = '';
+            iconPrev.textContent = '🪪';
+        }
         setMode('manual');
     };
 
@@ -201,17 +282,11 @@ $service = new LicenceService();
         document.getElementById('licence-code').value = data.code;
         document.getElementById('licence-name').value = data.name;
         document.getElementById('licence-description').value = data.description;
-        var iconSel = document.getElementById('licence-icon');
-        if (iconSel) {
-            // Option may not exist in the curated list if it was set differently — add it
-            if (data.icon && !iconSel.querySelector('option[value="' + data.icon + '"]')) {
-                var opt = document.createElement('option');
-                opt.value = data.icon; opt.textContent = data.icon;
-                iconSel.appendChild(opt);
-            }
-            iconSel.value = data.icon;
+        var iconInput = document.getElementById('licence-icon');
+        if (iconInput) {
+            iconInput.value = data.icon || '';
             var iconPrev = document.getElementById('licence-icon-preview');
-            if (iconPrev) iconPrev.className = 'bi ' + data.icon;
+            if (iconPrev) iconPrev.textContent = iconInput.value.trim() || '🪪';
         }
 
         // Mode
@@ -270,6 +345,99 @@ $service = new LicenceService();
         if (hidden) hidden.value = '';
     };
 
+    // Delete licence confirm modal: fill the licence id from the trigger button
+    var deleteModalEl = document.getElementById('deleteLicenceModal');
+    if (deleteModalEl) {
+        deleteModalEl.addEventListener('show.bs.modal', function(e) {
+            var btn = e.relatedTarget;
+            if (btn) document.getElementById('deleteLicenceId').value = btn.getAttribute('data-licence-id') || '';
+        });
+    }
+
+    // Revoke licence: the buttons live inside the HTMX holders partial
+    // (re-injected on every refresh), so wire them via event delegation.
+    document.addEventListener('click', function(e) {
+        var btn = e.target && e.target.closest ? e.target.closest('.revoke-btn') : null;
+        if (!btn) return;
+        e.preventDefault();
+        var revokeModalEl = document.getElementById('revokeLicenceModal');
+        if (!revokeModalEl) return;
+        document.getElementById('revokeLicenceId').value = btn.getAttribute('data-licence-id') || '';
+        document.getElementById('revokeUserId').value = btn.getAttribute('data-user-id') || '';
+        var nameSpan = document.getElementById('revokeUserName');
+        if (nameSpan) nameSpan.textContent = btn.getAttribute('data-user-name') || '';
+        var openRevoke = function() {
+            var m = bootstrap.Modal.getInstance(revokeModalEl);
+            if (!m) m = new bootstrap.Modal(revokeModalEl);
+            m.show();
+        };
+        // The revoke button sits inside the assign modal: hide it first and
+        // chain-open the revoke modal once hidden (avoids stacked-modal issues)
+        var assignModalEl = document.getElementById('licenceAssignModal');
+        if (assignModalEl && assignModalEl.classList.contains('show')) {
+            var assignModal = bootstrap.Modal.getInstance(assignModalEl) || new bootstrap.Modal(assignModalEl);
+            assignModalEl.addEventListener('hidden.bs.modal', openRevoke, { once: true });
+            assignModal.hide();
+        } else {
+            openRevoke();
+        }
+    });
+
+    // Catalogue vehicle overlay: floating panel with the FULL vehicle list.
+    // Absolutely positioned above the coverage line — it floats OVER the cards
+    // below WITHOUT resizing the licence card. Only one open at a time; closes
+    // on toggle re-click, explicit × button, outside click, and Escape.
+    var showAllLabel = <?= json_encode(trans('licences.show_all_vehicles'), JSON_UNESCAPED_UNICODE) ?>;
+    var hideAllLabel = <?= json_encode(trans('licences.hide_all_vehicles'), JSON_UNESCAPED_UNICODE) ?>;
+
+    function setVehicleOverlay(btn, expanded) {
+        var panel = document.getElementById('licence-vehicles-overlay-' + (btn.getAttribute('data-lid') || ''));
+        if (panel) panel.style.display = expanded ? 'block' : 'none';
+        btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+        btn.setAttribute('title', expanded ? hideAllLabel : showAllLabel);
+        btn.setAttribute('aria-label', expanded ? hideAllLabel : showAllLabel);
+        var icon = btn.querySelector('.bi');
+        if (icon) {
+            icon.classList.toggle('bi-chevron-down', !expanded);
+            icon.classList.toggle('bi-chevron-up', expanded);
+        }
+        var label = btn.querySelector('.licence-vehicles-toggle-label');
+        if (label) label.textContent = expanded ? hideAllLabel : showAllLabel;
+    }
+
+    function closeAllVehicleOverlays(except) {
+        document.querySelectorAll('.licence-vehicles-toggle[aria-expanded="true"]').forEach(function(b) {
+            if (b !== except) setVehicleOverlay(b, false);
+        });
+    }
+
+    document.addEventListener('click', function(e) {
+        var t = (e.target && e.target.closest) ? e.target : null;
+        if (!t) return;
+        var closeBtn = t.closest('.licence-vehicles-close');
+        if (closeBtn) {
+            e.preventDefault();
+            var owner = document.querySelector('.licence-vehicles-toggle[data-lid="' + (closeBtn.getAttribute('data-lid') || '') + '"]');
+            if (owner) setVehicleOverlay(owner, false);
+            return;
+        }
+        var toggle = t.closest('.licence-vehicles-toggle');
+        if (toggle) {
+            e.preventDefault();
+            var isOpen = toggle.getAttribute('aria-expanded') === 'true';
+            closeAllVehicleOverlays(isOpen ? null : toggle);
+            setVehicleOverlay(toggle, !isOpen);
+            return;
+        }
+        // Outside click (not inside an open panel) closes any open overlay
+        if (!t.closest('.licence-vehicles-overlay')) closeAllVehicleOverlays(null);
+    });
+
+    document.addEventListener('keydown', function(e) {
+        if (e.key !== 'Escape') return;
+        closeAllVehicleOverlays(null);
+    });
+
     // Switch manual/auto section visibility
     function setMode(mode) {
         var manual = document.getElementById('licence-mode-manual');
@@ -290,12 +458,18 @@ $service = new LicenceService();
         }
     }
 
-    // Icon live preview
-    document.addEventListener('change', function(e) {
+    // Icon live preview (free-text emoji input: update as the user types)
+    document.addEventListener('input', function(e) {
         if (e.target && e.target.id === 'licence-icon') {
             var prev = document.getElementById('licence-icon-preview');
-            if (prev) prev.className = 'bi ' + (e.target.value || 'bi-card-checklist');
+            if (prev) {
+                var val = (e.target.value || '').trim();
+                prev.textContent = val || '🪪';
+            }
         }
+    });
+
+    document.addEventListener('change', function(e) {
         if (e.target && (e.target.name === 'career_filter[]' || e.target.name === 'role_filter[]' || e.target.name === 'size_filter[]')) {
             refreshPreview();
         }

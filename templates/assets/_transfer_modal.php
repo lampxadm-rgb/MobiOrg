@@ -13,11 +13,11 @@ use App\Enum\SystemRole;
                 <h5 class="modal-title"><i class="bi bi-send-fill me-2"></i> <?= trans('assets.transfer_asset') ?></h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= trans('common.close') ?>"></button>
             </div>
-            <form method="POST" action="/assets/transfer">
+            <form method="POST" action="/assets/transfer" id="transfer-asset-form">
                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
                 <input type="hidden" name="asset_id" value="<?= $asset->id ?>">
                 <input type="hidden" name="return_path" value="<?= htmlspecialchars($returnPath ?? '') ?>">
-                
+
                 <div class="modal-body">
                     <p class="mb-3">
                         <?= trans('assets.transfer_intro') ?> <strong><?= htmlspecialchars($asset->name) ?></strong>
@@ -60,11 +60,11 @@ use App\Enum\SystemRole;
                         <textarea class="form-control" name="notes" rows="2" placeholder="<?= trans('assets.reason_transfer') ?>"></textarea>
                     </div>
                 </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('common.cancel') ?></button>
-                    <button type="submit" class="btn btn-warning text-dark fw-bold"><i class="bi bi-send me-2"></i><?= trans('assets.confirm_transfer') ?></button>
-                </div>
             </form>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('common.cancel') ?></button>
+                <button type="submit" form="transfer-asset-form" class="btn btn-warning text-dark fw-bold"><i class="bi bi-send me-2"></i><?= trans('assets.confirm_transfer') ?></button>
+            </div>
         </div>
     </div>
 </div>

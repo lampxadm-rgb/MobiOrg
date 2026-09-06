@@ -101,8 +101,8 @@
                                 <?php $rowLicences = $licencesByUser[(int)$user->id] ?? []; ?>
                                 <?php if ($rowLicences !== []): ?>
                                     <?php foreach (array_slice($rowLicences, 0, 5) as $licence): ?>
-                                        <i class="bi <?= htmlspecialchars($licence['icon']) ?> text-primary me-1"
-                                           title="<?= htmlspecialchars($licence['code'] . ' — ' . $licence['name']) ?>"></i>
+                                        <span class="me-1"
+                                              title="<?= htmlspecialchars($licence['code'] . ' — ' . $licence['name']) ?>"><?= htmlspecialchars($licence['icon']) ?></span>
                                     <?php endforeach; ?>
                                     <?php if (count($rowLicences) > 5): ?>
                                         <span class="badge text-bg-secondary" title="<?= htmlspecialchars(implode(', ', array_column($rowLicences, 'code'))) ?>">+<?= count($rowLicences) - 5 ?></span>

@@ -34,13 +34,51 @@ class RoleService
 
     /**
      * Syncs roles provided by the Discord Bot.
-     * Updates names, inserts new roles (without system access).
-     * @param array $rolesData List of ['id' => '...', 'name' => '...']
+     *
+     * The payload is the FULL list of current guild roles (see
+     * sync_all_roles in bot/dsc_portal.py: every role except @everyone and
+     * integration-managed roles). This method reconciles the whole table:
+     *
+     *  1. PRUNE — deletes rows whose discord_role_id is NOT in the payload.
+     *     Roles deleted on Discord must disappear from role_configurations:
+     *     a deleted role's mapping is permanently dead (a re-created role
+     *     gets a new snowflake ID) and a stale row with a system_role
+     *     configured (e.g. admin) would keep granting privileges to users
+     *     whose cached users.discord_roles still contain the old ID.
+     *  2. UPSERT — inserts new roles (without system access) and updates
+     *     the names of existing ones.
+     *
+     * Both steps run in a single transaction. Stale role IDs remaining in
+     * users.discord_roles JSON caches become harmless after the prune:
+     * hasSystemRole() no longer maps them.
+     *
+     * @param array $rolesData Full list of current guild roles: ['id' => '...', 'name' => '...']
+     * @return array{synced: int, pruned: int} Counts for logging
      */
-    public function syncDiscordRoles(array $rolesData): void
+    public function syncDiscordRoles(array $rolesData): array
     {
+        // Normalize: keep only entries with a non-empty id. The prune list and
+        // the upsert loop must work on the SAME set — a null id in the NOT IN
+        // list would make the predicate never match (silently disabling the
+        // prune), so ids are filtered once up front.
+        $roleIds = [];
+        $cleanRoles = [];
+        foreach ($rolesData as $role) {
+            if (empty($role['id'])) continue;
+            $cleanRoles[] = $role;
+            $roleIds[] = (string)$role['id'];
+        }
+
+        // Defensive guard: an empty payload would prune the ENTIRE table.
+        // The bot always sends the full guild role list (a guild cannot have
+        // zero roles — @everyone always exists and is just filtered out),
+        // so an empty list means a malformed payload — do nothing.
+        if ($cleanRoles === []) {
+            return ['synced' => 0, 'pruned' => 0];
+        }
+
         $db = Database::getInstance()->getConnection();
-        
+
         // Prepare statement for Insert/Update
         // Postgres ON CONFLICT syntax
         $stmt = $db->prepare("
@@ -50,15 +88,24 @@ class RoleService
             DO UPDATE SET discord_role_name = EXCLUDED.discord_role_name
         ");
 
+        // Prune statement — deletes rows not present in the payload
+        $placeholders = implode(',', array_fill(0, count($roleIds), '?'));
+        $pruneStmt = $db->prepare("
+            DELETE FROM role_configurations
+            WHERE discord_role_id NOT IN ($placeholders)
+        ");
+
         $db->beginTransaction();
         try {
-            foreach ($rolesData as $role) {
-                if (empty($role['id'])) continue;
+            foreach ($cleanRoles as $role) {
                 $stmt->execute([
                     $role['id'],
                     $role['name'] ?? trans('roles.unknown_role')
                 ]);
             }
+
+            $pruneStmt->execute($roleIds);
+            $pruned = $pruneStmt->rowCount();
             $db->commit();
         } catch (\Exception $e) {
             $db->rollBack();
@@ -69,6 +116,8 @@ class RoleService
         $this->roleMap = [];
         $this->roleData = [];
         $this->loaded = false;
+
+        return ['synced' => count($cleanRoles), 'pruned' => $pruned];
     }
 
     public function getSystemRole(string $discordRoleId): ?SystemRole

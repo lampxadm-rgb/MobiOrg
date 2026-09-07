@@ -60,11 +60,18 @@ class BotController extends Controller
             return $this->jsonResponse(['error' => trans('api.errors.invalid_json_payload'), 'debug' => $input], 400);
         }
 
-        // 3. Sync
+        // 3. Sync (full reconciliation: upsert + prune of roles deleted on Discord)
         try {
-            $this->roleService->syncDiscordRoles($input['roles']);
-            $this->logger->info('API', 'SyncRoles success', ['count' => count($input['roles'])]);
-            return $this->jsonResponse(['status' => 'ok', 'count' => count($input['roles'])]);
+            $result = $this->roleService->syncDiscordRoles($input['roles']);
+            $this->logger->info('API', 'SyncRoles success', [
+                'count' => $result['synced'],
+                'pruned' => $result['pruned'],
+            ]);
+            return $this->jsonResponse([
+                'status' => 'ok',
+                'count' => $result['synced'],
+                'pruned' => $result['pruned'],
+            ]);
         } catch (\Exception $e) {
             $this->logger->error('API', 'SyncRoles failed', ['error' => $e->getMessage()]);
             return $this->jsonResponse(['error' => $e->getMessage()], 500);

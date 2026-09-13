@@ -76,7 +76,98 @@ class UserVehicleService
         return $vehicles;
     }
 
-    
+        /**
+     * Org fleet view: ALL vehicles of ALL users, grouped by vehicle.
+     *
+     * Returns one entry per distinct vehicle (grouped by scw_vehicles.id)
+     * with its metadata (name, photo, manufacturer, size) plus the full list
+     * of owner rows. Loaner rows are included as owner entries with
+     * is_loaner=true (a user can appear twice for the same vehicle — own
+     * pledge/in-game row plus a loaner row coexist by design).
+     *
+     * Structure per vehicle:
+     * [
+     *   'vehicle' => ['vehicle_id', 'name', 'photo', 'manufacturer_name',
+     *                'manufacturer_code', 'size_class', 'production_status'],
+     *   'owners'  => [['user_id', 'username', 'is_loaner', 'pledge'], ...],
+     *   'total'        => total owner rows (direct + loaner),
+     *   'loaner_count' => owner rows that are loaners,
+     * ]
+     *
+     * Sorted by manufacturer name, then vehicle name (SQL), owners sorted
+     * by username. Excludes concept stubs implicitly: users_vehicles rows can
+     * only be created through the add-vehicle dropdown / loaner resolution,
+     * both of which prefer real (uuid) rows.
+     *
+     * Filters (2026-09-13): pledge rows are ALWAYS included. The two flags
+     * control loaner rows and own in-game rows (pledge = 0, not a loaner)
+     * respectively. A vehicle whose every owner row is filtered out simply
+     * disappears from the result. Counts (total/loaner_count) reflect the
+     * filtered rows, so the UI badges stay consistent with what is shown.
+     */
+    public function getFleetGroupedByVehicle(bool $includeLoaners = true, bool $includeInGame = true): array
+    {
+        $conditions = [];
+        if (!$includeLoaners) {
+            $conditions[] = 'uv.loaner_source_id IS NULL';
+        }
+        if (!$includeInGame) {
+            // Exclude own in-game rows, but keep pledges AND loaners (a loaner
+            // row is granted by a pledge — the sponsor stays visible either way).
+            $conditions[] = '(uv.pledge = 1 OR uv.loaner_source_id IS NOT NULL)';
+        }
+        $where = $conditions !== [] ? 'WHERE ' . implode(' AND ', $conditions) : '';
+
+        $pdo = $this->db->getConnection();
+        $stmt = $pdo->prepare("
+            SELECT v.id AS vehicle_id, v.name, v.photo_url AS photo,
+                   v.manufacturer_name, v.manufacturer_code, v.size_class,
+                   v.production_status,
+                   u.id AS user_id, u.username,
+                   (uv.loaner_source_id IS NOT NULL) AS is_loaner,
+                   uv.pledge
+            FROM users_vehicles uv
+            JOIN scw_vehicles v ON uv.vehicle = v.id
+            JOIN users u ON u.id = uv.user_id
+            {$where}
+            ORDER BY v.manufacturer_name ASC NULLS LAST, v.name ASC, u.username ASC
+        ");
+        $stmt->execute();
+
+        $fleet = [];
+        foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $vehicleId = (int)$row['vehicle_id'];
+            if (!isset($fleet[$vehicleId])) {
+                $fleet[$vehicleId] = [
+                    'vehicle' => [
+                        'vehicle_id'        => $vehicleId,
+                        'name'              => $row['name'],
+                        'photo'             => $row['photo'],
+                        'manufacturer_name' => $row['manufacturer_name'],
+                        'manufacturer_code' => $row['manufacturer_code'],
+                        'size_class'        => $row['size_class'],
+                        'production_status' => $row['production_status'],
+                    ],
+                    'owners'      => [],
+                    'total'       => 0,
+                    'loaner_count' => 0,
+                ];
+            }
+            $isLoaner = (bool)$row['is_loaner'];
+            $fleet[$vehicleId]['owners'][] = [
+                'user_id'   => (int)$row['user_id'],
+                'username'  => $row['username'],
+                'is_loaner' => $isLoaner,
+                'pledge'    => (bool)$row['pledge'],
+            ];
+            $fleet[$vehicleId]['total']++;
+            if ($isLoaner) {
+                $fleet[$vehicleId]['loaner_count']++;
+            }
+        }
+
+        return array_values($fleet);
+    }
     public function getUserVehicle(int $userId, int $userVehicleId): ?UserVehicle
     {
         $pdo = $this->db->getConnection();

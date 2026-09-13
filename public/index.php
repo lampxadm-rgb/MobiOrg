@@ -328,6 +328,7 @@ $routes = [
 
     // --- VEHICLES (DI controller) ---
     'GET /vehicles'                 => [\App\Controller\VehicleController::class, 'index'],
+    'GET /vehicles/fleet'           => [\App\Controller\VehicleController::class, 'fleet'],
     'POST /vehicles/add'            => [\App\Controller\VehicleController::class, 'add'],
     'POST /vehicles/delete'         => [\App\Controller\VehicleController::class, 'delete'],
     'POST /vehicles/update-loaners' => [\App\Controller\VehicleController::class, 'updateLoaners'],

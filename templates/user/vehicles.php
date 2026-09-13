@@ -44,15 +44,20 @@
 
         <div class="d-flex justify-content-between align-items-center border-bottom pb-2 mb-3">
             <h3 class="mb-0"><?= trans('vehicles.list') ?></h3>
-            <form action="/vehicles/update-loaners" method="POST" class="d-inline">
-    <?= csrf_field() ?>
-                <button type="submit" class="btn btn-secondary btn-sm">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-arrow-clockwise" viewBox="0 0 16 16">
-                      <path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2v1z"/>
-                      <path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466z"/>
-                    </svg> <?= trans('vehicles.update_loaners') ?>
-                </button>
-            </form>
+            <div class="d-flex gap-2 align-items-center">
+                <a href="/vehicles/fleet" class="btn btn-secondary btn-sm">
+                    <i class="bi bi-people-fill"></i> <?= trans('vehicles.fleet') ?>
+                </a>
+                <form action="/vehicles/update-loaners" method="POST" class="d-inline">
+                    <?= csrf_field() ?>
+                    <button type="submit" class="btn btn-secondary btn-sm">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-arrow-clockwise" viewBox="0 0 16 16">
+                          <path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2v1z"/>
+                          <path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466z"/>
+                        </svg> <?= trans('vehicles.update_loaners') ?>
+                    </button>
+                </form>
+            </div>
         </div>
 
         <div class="table-responsive">

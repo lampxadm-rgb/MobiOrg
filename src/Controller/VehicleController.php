@@ -43,6 +43,28 @@ class VehicleController extends Controller
         ]);
     }
 
+    /**
+     * Org fleet page (/vehicles/fleet): all users' vehicles grouped by
+     * vehicle. Visible to every authenticated user (same policy as /members);
+     * the router-level auth guard covers guests and the constructor re-checks
+     * as defense-in-depth. Pledge rows are always shown; the loaners/ingame
+     * GET params toggle the other two row types (checkbox filters, default on).
+     */
+    public function fleet(): void
+    {
+        $showLoaners = $this->getQuery('loaners', '1') !== '0';
+        $showInGame = $this->getQuery('ingame', '1') !== '0';
+        $fleet = $this->vehicleService->getFleetGroupedByVehicle($showLoaners, $showInGame);
+
+        $this->render('user/fleet', [
+            'title' => trans('vehicles.fleet'),
+            'pageTitle' => trans('vehicles.fleet'),
+            'fleet' => $fleet,
+            'showLoaners' => $showLoaners,
+            'showInGame' => $showInGame,
+        ]);
+    }
+
         public function view(int $id): void
     {
         $user = $this->auth->getCurrentUser();

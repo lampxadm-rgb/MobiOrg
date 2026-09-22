@@ -440,6 +440,87 @@ class StarCommsService
         return count($this->getNetRoster($netUid)) === 0;
     }
 
+    /**
+     * All active nets on the shard with their real names.
+     *
+     * Reads ``/api/v1/status`` (same call used by buildNetIdMap) and returns
+     * a uid => name map including the public net. Used by the external-orgs
+     * panel to resolve real net names for the assignment dropdown and to
+     * validate that a manually-supplied net UID still exists on the shard.
+     *
+     * @return array<string,string>|null  Map netUid => net name, or null on
+     *                                     API failure.
+     */
+    public function getShardNets(): ?array
+    {
+        $map = [];
+        try {
+            $status = $this->request('GET', '/api/v1/status');
+            $nets   = $status['nets'] ?? [];
+            if (is_array($nets)) {
+                foreach ($nets as $net) {
+                    $uid  = (string)($net['uid'] ?? ($net['netUid'] ?? ''));
+                    $name = (string)($net['name'] ?? '');
+                    if ($uid !== '') {
+                        $map[$uid] = $name;
+                    }
+                }
+            }
+            $pub = $status['publicNet'] ?? null;
+            if (is_array($pub)) {
+                $uid  = (string)($pub['uid'] ?? ($pub['netUid'] ?? ''));
+                $name = (string)($pub['name'] ?? '');
+                if ($uid !== '') {
+                    $map[$uid] = $name;
+                }
+            }
+            return $map;
+        } catch (\Throwable $e) {
+            error_log('[StarComms] getShardNets() failed: ' . $e->getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Operators currently connected to the shard (unique by Discord user ID).
+     *
+     * Used by the external-orgs panel: the host picks the connected external
+     * member from a datalist instead of typing a raw snowflake. DisplayName
+     * is included when the API provides it, so the datalist can show a
+     * human-readable label ("DisplayName (userId)").
+     *
+     * @return array<int,array{userId: string, displayName: string}>|null
+     *     Unique connected operators, or null on API failure.
+     */
+    public function getRosterOperators(): ?array
+    {
+        try {
+            $data      = $this->request('GET', '/api/v1/roster');
+            $operators = $data['operators'] ?? ($data['roster'] ?? ($data['members'] ?? ($data['data'] ?? null)));
+            if (!is_array($operators)) {
+                $operators = [];
+            }
+
+            $seen = [];
+            $out  = [];
+            foreach ($operators as $op) {
+                $userId = (string)($op['userId'] ?? ($op['discordId'] ?? ($op['id'] ?? '')));
+                if ($userId === '' || isset($seen[$userId])) {
+                    continue;
+                }
+                $seen[$userId] = true;
+                $out[] = [
+                    'userId'      => $userId,
+                    'displayName' => (string)($op['displayName'] ?? ($op['name'] ?? ($op['username'] ?? ''))),
+                ];
+            }
+            return $out;
+        } catch (\Throwable $e) {
+            error_log('[StarComms] getRosterOperators() failed: ' . $e->getMessage());
+            return null;
+        }
+    }
+
     // ── Archive / Restore ────────────────────────────────────────────
     //
     // The Star Comms Archive subsystem (scope write:archive) lets us list

@@ -62,6 +62,22 @@
                     <i class="bi bi-box-arrow-right"></i> <?= trans('admin_collab.event_share_withdraw') ?>
                 </button>
             <?php endif; ?>
+            <?php if (!empty($starCommsOrgActive) && isset($canManageEvent) && $canManageEvent && empty($eventEnded)): ?>
+                <?php $useScBtn = (bool)($useStarComms ?? true); ?>
+                <?php if ($useScBtn): ?>
+                    <button class="btn btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#starCommsOffModal" title="<?= trans('events.starcomms_disable') ?>">
+                        <i class="bi bi-broadcast"></i> <?= trans('events.starcomms_usage_on_short') ?>
+                    </button>
+                <?php else: ?>
+                    <form action="/events/toggle-starcomms" method="POST" class="d-inline" id="starCommsOnForm">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="id" value="<?= htmlspecialchars($event['id']) ?>">
+                        <button type="submit" class="btn btn-outline-success" title="<?= trans('events.starcomms_enable') ?>">
+                            <i class="bi bi-broadcast"></i> <?= trans('events.starcomms_usage_off_short') ?>
+                        </button>
+                    </form>
+                <?php endif; ?>
+            <?php endif; ?>
         </div>
     </div>
 
@@ -123,6 +139,23 @@
                 $eType = $types[$event['entity_type'] ?? 3] ?? 'External';
             ?>
             <p class="mb-2"><strong><i class="bi bi-discord"></i> <?= trans('events.show.discord_type') ?></strong> <?= $eType ?></p>
+            <?php if (!empty($starCommsOrgActive)): ?>
+                <?php
+                    // Per-event Star Comms usage badge (org-level activation is
+                    // active). Shows whether THIS event uses Star Comms nets or
+                    // falls back to Discord voice channels for presence.
+                    $useSc = (bool)($useStarComms ?? true);
+                ?>
+                <p class="mb-2">
+                    <strong><i class="bi bi-broadcast"></i> <?= trans('events.starcomms_usage') ?></strong>
+                    <?php if ($useSc): ?>
+                        <span class="badge text-bg-success"><?= trans('events.starcomms_usage_on') ?></span>
+                    <?php else: ?>
+                        <span class="badge text-bg-secondary"><?= trans('events.starcomms_usage_off') ?></span>
+                        <small class="text-muted d-block mt-1"><?= trans('events.starcomms_presence_discord') ?></small>
+                    <?php endif; ?>
+                </p>
+            <?php endif; ?>
             <div class="mt-3">
                 <?= nl2br(htmlspecialchars(strip_tags($event['description']))) ?>
             </div>
@@ -306,12 +339,44 @@
                         <p class="text-muted small mb-2"><?= trans('admin_collab.event_share_no_participants') ?></p>
                     <?php endif; ?>
 
+                    <?php if (!empty($externalOrgNames)): ?>
+                        <div class="mt-2 small">
+                            <i class="bi bi-broadcast-pin text-warning"></i>
+                            <?= trans('events.external_orgs.external_badge') ?>:
+                            <?php foreach ($externalOrgNames as $idx => $extName): ?>
+                                <span class="badge text-bg-warning"><?= htmlspecialchars($extName) ?></span>
+                            <?php endforeach; ?>
+                        </div>
+                    <?php endif; ?>
+
                     <?php
                     // Metadata sync is handled automatically by cron/collab_sync.php
                     // (every 5 min). The manual "Sync Now" button has been removed
                     // — it was redundant with the cron job.
                     ?>
                 <?php endif; ?>
+            </div>
+        </div>
+        <?php endif; ?>
+
+        <?php
+        // ===================================================================
+        // STAR COMMS EXTERNAL-ORG RELAY (lazy-loaded HTMX panel).
+        // For event managers only, when Star Comms is active for this event
+        // (org Premium + per-event use_starcomms toggle) and the event has
+        // not ended. Lets the host manually register external (non-portal)
+        // orgs by Discord guild ID, share the shard launcher link, and
+        // assign their members to the event's nets.
+        // ===================================================================
+        if ($canManageEvent && $starCommsOrgActive && $useStarComms && empty($eventEnded)):
+        ?>
+        <div hx-get="/events/external-orgs?event_id=<?= (int)$event['id'] ?>"
+             hx-trigger="load" hx-swap="innerHTML">
+            <div class="card border-warning mb-3 mt-3">
+                <div class="card-body text-center py-4">
+                    <div class="spinner-grow spinner-grow-sm text-warning" role="status"></div>
+                    <span class="ms-2 text-muted small"><?= trans('events.external_orgs.loading') ?></span>
+                </div>
             </div>
         </div>
         <?php endif; ?>
@@ -569,6 +634,32 @@
             <input type="hidden" name="id" value="<?= htmlspecialchars($event['id']) ?>">
             <button type="submit" class="btn btn-danger" id="btnConfirmDelete">
                 <i class="bi bi-trash"></i> <?= trans('events.show.delete_event_btn') ?>
+            </button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+<?php endif; ?>
+<!-- Modal Conferma Disattivazione Star Comms per l'evento -->
+<?php if (!empty($starCommsOrgActive) && isset($canManageEvent) && $canManageEvent && empty($eventEnded) && !empty($useStarComms)): ?>
+<div class="modal fade" id="starCommsOffModal" tabindex="-1" aria-labelledby="starCommsOffModalLabel" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="starCommsOffModalLabel"><?= trans('events.starcomms_confirm_off_title') ?></h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <?= trans('events.starcomms_confirm_off_body') ?>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"><?= trans('events.show.cancel_btn') ?></button>
+        <form action="/events/toggle-starcomms" method="POST" class="d-inline" id="starCommsOffForm">
+    <?= csrf_field() ?>
+            <input type="hidden" name="id" value="<?= htmlspecialchars($event['id']) ?>">
+            <button type="submit" class="btn btn-danger" id="btnConfirmStarCommsOff">
+                <i class="bi bi-broadcast"></i> <?= trans('events.starcomms_disable') ?>
             </button>
         </form>
       </div>

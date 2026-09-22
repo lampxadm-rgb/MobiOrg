@@ -247,6 +247,18 @@ class EventController extends Controller
             }
         }
 
+        // Star Comms external (non-portal) org names — read-only badges in
+        // the cross-org relay area (visible to all viewers). Cheap local DB
+        // query; the management panel is lazy-loaded separately (managers
+        // only, via /events/external-orgs).
+        $externalOrgNames = [];
+        try {
+            $externalOrgNames = (new \App\Service\EventStarCommsExternalService())
+                ->getExternalOrgNames((int)$eventId);
+        } catch (\Throwable $e) {
+            error_log('[StarComms External] getExternalOrgNames failed for event ' . $eventId . ': ' . $e->getMessage());
+        }
+
         // Operation link + cash for the show page.
         // - If the event has a direct operation_id → use it.
         // - Else if sell_group=1 → look up the generic EVENT PENDING operation
@@ -280,11 +292,17 @@ class EventController extends Controller
             'existingShares' => $existingShares,
             'discoveryOrgs' => $discoveryOrgs,
             'starcommsLaunchers' => $starcommsLaunchers,
+            'externalOrgNames' => $externalOrgNames,
             'eventId' => $eventId,
             'eventEnded' => $eventEnded,
             'linkedOperationId' => $linkedOperationId,
             'operationCash' => $operationCash,
             'isSellGroup' => $isSellGroup,
+            // Per-event Star Comms toggle state (org-level activation is
+            // checked separately so the badge can distinguish "off for this
+            // event" from "org has no Star Comms").
+            'starCommsOrgActive' => (new \App\Service\StarCommsService())->isNetGenerationActive(),
+            'useStarComms' => (int)($event['use_starcomms'] ?? 1) === 1,
         ]);
     }
 
@@ -592,5 +610,94 @@ class EventController extends Controller
             $this->addFlash('danger', trans('events.messages.invalid_request'));
             $this->redirect('/events');
         }
+    }
+
+    /**
+     * Toggle the per-event Star Comms flag (discord_events.use_starcomms).
+     *
+     * Permission: same management set as squads/"Aggiorna" — admin, event
+     * creator, category manager, or CAPTAIN on a non-unit-role category
+     * (getEventAndCheckPerms). The org-level Star Comms activation
+     * (/admin/starcomms) is a prerequisite: without it there is nothing to
+     * toggle, so the request is rejected with a flash.
+     *
+     * Immediate effect (setEventStarCommsEnabled):
+     *   ON  → nets regenerated via generateStarCommsNets (idempotent)
+     *   OFF → squad nets + per-event leader net archived, leaders unassigned
+     *         from the permanent net, relay nets archived + host claim
+     *         released for locally-hosted shared events
+     *
+     * Guards: the event must not have ended (end_time in the future) — the
+     * attendance/presence semantics only make sense for a live event and
+     * finalization reads minutes_present at end_time.
+     */
+    public function toggleStarcomms(): void
+    {
+        if (!isset($_SESSION['user_id'])) {
+            $this->addFlash('danger', trans('events.messages.unauthorized'));
+            $this->redirect('/login');
+            return;
+        }
+
+        $eventId = (int)($_POST['id'] ?? 0);
+        if ($eventId <= 0) {
+            $this->addFlash('danger', trans('events.messages.invalid_request'));
+            $this->redirect('/events');
+            return;
+        }
+
+        $user = $this->userService->find((int)$_SESSION['user_id']);
+        if (!$user) {
+            $this->addFlash('danger', trans('events.messages.unauthorized'));
+            $this->redirect('/login');
+            return;
+        }
+
+        // Permission check (admin / creator / category-manager / CAPTAIN on
+        // non-unit-role). Redirects internally on failure.
+        $event = $this->getEventAndCheckPerms($eventId, $user);
+
+        // Org-level prerequisite: Star Comms must be active org-wide.
+        $starCommsService = new \App\Service\StarCommsService();
+        if (!$starCommsService->isNetGenerationActive()) {
+            $this->addFlash('warning', trans('events.errors.starcomms_org_disabled'));
+            $this->redirect('/events/show?id=' . $eventId);
+            return;
+        }
+
+        // Guard: cannot toggle an event that has already ended.
+        if ($event['end_time'] !== null && strtotime((string)$event['end_time']) <= time()) {
+            $this->addFlash('danger', trans('events.errors.event_ended_toggle'));
+            $this->redirect('/events/show?id=' . $eventId);
+            return;
+        }
+
+        // Read the current flag and flip it.
+        $eventSquadService = new \App\Service\EventSquadService();
+        $currentlyEnabled = $eventSquadService->isEventStarCommsEnabled($eventId);
+        $newEnabled = !$currentlyEnabled;
+
+        try {
+            $result = $eventSquadService->setEventStarCommsEnabled($eventId, $newEnabled);
+            if (!$result['ok']) {
+                $this->addFlash('danger', trans('events.errors.starcomms_toggle_failed'));
+            } else {
+                if ($newEnabled) {
+                    $this->addFlash('success', trans('events.starcomms_enabled_flash'));
+                } else {
+                    $this->addFlash('success', trans('events.starcomms_disabled_flash'));
+                    // Non-fatal sweep warnings (net API failures) — the flag
+                    // and DB state are consistent regardless.
+                    if (!empty($result['warnings'])) {
+                        $this->addFlash('warning', trans('events.starcomms_sweep_partial'));
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log('[StarComms] toggleStarcomms failed for event ' . $eventId . ': ' . $e->getMessage());
+            $this->addFlash('danger', trans('events.errors.starcomms_toggle_failed'));
+        }
+
+        $this->redirect('/events/show?id=' . $eventId);
     }
 }

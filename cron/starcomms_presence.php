@@ -71,11 +71,14 @@ try {
     }
 
     // Fetch active events (start_time <= NOW() AND end_time >= NOW()).
+    // Per-event toggle: events with use_starcomms = 0 do not use Star Comms
+    // — the bot monitors their presence via Discord voice channels instead.
     $db = \App\Core\Database::getInstance()->getConnection();
     $stmt = $db->query("
         SELECT e.id
         FROM discord_events e
         WHERE e.start_time <= NOW() AND e.end_time >= NOW()
+          AND e.use_starcomms = 1
     ");
     $eventIds = $stmt->fetchAll(\PDO::FETCH_COLUMN);
 

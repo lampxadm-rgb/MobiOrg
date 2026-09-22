@@ -1023,10 +1023,20 @@ class EventService
 
     public function getActiveEventsForBot(): array
     {
+        // Org-level Star Comms presence mode: when true, the site-side cron
+        // (cron/starcomms_presence.php) is the presence source. Computed once
+        // — the per-event 'starcomms_presence' key below refines it per event.
+        $orgScPresence = (new StarCommsService())->isPresenceMonitoringActive();
+
         $stmt = $this->db->query("
             SELECT e.id, e.discord_channel_id, e.discord_message_id, e.start_time, e.end_time,
                    e.useful_vehicle_ids, e.published_useful_vehicle_ids, 
                    e.published_assignments_data, e.published_squads_data,
+                   e.use_starcomms,
+                   EXISTS (
+                       SELECT 1 FROM discord_event_squads s
+                       WHERE s.event_id = e.id AND s.starcomms_net_uid IS NOT NULL
+                   ) AS has_starcomms_nets,
                    c.allow_join, c.allow_maybe, c.allow_decline, c.allow_remove
             FROM discord_events e
             LEFT JOIN discord_events_category c ON e.category = c.id
@@ -1070,7 +1080,16 @@ class EventService
                 ],
                 'assignments' => !empty($event['published_assignments_data']) ? json_decode($event['published_assignments_data'], true) : [],
                 'squads' => !empty($event['published_squads_data']) ? json_decode($event['published_squads_data'], true) : [],
-                'useful_vehicles' => $useful_vehicles_str
+                'useful_vehicles' => $useful_vehicles_str,
+                // Per-event presence source: true = the site cron counts this
+                // event's presence from Star Comms nets; false = the bot must
+                // monitor Discord voice channels for this event (per-event
+                // toggle off, or no squad nets exist — e.g. creation failed or
+                // the event has no squads). The bot treats an ABSENT key as
+                // true (backward compat with containers not yet updated).
+                'starcomms_presence' => $orgScPresence
+                    && (int)($event['use_starcomms'] ?? 1) === 1
+                    && (bool)($event['has_starcomms_nets'] ?? false),
             ];
         }
         return $result;

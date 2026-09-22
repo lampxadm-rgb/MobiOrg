@@ -129,9 +129,12 @@ class EventSquadController extends Controller
         }
 
         // Star Comms: check if net generation is active (controls whether the
-        // archived-nets datalist is shown in the squad creation form).
+        // archived-nets datalist is shown in the squad creation form). The
+        // per-event toggle (discord_events.use_starcomms) must also be ON —
+        // an event with Star Comms disabled has no nets to reuse.
         $starCommsService = new \App\Service\StarCommsService();
-        $starCommsEnabled = $starCommsService->isNetGenerationActive();
+        $starCommsEnabled = $starCommsService->isNetGenerationActive()
+            && $this->eventSquadService->isEventStarCommsEnabled($eventId);
 
         // When Star Comms is active, fetch archived nets for the reuse datalist.
         // Cached in the session (5-min TTL) to avoid calling the Star Comms API

@@ -371,6 +371,183 @@ class EventSquadService
     }
 
     /**
+     * Per-event Star Comms toggle: is Star Comms enabled for this event?
+     * Reads discord_events.use_starcomms (default 1 = enabled). The org-level
+     * activation (isNetGenerationActive) is checked separately by callers.
+     */
+    public function isEventStarCommsEnabled(int $eventId): bool
+    {
+        $stmt = $this->db->prepare("SELECT use_starcomms FROM discord_events WHERE id = ?");
+        $stmt->execute([$eventId]);
+        $flag = $stmt->fetchColumn();
+        return (int)($flag === false ? 1 : $flag) === 1;
+    }
+
+    /**
+     * Set the per-event Star Comms toggle (discord_events.use_starcomms) with
+     * immediate effect. Single entry point for the show-page toggle
+     * (POST /events/toggle-starcomms).
+     *
+     * OFF: archives every squad net (archiveSquadNet per squad — unassign
+     * members + archive + clear starcomms_net_uid), archives the per-event
+     * leader net if present, otherwise unassigns this event's leaders from
+     * the permanent leader net (the net itself is never archived), and — for
+     * a locally-hosted shared event — archives relay nets + releases the
+     * Star Comms host claim on the portal (mirrors the Premium-lost
+     * auto-revoke). Net API failures are logged and non-fatal; the flag and
+     * DB columns are always cleared so the state is consistent.
+     *
+     * ON: simply re-enables; if the event is published, org Star Comms is
+     * active and the event has not ended, nets are regenerated immediately
+     * (generateStarCommsNets is idempotent). Relay re-hosting is NOT
+     * automatic — an org that released the host claim must use the existing
+     * "Claim Host" button (per the manual-host-claim design).
+     *
+     * @return array{ok: bool, warnings: string[]}  ok=false only when the
+     *         flag UPDATE itself fails; warnings list non-fatal sweep errors.
+     */
+    public function setEventStarCommsEnabled(int $eventId, bool $enabled): array
+    {
+        $warnings = [];
+
+        $stmt = $this->db->prepare("UPDATE discord_events SET use_starcomms = ? WHERE id = ?");
+        $ok = $stmt->execute([$enabled ? 1 : 0, $eventId]);
+        if (!$ok) {
+            return ['ok' => false, 'warnings' => $warnings];
+        }
+
+        if (!$enabled) {
+            $this->archiveEventStarCommsNets($eventId, $warnings);
+        } else {
+            // Re-enable: regenerate nets immediately if the event is in a
+            // state where nets make sense (published + org active + not ended).
+            $stmtEv = $this->db->prepare(
+                'SELECT discord_event_id, end_time FROM discord_events WHERE id = ?'
+            );
+            $stmtEv->execute([$eventId]);
+            $ev = $stmtEv->fetch(\PDO::FETCH_ASSOC);
+            if ($ev && !empty($ev['discord_event_id']) && strtotime((string)$ev['end_time']) > time()) {
+                $sc = $this->starComms();
+                if ($sc->isNetGenerationActive() && $this->isEventStarCommsEnabled($eventId)) {
+                    try {
+                        $this->generateStarCommsNets($eventId);
+                    } catch (\Throwable $e) {
+                        $warnings[] = $e->getMessage();
+                        error_log("[StarComms] toggle-on generateStarCommsNets failed for event {$eventId}: " . $e->getMessage());
+                    }
+                }
+            }
+        }
+
+        return ['ok' => true, 'warnings' => $warnings];
+    }
+
+    /**
+     * Archive all Star Comms nets of an event (squad nets, per-event leader
+     * net or permanent-net leader unassignment, relay nets + host claim).
+     * Used by setEventStarCommsEnabled(false) and best-effort: each step is
+     * guarded so a failure never prevents the DB columns from being cleared.
+     *
+     * @param int   $eventId
+     * @param array $warnings  Collected non-fatal error messages (by ref).
+     */
+    private function archiveEventStarCommsNets(int $eventId, array &$warnings): void
+    {
+        $sc = $this->starComms();
+
+        // 1. Squad nets (unassign + archive + clear starcomms_net_uid).
+        $squads = $this->getSquadsForEvent($eventId);
+        foreach ($squads as $squad) {
+            if (!empty($squad['starcomms_net_uid'])) {
+                try {
+                    $this->archiveSquadNet((int)$squad['id']);
+                } catch (\Throwable $e) {
+                    $warnings[] = $e->getMessage();
+                    error_log("[StarComms] toggle-off archiveSquadNet failed for squad {$squad['id']}: " . $e->getMessage());
+                    // Still clear the local UID so the row is consistent.
+                    $stmt = $this->db->prepare("UPDATE discord_event_squads SET starcomms_net_uid = NULL WHERE id = ?");
+                    $stmt->execute([(int)$squad['id']]);
+                }
+            }
+        }
+
+        // 2. Leader net.
+        try {
+            $eventLeaderUid = $this->getEventLeaderNetUid($eventId);
+            if ($eventLeaderUid !== null) {
+                // Per-event leader net: unassign this event's leaders, archive
+                // it, clear both leader UID and event tag.
+                if ($sc->isNetGenerationActive()) {
+                    $leaderIds = $this->getSquadLeadersDiscordIds($eventId);
+                    if (!empty($leaderIds)) {
+                        $sc->bulkAssignments($eventLeaderUid, $leaderIds, 'unassign');
+                    }
+                    $sc->archiveNet($eventLeaderUid);
+                }
+                $this->updateEventStarCommsMeta($eventId, null, null);
+            } else {
+                // Permanent leader net: unassign ONLY this event's leaders.
+                // Safe: hasLeaderNetConflict() guarantees at most one active
+                // event uses the permanent net at a time, so unassigning this
+                // event's leaders cannot touch another event's leaders.
+                // The permanent net itself is never archived.
+                if ($sc->isNetGenerationActive()) {
+                    $leaderIds = $this->getSquadLeadersDiscordIds($eventId);
+                    $permanentUid = $sc->getLeaderNetUid();
+                    if (!empty($leaderIds) && $permanentUid !== '') {
+                        $sc->bulkAssignments($permanentUid, $leaderIds, 'unassign');
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            $warnings[] = $e->getMessage();
+            error_log("[StarComms] toggle-off leader net cleanup failed for event {$eventId}: " . $e->getMessage());
+        }
+
+        // 3. Relay nets + host claim (shared events hosted by this org only).
+        $stmtEv = $this->db->prepare(
+            'SELECT collab_share_id FROM discord_events WHERE id = ?'
+        );
+        $stmtEv->execute([$eventId]);
+        $shareId = $stmtEv->fetchColumn();
+        if ($shareId !== false && $shareId !== null && (int)$shareId > 0 && $this->isStarCommsHost($eventId)) {
+            try {
+                $this->archiveAllRelayNets($eventId);
+            } catch (\Throwable $e) {
+                $warnings[] = $e->getMessage();
+                error_log("[StarComms] toggle-off archiveAllRelayNets failed for event {$eventId}: " . $e->getMessage());
+            }
+            try {
+                (new EventCollabService())->releaseStarCommsHost((int)$shareId);
+            } catch (\Throwable $e) {
+                $warnings[] = $e->getMessage();
+                error_log("[StarComms] toggle-off releaseStarCommsHost failed for event {$eventId}: " . $e->getMessage());
+            }
+        }
+
+        // 4. External (non-portal) org relay members + launcher.
+        // Purge all tracked external-member assignments (unassign from nets
+        // + delete rows; org rows are kept for history) and revoke the shard
+        // launcher link. For shared hosted events the archiveAllRelayNets()
+        // sweep above already archived + deleted every collab_relay_nets row
+        // — revokeLauncherIfUnshared() is a no-op there because the row is
+        // gone; it covers NON-shared events, where the sentinel row is the
+        // only launcher tracking.
+        try {
+            (new EventStarCommsExternalService())->purgeAssignments($eventId);
+        } catch (\Throwable $e) {
+            $warnings[] = $e->getMessage();
+            error_log("[StarComms] toggle-off external purgeAssignments failed for event {$eventId}: " . $e->getMessage());
+        }
+        try {
+            (new EventStarCommsExternalService())->revokeLauncherIfUnshared($eventId);
+        } catch (\Throwable $e) {
+            $warnings[] = $e->getMessage();
+            error_log("[StarComms] toggle-off external revokeLauncherIfUnshared failed for event {$eventId}: " . $e->getMessage());
+        }
+    }
+
+    /**
      * Get the persisted event tag (from discord_events.starcomms_event_tag).
      * Returns null if no tag is set (event uses base net names).
      */
@@ -406,6 +583,16 @@ class EventSquadService
     {
         $sc = $this->starComms();
 
+        // ── Per-event toggle ──────────────────────────────────────
+        //
+        // discord_events.use_starcomms: 0 = this event does not use Star
+        // Comms (toggled off from the show page). The relay block below is
+        // restructured accordingly: the host archives relay nets + releases
+        // its claim (mirroring the Premium-lost auto-revoke); non-host
+        // participants skip pushing their squad structure (the host's diff
+        // treats the missing structure as "no members" and unassigns them).
+        $useStarComms = $this->isEventStarCommsEnabled($eventId);
+
         // ── Org-to-Org Relay ──────────────────────────────────────
         //
         // Every participating org (sender OR recipient) with a collab_share_id
@@ -415,7 +602,8 @@ class EventSquadService
         // Premium host can create relay nets for it). Only the Star Comms host
         // additionally syncs relay nets (requires Premium).
         // Auto-revoke (Level 3): if this org IS the host but Premium is no
-        // longer active, archive relay nets + release host on the portal.
+        // longer active — or the event's Star Comms toggle is OFF — archive
+        // relay nets + release host on the portal.
         $stmt = $this->db->prepare(
             'SELECT collab_share_id, is_shared_copy FROM discord_events WHERE id = ?'
         );
@@ -425,14 +613,18 @@ class EventSquadService
             $shareId = (int)$eventRow['collab_share_id'];
 
             // Every participant pushes its own squad structure (no Premium needed)
-            $this->pushSquadStructureToPortal($eventId, $shareId);
+            if ($useStarComms) {
+                $this->pushSquadStructureToPortal($eventId, $shareId);
+            }
 
-            // Only the host syncs relay nets (or auto-releases if Premium lost)
+            // Only the host syncs relay nets (or auto-releases if Premium lost
+            // or the event toggle is off)
             if ($this->isStarCommsHost($eventId)) {
-                if ($sc->isNetGenerationActive()) {
+                if ($useStarComms && $sc->isNetGenerationActive()) {
                     $this->syncRelayNets($eventId, $shareId);
                 } else {
-                    // Level 3 auto-revoke: host lost Premium — archive + release
+                    // Level 3 auto-revoke: host lost Premium or event toggle
+                    // is off — archive + release
                     try {
                         $this->archiveAllRelayNets($eventId);
                     } catch (\Throwable $e) {
@@ -453,7 +645,9 @@ class EventSquadService
         // net. This only runs if the org has Premium; a non-Premium org skips
         // local net creation but still participates in the relay above (push
         // only, or host sync if it's the host with Premium).
-        if (!$sc->isNetGenerationActive()) {
+        // A per-event toggle-off (use_starcomms = 0) skips local nets entirely
+        // — the event has no nets and presence falls back to Discord voice.
+        if (!$useStarComms || !$sc->isNetGenerationActive()) {
             return [];
         }
 
@@ -820,6 +1014,47 @@ class EventSquadService
                     'net_uid'  => $relayNetUid,
                     'reason'   => $reason,
                 ];
+            }
+        }
+
+        // Also purge external (non-portal) org member assignments for ended
+        // events past the safety delay. External members are manually
+        // assigned to nets by the host; once the event is over they must be
+        // unassigned + their tracking rows deleted. The org registry rows
+        // are kept (history), and the shard launcher link is left as-is —
+        // mirroring the shared-relay behavior where the link is revoked only
+        // on toggle-off/deletion.
+        $stmtExt = $this->db->prepare("
+            SELECT e.id AS event_id
+            FROM discord_events e
+            WHERE e.end_time < NOW()
+              AND EXISTS (
+                  SELECT 1 FROM event_starcomms_external_assignments a
+                  WHERE a.event_id = e.id
+              )
+        ");
+        $stmtExt->execute();
+        $externalService = new EventStarCommsExternalService();
+        foreach ($stmtExt->fetchAll(\PDO::FETCH_COLUMN) as $endedEventId) {
+            try {
+                $endTime = null;
+                $stmtEnd = $this->db->prepare('SELECT end_time FROM discord_events WHERE id = ?');
+                $stmtEnd->execute([(int)$endedEventId]);
+                $endVal = $stmtEnd->fetchColumn();
+                if ($endVal !== false && $endVal !== null) {
+                    $endTime = strtotime((string)$endVal);
+                }
+                if ($endTime !== null && time() < $endTime + (int)($safetyDelay * 3600)) {
+                    continue; // still within the safety delay
+                }
+                $externalService->purgeAssignments((int)$endedEventId);
+                $archived[] = [
+                    'event_id' => (int)$endedEventId,
+                    'net_uid'  => null,
+                    'reason'   => 'external_purged',
+                ];
+            } catch (\Throwable $e) {
+                error_log("[StarComms] external purgeAssignments failed for ended event {$endedEventId}: " . $e->getMessage());
             }
         }
 
